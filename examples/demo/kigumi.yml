@@ -372,6 +372,7 @@ plugins:
       hosts:
         - id: forge                  # its webhooks come to /api/_cap/scm.v1/hosts/forge/hooks
           type: github               # forge (run.sh) answers as GitHub Enterprise would
+          title: Forge               # what the tabs' links say: Open on Forge
           baseUrl: https://127.0.0.1:8097
           caFile: data/forge/cert.pem  # forge's own certificate, as a host on a private CA has
           webhookSecret: forge-hook

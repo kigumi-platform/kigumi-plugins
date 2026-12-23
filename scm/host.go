@@ -40,6 +40,17 @@ var defaultBaseURL = map[string]string{
 	typeAzureDevOps:    "https://dev.azure.com",
 }
 
+// hostTitles name each type for people, as a host without a title of
+// its own is shown: "Open on GitHub".
+var hostTitles = map[string]string{
+	typeGitHub:              "GitHub",
+	typeGitLab:              "GitLab",
+	typeGitea:               "Gitea",
+	typeBitbucketCloud:      "Bitbucket",
+	typeBitbucketDataCenter: "Bitbucket",
+	typeAzureDevOps:         "Azure DevOps",
+}
+
 var hostIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // azureMaxAge is how long after Azure DevOps made a delivery it is taken:
@@ -51,6 +62,7 @@ const azureMaxAge = 10 * time.Minute
 type hostConfig struct {
 	ID               string   `json:"id"`
 	Type             string   `json:"type"`
+	Title            string   `json:"title"`
 	BaseURL          string   `json:"baseUrl"`
 	WebhookSecret    string   `json:"webhookSecret"`
 	APIToken         string   `json:"apiToken"`
@@ -80,6 +92,11 @@ func newHost(c hostConfig) (*host, error) {
 	}
 	if c.BaseURL == "" {
 		c.BaseURL = defaultBaseURL[c.Type]
+	}
+	if c.Title = strings.TrimSpace(c.Title); c.Title == "" {
+		c.Title = hostTitles[c.Type]
+	} else if len(c.Title) > 100 {
+		return nil, fmt.Errorf("hosts.%s: title is at most 100 characters", c.ID)
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	if !strings.HasPrefix(c.BaseURL, "https://") && !strings.HasPrefix(c.BaseURL, "http://") {

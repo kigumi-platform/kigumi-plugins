@@ -192,6 +192,8 @@ type prAnswer struct {
 	NextCursor string    `json:"nextCursor,omitempty"`
 	Scanned    *int      `json:"scanned,omitempty"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	// HostTitle names the git host the links go to, such as GitHub.
+	HostTitle string `json:"hostTitle,omitempty"`
 }
 
 func (s *server) handlePullRequests(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +230,7 @@ func (s *server) handlePullRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := scm.PullRequestListOptions{Page: page, Size: limit, Open: state != "closed", Closed: state != "open"}
-	ans := prAnswer{Items: []prItem{}, UpdatedAt: s.now().UTC()}
+	ans := prAnswer{Items: []prItem{}, UpdatedAt: s.now().UTC(), HostTitle: h.Title}
 	if folder == "" {
 		prs, res, err := client.PullRequests.List(r.Context(), repo, opts)
 		if err != nil {
@@ -418,7 +420,7 @@ func (s *server) handleBranches(w http.ResponseWriter, r *http.Request) {
 			items[i].ChangedAt = &t
 		}
 	}
-	ans := map[string]any{"items": items}
+	ans := map[string]any{"items": items, "hostTitle": h.Title}
 	if res != nil && res.Page.Next > page {
 		ans["nextCursor"] = strconv.Itoa(res.Page.Next)
 	}

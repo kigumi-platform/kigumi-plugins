@@ -85,14 +85,21 @@ const CHECKS = {
   pending: { label: "Running", tone: "k-tone-warning" },
 };
 
-function prTable(items) {
+// onHost is a link out to the git host, saying which one on hover.
+function onHost(content, href, host) {
+  const a = el("a", null, { href, target: "_blank", rel: "noopener noreferrer", title: `Open on ${host || "the git host"}` });
+  a.append(content);
+  return a;
+}
+
+function prTable(items, host) {
   const table = el("table", null, { class: "k-middle" });
   table.append(thead("Pull request", "State", "Checks", "Branches", "Author", "Updated"));
   const tbody = el("tbody");
   for (const pr of items) {
     const title = el("td");
     const label = `#${pr.number} ${pr.title}`;
-    title.append(web(pr.href) ? el("a", label, { href: pr.href, target: "_blank", rel: "noopener noreferrer" }) : label);
+    title.append(web(pr.href) ? onHost(label, pr.href, host) : label);
     const state = el("td");
     state.append(el("span", pr.state, { class: `k-badge ${TONES[pr.state] ?? ""}`.trim() }));
     if (pr.draft) state.append(" ", el("span", "draft", { class: "k-badge" }));
@@ -114,21 +121,20 @@ function prTable(items) {
   return table;
 }
 
-function branchTable(items) {
+function branchTable(items, host) {
   const table = el("table", null, { class: "k-middle" });
-  table.append(thead("Branch", "Last commit", ""));
+  table.append(thead("Branch", "Last commit"));
   const tbody = el("tbody");
   for (const b of items) {
     const td = el("td");
-    td.append(el("code", b.name));
+    const name = el("code", b.name);
+    td.append(web(b.href) ? onHost(name, b.href, host) : name);
     if (b.default) td.append(" ", el("span", "default", { class: "k-badge k-tone-info" }));
     if (b.protected) td.append(" ", el("span", "protected", { class: "k-badge" }));
     const changed = el("td");
     changed.append(b.changedAt ? when(b.changedAt) : el("span", "—", { class: "k-muted" }));
-    const open = el("td");
-    if (web(b.href)) open.append(el("a", "Open on the git host ↗", { href: b.href, target: "_blank", rel: "noopener noreferrer" }));
     const tr = el("tr");
-    tr.append(td, changed, open);
+    tr.append(td, changed);
     tbody.append(tr);
   }
   table.append(tbody);
@@ -180,7 +186,7 @@ class List {
     }
     const items = body.items ?? [];
     c.shown(c.page, items.length, body.nextCursor);
-    const parts = [items.length ? this.table(items) : el("p", c.page > 1 ? `No more ${this.what}.` : this.empty(), { class: "k-muted" })];
+    const parts = [items.length ? this.table(items, body.hostTitle) : el("p", c.page > 1 ? `No more ${this.what}.` : this.empty(), { class: "k-muted" })];
     if (body.scanned >= 100) parts.push(el("p", `Of the newest ${body.scanned} pull requests.`, { class: "k-muted k-small" }));
     if (items.length && (c.page > 1 || c.pages > 1)) {
       parts.push(pager({

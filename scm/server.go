@@ -834,6 +834,7 @@ func (s *server) manifest() map[string]any {
 						"properties": map[string]any{
 							"id":            map[string]any{"type": "string", "pattern": hostIDRE.String(), "description": "Its id, in its webhook URL: /api/_cap/scm.v1/hosts/<id>/hooks"},
 							"type":          map[string]any{"type": "string", "enum": hostTypes, "description": "What kind of host it is"},
+							"title":         map[string]any{"type": "string", "maxLength": 100, "description": "What people call it, as the tabs' links say: Open on GitHub; its type's name by default"},
 							"baseUrl":       map[string]any{"type": "string", "pattern": "^https?://", "description": "Where it is; left out for github.com, gitlab.com, bitbucket.org and dev.azure.com, required for Gitea and Bitbucket Data Center"},
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks are signed with (its token for GitLab and Azure DevOps); a second line holds the one before while it is rotated. Without it, the host's webhooks are taken only from a forwarder"),
 							"apiToken":      str("The file in secretsDir with a read-only token of the host's API, for the files a change touched and to check forwarded changes: GitHub contents and pull requests read, GitLab read_api, Bitbucket repository read, Azure DevOps Code read"),

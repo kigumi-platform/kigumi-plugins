@@ -52,7 +52,7 @@ Events hold paths and names only: no file contents, diffs or commit messages. Th
 A git Repository's page gets two tabs:
 
 - **Pull requests**: open ones by default, or closed and merged, or all, newest first, each with its checks, branches, author and when it was last updated, linking to the host. Checks are the head commit's statuses together, the newest of each context: Failing when one failed, Running while one runs, Passing when all passed. They are commit statuses, such as kigumi's own (`reportStatus`) and most CI's; GitHub's check runs (GitHub Actions) aren't among them.
-- **Branches**: the default branch first, each with when its newest commit was made and a link to it on the host.
+- **Branches**: the default branch first, each with when its newest commit was made; its name links to it on the host.
 
 An entity kept in repositories, such as a component in a monorepo, gets a **Pull requests** tab too: for each Repository in its `spec.repositories` (up to 5), the pull requests that change a file in its `path`, of the newest 100.
 
@@ -145,6 +145,7 @@ Without it, every webhook is dropped as `no_repository`.
 | `hosts` | none | The git hosts, up to 50. |
 | `hosts[].id` | | Its id, in its webhook URL: `/api/_cap/scm.v1/hosts/<id>/hooks`. Lowercase letters, digits and `-`. |
 | `hosts[].type` | | `github`, `gitlab`, `gitea`, `bitbucket-cloud`, `bitbucket-datacenter` or `azure-devops`. |
+| `hosts[].title` | its type's name | What people call it, at most 100 characters, as the tabs' links say: "Open on GitHub". Set it for a host people know by another name, such as `GitHub Enterprise`. |
 | `hosts[].baseUrl` | the hosted service | Where it is. Leave it out for github.com, gitlab.com, bitbucket.org and dev.azure.com. Required for Gitea and Bitbucket Data Center. |
 | `hosts[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks are signed with; GitLab's and Azure DevOps' token. A second line holds the old one while rotating. Without it, the host's changes are taken only from a forwarder. |
 | `hosts[].apiToken` | none | The file in `secretsDir` with a read-only API token. Used for the files a change touched, to check forwarded changes, and for pull requests and branches. Scopes: GitHub contents and pull requests read, GitLab `read_api`, Bitbucket repository read, Azure DevOps Code read. Without it, public repositories are read anonymously. |

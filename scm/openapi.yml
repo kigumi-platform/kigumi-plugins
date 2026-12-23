@@ -36,6 +36,7 @@ paths:
                   nextCursor: { type: string }
                   scanned: { type: integer, description: "With path: how many of the newest were looked through." }
                   updatedAt: { type: string, format: date-time, description: When it was read from the host. }
+                  hostTitle: { type: string, description: "The git host the links go to, such as GitHub: its title, else its type's name." }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -69,6 +70,7 @@ paths:
                         name: { type: string }
                         default: { type: boolean }
                   nextCursor: { type: string }
+                  hostTitle: { type: string, description: "The git host the links go to, such as GitHub: its title, else its type's name." }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }

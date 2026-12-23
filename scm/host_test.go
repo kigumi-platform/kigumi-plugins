@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +180,30 @@ func TestHostCAFile(t *testing.T) {
 	}
 	if _, err := newHost(hostConfig{ID: "ghe", Type: typeGitHub, BaseURL: srv.URL, CAFile: filepath.Join(dir, "api")}); err == nil {
 		t.Error("a caFile with no certificate was taken")
+	}
+}
+
+// A host is named for people by its title, else by its type.
+func TestHostTitle(t *testing.T) {
+	for _, c := range []struct {
+		hostConfig
+		want string
+	}{
+		{hostConfig{ID: "gh", Type: typeGitHub}, "GitHub"},
+		{hostConfig{ID: "dc", Type: typeBitbucketDataCenter, BaseURL: "https://b"}, "Bitbucket"},
+		{hostConfig{ID: "ghe", Type: typeGitHub, Title: " GitHub Enterprise "}, "GitHub Enterprise"},
+	} {
+		h, err := newHost(c.hostConfig)
+		if err != nil || h.Title != c.want {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if _, err := newHost(hostConfig{ID: "x", Type: typeGitHub, Title: strings.Repeat("a", 101)}); err == nil {
+		t.Error("a long title is taken")
+	}
+	for _, typ := range hostTypes {
+		if hostTitles[typ] == "" {
+			t.Errorf("%s has no name", typ)
+		}
 	}
 }
