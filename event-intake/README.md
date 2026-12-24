@@ -10,6 +10,7 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
 - **Drops duplicates** by the event's `source` and `id`, for a day.
 - **Never loses an accepted event.** It is on disk before the answer, and published to core in order once core is back.
 - **Keeps a day of events** for subscribers that missed some (`listEvents`).
+- **Takes tools' own webhooks** through a team's IncomingWebhook, for tools that can't send CDEvents, such as GitHub or a monitoring tool.
 - **Does not** keep a history of events beyond a day, or show them on a page. It doesn't take other CDEvents types, or custom ones (`dev.cdeventsx.*`).
 
 ## Quick start
@@ -47,6 +48,48 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
        "customData": {"kigumiEntity": "component:default/receipts"}
      }'
    ```
+
+## Incoming webhooks
+
+A tool that can't send CDEvents posts its own webhook to an IncomingWebhook the team declares in the catalog. event-intake checks the request is the tool's, makes a CDEvent of it, and takes it as the team's service account.
+
+```yaml
+apiVersion: events.kigumi/v1
+kind: IncomingWebhook
+metadata: { name: github, namespace: default }
+spec:
+  owner: dev
+  serviceAccount: dev-ci            # dev's, with event-intake in spec.assumableBy
+  verify:
+    type: hmac                      # X-Hub-Signature-256: sha256=<hex>, GitHub's
+    hmac: { secret: github-hook }   # <secretsDir>/default/dev/github-hook
+  allowedSources: [192.30.252.0/22] # optional
+  mappings:
+    - when: "headers['x-github-event'] == 'workflow_run' && body.action == 'completed'"
+      type: pipelinerun.finished
+      id: "headers['x-github-delivery']"
+      entity: "'component:default/' + body.repository.name"
+      fields:
+        outcome: "body.workflow_run.conclusion == 'success' ? 'success' : 'failure'"
+        url: body.workflow_run.html_url
+```
+
+The tool posts to `https://kigumi.example.com/api/_cap/cdevents.v1/hooks/default/github`. Load the kind with the catalog's `extraKindSchemas` (`event-intake/schemas`); `kigumi catalog validate` reports a missing secret, or an account that isn't the owner's or doesn't name event-intake.
+
+**Checking the request.** `verify.type` picks one:
+
+| Type | The tool sends |
+|---|---|
+| `standardWebhooks` | `webhook-id`, `webhook-timestamp` and `webhook-signature`; one signed more than 5 minutes ago is refused |
+| `hmac` | An HMAC of the body in a header: `header` (`X-Hub-Signature-256`), `algorithm` (`sha256`, `sha1` or `sha512`), `prefix` (`<algorithm>=`), `encoding` (`hex` or `base64`) |
+| `token` | A token in `header`: `Authorization` with `scheme` `Bearer` by default, or one of the tool's, such as `X-Gitlab-Token` |
+| `basic` | HTTP Basic; the secret is `user:password` |
+
+Secrets are named, never written in the catalog. Each is a file in the owner's folder, `<secretsDir>/<namespace>/<group>/<name>`, so a team can only name its own. A file holds one value a line: add the new one, move the tool to it, then drop the old.
+
+**Mapping.** The first mapping whose `when` is true makes the event. Each field is a CEL expression of `body` (the JSON, or a form's `payload` field) and `headers` (lowercase names). Each gives a string: wrap a number in `string()`, as `string(body.workflow_run.id)`. `id` is required: a redelivery with the same id is one event. `entity` is optional; without it, the event is matched by `fields.repository` or `fields.artifactId`, as any CDEvent. A request no mapping takes is answered `204`.
+
+**Answers.** A path that names no IncomingWebhook and a request that fails its check are both `401`, so the answer doesn't tell which exist. Refusals are audited as `cdevents.webhook.refuse`, one event per IncomingWebhook and address each minute. Otherwise the answer is as for one event below; `403` also when the account isn't the owner's or doesn't name event-intake.
 
 ## Events
 
@@ -102,7 +145,7 @@ A batch is always `200`, with each event's status in `results`, in order. The an
 | `cdevents.event.create` | The service accounts tools send with, on their team's entities |
 | `cdevents.event.read` | Whoever reads the events: the workflows plugin, and accounts of event subscriptions |
 
-Each call is audited as `cdevents.event.create`: the events taken, and how many were refused and why.
+Each call is audited as `cdevents.event.create`: the events taken, and how many were refused and why. Events from an incoming webhook are audited as its service account, and name the IncomingWebhook in `data.via`.
 
 ## Configuration
 
@@ -111,6 +154,7 @@ Each call is audited as `cdevents.event.create`: the events taken, and how many 
 | `maxBodyBytes` | `1048576` | The largest request taken, in bytes, from 64 KiB to 10 MiB. A larger one is answered `413`. |
 | `rateLimit` | | How many events each sender can send. |
 | `rateLimit.eventsPerMinute` | `600` | Events a minute for each sender, a service account or plugin, from 1 to 100000. Past it, `429` with `Retry-After`. |
+| `secretsDir` | none | Where incoming webhooks' secrets are: `<secretsDir>/<namespace>/<group>/<name>`. Without it, no incoming webhook takes requests. |
 | `rules` | none | How events that name no entity, Repository URL or image are tied to one, up to 50. The first rule whose `when` is true and whose `entity` gives a ref wins. |
 | `rules[].when` | always | A CEL expression of `event` (the CDEvent as sent) and `type` (its `cdevents.v1` type), giving a bool. |
 | `rules[].entity` | | A CEL expression giving the entity's ref, such as `'component:default/' + event.subject.content.pipelineName`. |
@@ -134,6 +178,7 @@ The day of events and the ids seen are files of one replica. With more than one,
 |---|---|---|---|
 | `event_intake_events_received_total` | counter | `status` | Events sent to the plugin, by status: `accepted`, `duplicate`, `unmatched`, `forbidden`, `invalid`, `unsupported_type` or `too_old`. |
 | `event_intake_events_published_total` | counter | `type` | Events core took from the plugin, by type. |
+| `event_intake_webhook_requests_total` | counter | `result` | Requests to incoming webhooks, by result: `taken`, `filtered`, `refused`, `map_failed`, `forbidden` or `unavailable`. |
 | `event_intake_publish_backlog` | gauge | | Events taken and not yet published to core. A backlog that grows means core can't take them. |
 
 ## Development

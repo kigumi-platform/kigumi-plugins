@@ -30,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -53,6 +54,7 @@ type config struct {
 	MaxBodyBytes    int64
 	EventsPerMinute int
 	Rules           []*matchRule
+	SecretsDir      string
 }
 
 func parseConfig(raw []byte) (*config, error) {
@@ -65,13 +67,14 @@ func parseConfig(raw []byte) (*config, error) {
 			When   string `json:"when"`
 			Entity string `json:"entity"`
 		} `json:"rules"`
+		SecretsDir string `json:"secretsDir"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
-	c := &config{MaxBodyBytes: in.MaxBodyBytes, EventsPerMinute: in.RateLimit.EventsPerMinute}
+	c := &config{MaxBodyBytes: in.MaxBodyBytes, EventsPerMinute: in.RateLimit.EventsPerMinute, SecretsDir: in.SecretsDir}
 	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -118,10 +121,17 @@ type server struct {
 	wake   chan struct{}
 	limits *limiter
 
+	// Incoming webhooks: the catalog's, the refusals counted for audit,
+	// and assume, which acts as a hook's account; replaceable for tests.
+	hooks   *catalog.Cache[map[string]*hook]
+	refused *refusals
+	assume  func(ctx context.Context, sub, forRef string) (string, serviceaccount.Account, error)
+
 	m struct {
 		reg       *metrics.Registry
 		received  *prometheus.CounterVec
 		published *prometheus.CounterVec
+		hooks     *prometheus.CounterVec
 	}
 
 	mu  sync.Mutex
@@ -138,6 +148,9 @@ func newServer(token, core, dataDir string) (*server, error) {
 	v := identity.NewVerifier(core, defaultPluginName, hc)
 	s.verify = v.Verify
 	s.limits = &limiter{now: func() time.Time { return s.now() }, buckets: map[string]*bucket{}}
+	s.hooks = newHookCache(s)
+	s.refused = &refusals{counts: map[refusalKey]*refusal{}}
+	s.assume = serviceaccount.NewAssumer(core, token, nil).Assume
 	var err error
 	if s.seen, err = openSeen(filepath.Join(dataDir, "seen.json"), func() time.Time { return s.now() }); err != nil {
 		return nil, err
@@ -153,6 +166,8 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("POST /_kigumi/cap/"+capability+"/events", s.handleSend)
 	s.api.HandleFunc("GET /_kigumi/cap/"+capability+"/events", s.handleList)
 	s.api.HandleFunc("POST /_kigumi/cap/"+capability+"/hooks/{namespace}/{name}", s.handleHook)
+	s.api.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
+	s.api.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -166,6 +181,7 @@ func (s *server) initMetrics() {
 	s.m.reg = r
 	s.m.received = r.Counter("events_received_total", "Events sent to the plugin, by status: accepted, duplicate, unmatched, forbidden, invalid, unsupported_type or too_old.", "status")
 	s.m.published = r.Counter("events_published_total", "Events core took from the plugin, by type.", "type")
+	s.m.hooks = r.Counter("webhook_requests_total", "Requests to incoming webhooks, by result: taken, filtered, refused, map_failed, forbidden or unavailable.", "result")
 	r.GaugeFunc("publish_backlog", "Events taken and not yet published to core.", func() float64 { return float64(s.log.backlog()) })
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }
@@ -462,13 +478,6 @@ func (s *server) recordSend(r *http.Request, results []result, accepted []event)
 	s.audit.Report(r.Context(), r, audit.Event{Type: auditSend, Outcome: outcome, Reason: reason, Data: data})
 }
 
-// handleHook takes a tool's webhook for an incoming webhook. None is
-// declared yet, so every path is answered as one that names none: 401,
-// the same as a failed check, so the answer never tells which exist.
-func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusUnauthorized, "unauthenticated", "the request isn't from a sender this incoming webhook takes")
-}
-
 // ---- listEvents ----
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -526,6 +535,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 func (s *server) run(ctx context.Context) {
 	go s.audit.Run(ctx)
 	go s.publish(ctx)
+	go s.refused.run(ctx, s)
 }
 
 // publish sends taken events to core in order, and lets go of them only
@@ -639,7 +649,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Delivery events",
 		"description": "Takes CDEvents from CI, deploy, test and incident tools, ties each to its catalog entity, and publishes them for Workflows' triggers and event subscriptions",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"provides":    []string{capability},
+		"provides":    []string{capability, validatorCapability},
 		"requires":    []string{"catalog.v1", "permission.v1"},
 		"events":      map[string]any{"provides": types},
 		"configSchema": map[string]any{
@@ -651,6 +661,8 @@ func (s *server) manifest() map[string]any {
 				"rateLimit": map[string]any{"type": "object", "additionalProperties": false, "description": "How many events each sender may send",
 					"properties": map[string]any{"eventsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": defaultEventsPerMinute,
 						"description": "Events a minute for each sender, a service account or plugin; past it, 429 with Retry-After"}}},
+				"secretsDir": map[string]any{"type": "string", "minLength": 1,
+					"description": "Where incoming webhooks' secrets are: <secretsDir>/<namespace>/<group>/<name>, each team's in its own folder, one value a line"},
 				"rules": map[string]any{"type": "array", "maxItems": maxRules,
 					"description": "How events that name no entity, Repository URL or image are tied to one: the first rule whose when is true and whose entity gives a ref",
 					"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"entity"},

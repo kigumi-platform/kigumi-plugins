@@ -137,6 +137,9 @@ plugins:
 
   - name: event-intake           # CDEvents from CI and deploy tools: /api/_cap/cdevents.v1/events, each checked as its sender
     run: ../../event-intake/bin/event-intake
+    assumeServiceAccounts: true  # IncomingWebhooks send as their team's account, which names event-intake in spec.assumableBy
+    config:
+      secretsDir: data/event-intake-secrets   # <namespace>/<group>/<name>, written by run.sh
   - name: notify-webhook         # webhooks for notifications, to hooksink (run.sh), a stand-in receiver
     run: ../../notify-webhook/bin/notify-webhook
     exportEvents: true           # EventSubscriptions send kigumi's events out, checked as their service accounts
@@ -227,7 +230,7 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; DefaultRule
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; DefaultRule; IncomingWebhook
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:

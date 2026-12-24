@@ -17,6 +17,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -24,7 +25,7 @@ const testToken = "test-token"
 
 // contracts checks every response the tests get against the plugin
 // protocol and cdevents.v1.
-var contracts = plugintest.New(testToken).Provides("cdevents.v1").Config("README.md")
+var contracts = plugintest.New(testToken).Provides("cdevents.v1", "entity-validator.v1").Config("README.md")
 
 func TestMain(m *testing.M) {
 	if os.Getenv("EVENT_INTAKE_TEST_LOG") == "" {
@@ -66,7 +67,8 @@ type rig struct {
 
 	mu       sync.Mutex
 	events   []map[string]any
-	audited  int // audit events reported before the rig
+	hooks    []string // IncomingWebhook entities, as JSON
+	audited  int      // audit events reported before the rig
 	coreDown bool
 	stop     context.CancelFunc
 }
@@ -95,6 +97,32 @@ func (g *rig) start(cfg string) {
 			return identity.Identity{}, errors.New("bad token")
 		}
 		return identity.Identity{Sub: "serviceaccount:default/" + tok}, nil
+	}
+	s.hooks.Fetch = func(context.Context) (map[string]*hook, bool, error) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		out := map[string]*hook{}
+		for _, raw := range g.hooks {
+			var e hookEntity
+			if err := json.Unmarshal([]byte(raw), &e); err != nil {
+				g.t.Fatal(err)
+			}
+			h, err := readHook(&e)
+			if err != nil {
+				g.t.Fatal(err)
+			}
+			out[e.Metadata.Namespace+"/"+e.Metadata.Name] = h
+		}
+		return out, true, nil
+	}
+	// Accounts: ci-dev is dev's and ci-ops ops's, the token their name.
+	s.assume = func(_ context.Context, sub, _ string) (string, serviceaccount.Account, error) {
+		name, _ := strings.CutPrefix(sub, "serviceaccount:default/")
+		owner := map[string]string{"ci-dev": "group:default/dev", "ci-ops": "group:default/ops"}[name]
+		if owner == "" {
+			return "", serviceaccount.Account{}, serviceaccount.ErrNoAccount
+		}
+		return name, serviceaccount.Account{Sub: sub, Owner: owner}, nil
 	}
 	g.s = s
 	g.configure(cfg)
@@ -170,6 +198,10 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		g.events = append(g.events, in.Events...)
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
+	case "/_kigumi/cap/catalog.v1/entities/serviceaccount/default/ci-dev", "/_kigumi/cap/catalog.v1/entities/serviceaccount/default/ci-ops":
+		owner := map[bool]string{true: "group:default/dev", false: "group:default/ops"}[strings.HasSuffix(r.URL.Path, "ci-dev")]
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "ServiceAccount", "metadata": map[string]any{"namespace": "default", "name": "x"},
+			"spec": map[string]any{"owner": owner, "assumableBy": []string{"event-intake"}}})
 	default:
 		name, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/")
 		if !ok || who == "nobody" || (name != "receipts" && name != "billing") {

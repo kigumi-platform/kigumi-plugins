@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -129,6 +130,12 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	s.run(ctx)
+	if s.catalog.Core != "" {
+		// An incoming webhook that changed is read again at once.
+		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
+		s.hooks.Watch(w, hookKind)
+		go w.Run(ctx)
+	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
 	select {

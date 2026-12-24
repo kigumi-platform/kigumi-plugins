@@ -107,6 +107,7 @@ fi
 # checks. Random, made once, as Standard Webhooks writes them (whsec_<base64>).
 (umask 077 && mkdir -p data/webhook-secrets/default/dev)   # a folder per owner group
 [ -s data/webhook-secrets/default/dev/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/default/dev/dev-hooks)
+(umask 077 && mkdir -p data/event-intake-secrets/default/dev)   # IncomingWebhooks' secrets, a folder per owner group
 
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
