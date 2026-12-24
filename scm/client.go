@@ -78,18 +78,18 @@ func (h *host) apiClient(dir, name, path string) (*scm.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	c.Client = &http.Client{Timeout: apiTimeout, Transport: &credential{host: h, dir: dir, name: name, base: logs.Transport(h.transport)}}
+	c.Client = &http.Client{Timeout: apiTimeout, Transport: &credentialTransport{host: h, dir: dir, name: name, base: logs.Transport(h.transport)}}
 	return c, repo, nil
 }
 
-// credential sets the host's credential on each request, read then.
-type credential struct {
+// credentialTransport sets the host's credential on each request, read then.
+type credentialTransport struct {
 	host      *host
 	dir, name string
 	base      http.RoundTripper
 }
 
-func (t *credential) RoundTrip(r *http.Request) (*http.Response, error) {
+func (t *credentialTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	vals, err := secrets(t.dir, t.name)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (h *host) enrich(ctx context.Context, dir string, p *parsed) error {
 	if c.FilesComplete || c.Deleted || p.kind == kindTag {
 		return nil
 	}
-	client, repo, err := h.apiClient(dir, h.APIToken, p.repoPath)
+	client, repo, err := h.apiClient(dir, h.Read.TokenFile(), p.repoPath)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ var errNotConfirmed = errors.New("not_confirmed")
 // passed off as pushed again. A pull request's head must be the commit.
 func (h *host) confirm(ctx context.Context, dir string, p *parsed) error {
 	c := &p.change
-	client, repo, err := h.apiClient(dir, h.APIToken, p.repoPath)
+	client, repo, err := h.apiClient(dir, h.Read.TokenFile(), p.repoPath)
 	if err != nil {
 		return err
 	}

@@ -126,8 +126,8 @@ func ociOf(c *config, raw string) (*registry, string) {
 }
 
 // tagsReadable says whether the registry's tags can be read at all: ECR's
-// need AWS credentials, which the plugin doesn't take yet.
-func tagsReadable(r *registry) bool { return r.Type != typeECR }
+// only with read source aws.
+func tagsReadable(r *registry) bool { return r.Type != typeECR || r.ecr != nil }
 
 // repoFor answers, for a request on the Repository the path names, its
 // registry and path there, once the caller may read it and holds
@@ -185,14 +185,18 @@ func specURL(raw []byte) string {
 func (s *server) registryFailed(w http.ResponseWriter, r *http.Request, reg *registry, err error) {
 	slog.WarnContext(r.Context(), "registry read failed", "registry", reg.ID, "err", err)
 	var re *errRegistry
+	var ae *errAWS
 	result := "failed"
 	switch {
+	case errors.As(err, &ae):
+		result = "refused"
+		writeError(w, http.StatusBadGateway, "registry_error", "AWS refused ECR's authorization token: check registries."+reg.ID+".read and the plugin's AWS credentials")
 	case errors.As(err, &re) && re.status == http.StatusNotFound:
 		result = "not_found"
 		writeError(w, http.StatusNotFound, "not_found", "the registry has no such repository")
 	case errors.As(err, &re) && (re.status == http.StatusUnauthorized || re.status == http.StatusForbidden):
 		result = "refused"
-		writeError(w, http.StatusBadGateway, "registry_error", "the registry refused the read ("+strconv.Itoa(re.status)+"): check registries."+reg.ID+".readToken")
+		writeError(w, http.StatusBadGateway, "registry_error", "the registry refused the read ("+strconv.Itoa(re.status)+"): check registries."+reg.ID+".read")
 	case errors.As(err, &re) && re.status != 0:
 		writeError(w, http.StatusBadGateway, "registry_error", "the registry answered "+strconv.Itoa(re.status))
 	default:

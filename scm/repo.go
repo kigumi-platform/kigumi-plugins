@@ -64,11 +64,11 @@ func hostOf(c *config, raw string) (*host, string) {
 	return nil, ""
 }
 
-// readClient is the host's API client for reading, with apiToken where
-// the host has one, else anonymous, as a public repository can be read.
+// readClient is the host's API client for reading, with its read
+// credential where the host has one, else anonymous, as a public repository can be read.
 func (h *host) readClient(dir, repoPath string) (*scm.Client, string, error) {
-	if h.APIToken != "" {
-		return h.apiClient(dir, h.APIToken, repoPath)
+	if h.Read.Set() {
+		return h.apiClient(dir, h.Read.TokenFile(), repoPath)
 	}
 	owner, project, repo := "", "", repoPath
 	if h.Type == typeAzureDevOps {
@@ -466,11 +466,11 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if h == nil {
 		return
 	}
-	if h.StatusToken == "" {
-		writeError(w, http.StatusConflict, "no_status_credential", "scm has no status credential for "+h.ID+"; set statusToken")
+	if !h.Status.Set() {
+		writeError(w, http.StatusConflict, "no_status_credential", "scm has no status credential for "+h.ID+"; set status")
 		return
 	}
-	client, repo, err := h.apiClient(c.SecretsDir, h.StatusToken, repoPath)
+	client, repo, err := h.apiClient(c.SecretsDir, h.Status.TokenFile(), repoPath)
 	if err != nil {
 		hostFailed(w, r, h, nil, err)
 		return

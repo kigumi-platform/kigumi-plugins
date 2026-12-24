@@ -134,9 +134,30 @@ Tags are sorted versions first, newest first, then the rest by name. The plugin 
 
 Copy buttons give the pull reference, `host/path:tag` or `host/path@sha256:...`.
 
-Reads use the registry's `readToken`, a read-only credential, or none for a public repository:
+Reads use the registry's `read` credential: a `source`, and that source's block. A source added later gets a block of its own, so config keeps working:
 
-| Type | readToken | readUsername |
+```yaml
+registries:
+  - id: harbor
+    type: harbor
+    host: harbor.example.com
+    read:
+      source: token            # none (the default), token or aws
+      token:
+        file: harbor-read      # in secretsDir
+        username: robot$kigumi
+  - id: prod
+    type: ecr
+    host: 123456789012.dkr.ecr.eu-west-1.amazonaws.com
+    read:
+      source: aws
+      aws:
+        roleArn: arn:aws:iam::123456789012:role/kigumi-registry-read   # optional
+```
+
+With source `token`:
+
+| Type | token.file | token.username |
 |---|---|---|
 | `harbor` | A robot account's secret, with pull on the projects | The robot account, `robot$name` |
 | `ghcr` | A personal access token or app token with `read:packages` | The token's user |
@@ -145,9 +166,24 @@ Reads use the registry's `readToken`, a read-only credential, or none for a publ
 | `acr` | A token or service principal password with pull | Its name |
 | `artifactory` | An access token or identity token | The user |
 | `distribution` | The password its token service takes | The user |
-| `ecr` | Not yet: ECR needs AWS credentials, so its tabs are hidden | |
 
 The plugin asks the registry's token service for a pull token for each repository, as `docker pull` does, and keeps it until it expires.
+
+The read credential is the plugin's own, shared by everyone who opens the tabs. Give it read access only. Who sees what is kigumi's call: a person sees a Repository's tags with `registry.tag.read` on a Repository they can read.
+
+ECR takes source `aws`. The plugin asks ECR for an authorization token with AWS credentials from the SDK's default chain: IRSA or EKS Pod Identity on Kubernetes, an ECS task role, an instance profile, or the environment. It keeps the token until shortly before it expires (12 hours). With `aws.roleArn`, it assumes that role first, with `aws.externalId` if set, such as for a registry in another account. CloudTrail shows the session as `kigumi-registry-<id>`. FIPS endpoints and proxies come from the AWS environment, such as `AWS_USE_FIPS_ENDPOINT` and `HTTPS_PROXY`. Without source `aws`, an ECR registry's tabs are hidden. The identity needs this policy, or the managed `AmazonEC2ContainerRegistryReadOnly`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*" },
+    { "Effect": "Allow",
+      "Action": ["ecr:ListImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+      "Resource": "arn:aws:ecr:eu-west-1:123456789012:repository/*" }
+  ]
+}
+```
 
 ## Permissions
 
@@ -189,8 +225,14 @@ Without it, every push is dropped as `no_repository`.
 | `registries[].host` | the hosted registry | Its host, as images name it, such as `harbor.example.com`. Repositories' `oci://` URLs are matched on it. Left out for `ghcr.io`, `docker.io` and `quay.io`. |
 | `registries[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks carry. A second line holds the old one while rotating. Without it, the registry's pushes are taken only from a forwarder. |
 | `registries[].title` | its type's name | What people call it, shown on the Tags tab, such as `Harbor`. Up to 100 characters. |
-| `registries[].readToken` | none | The file in `secretsDir` with the read-only credential tags are read with. Without it, tags are read anonymously. Not for `ecr`. |
-| `registries[].readUsername` | `token` | The user `readToken` belongs to, for a registry that wants one. |
+| `registries[].read` | anonymous | How tags are read: a `source` and that source's block. |
+| `registries[].read.source` | `none` | `none` (anonymously, as a public repository's can be), `token` (not for `ecr`) or `aws` (`ecr` only). |
+| `registries[].read.token` | | Source `token`: a read-only token or password. |
+| `registries[].read.token.file` | | The file in `secretsDir` with it, read on every use. |
+| `registries[].read.token.username` | `token` | The user it belongs to, for a registry that wants one. |
+| `registries[].read.aws` | | Source `aws`: AWS credentials from the default chain. |
+| `registries[].read.aws.roleArn` | none | A role to assume first, such as one in the registry's account. Its session is `kigumi-registry-<id>`. |
+| `registries[].read.aws.externalId` | none | The external ID the role's trust policy asks for. |
 | `registries[].caFile` | the system's | A PEM file of certificate authorities its API is trusted by, besides the system's, for a registry on a private CA. |
 | `registries[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Worth setting for Docker Hub and Quay. |
 
@@ -213,7 +255,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `registry_webhooks_total` | counter | `registry`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `bad_request`, `unavailable`, or why one was refused: `bad_secret`, `bad_address` or `no_secret` |
 | `registry_events_total` | counter | `registry` | Push events published |
 | `registry_pushes_dropped_total` | counter | `registry`, `reason` | Pushes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
-| `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `readToken`), `failed` or `unreachable` |
+| `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `read`), `failed` or `unreachable` |
 | `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
 
 ## Development

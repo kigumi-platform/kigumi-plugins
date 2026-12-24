@@ -23,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -126,7 +127,7 @@ func parseConfig(raw []byte) (*config, error) {
 		if _, dup := c.Registries[r.ID]; dup {
 			return nil, fmt.Errorf("registries: %s twice", r.ID)
 		}
-		if (r.WebhookSecret != "" || r.ReadToken != "") && c.SecretsDir == "" {
+		if (r.WebhookSecret != "" || r.Read.TokenFile() != "") && c.SecretsDir == "" {
 			return nil, fmt.Errorf("registries.%s names a secret, so secretsDir is required", r.ID)
 		}
 		c.Registries[r.ID] = r
@@ -740,7 +741,7 @@ func (s *server) manifest() map[string]any {
 						"match": entitymatch.Schema("The entities that get the tab, such as components and the images they ship as"),
 					},
 				},
-				"secretsDir": str("The directory of the secrets registries name (webhookSecret, readToken), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
+				"secretsDir": str("The directory of the secrets registries name (webhookSecret, read.token.file), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},
 				"spool": map[string]any{"type": "object", "additionalProperties": false, "description": "Webhooks taken and not yet made into events, kept on disk",
@@ -754,9 +755,12 @@ func (s *server) manifest() map[string]any {
 							"host":          str("Its host, as images name it, such as harbor.example.com: Repositories' oci:// URLs are matched on it. Left out for ghcr.io, docker.io and quay.io; an ECR registry's is <account>.dkr.ecr.<region>.amazonaws.com"),
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks carry; a second line holds the one before while it is rotated. Without it, the registry's pushes are taken only from a forwarder"),
 							"title":         map[string]any{"type": "string", "maxLength": 100, "description": "What people call it, on the Tags tab; unset, its type's name, such as Harbor"},
-							"readToken":     str("The file in secretsDir with the credential its tags are read with: a token or password, read on every use. Unset, they are read anonymously, as a public repository's can be. Not for ECR"),
-							"readUsername":  str("The user readToken belongs to, for a registry that wants one, such as Docker Hub, Quay's robot accounts or Harbor's; unset, token"),
-							"caFile":        str("A PEM file of the certificate authorities its API is trusted by, besides the system's, for a registry on a private CA"),
+							"read": credential.Schema("How its tags are read, for the Tags and Images tabs", readUse, map[string]string{
+								credential.None:  "anonymously, as a public repository's can be",
+								credential.Token: "a read-only token, not for ECR",
+								credential.AWS:   "for ECR, whose tabs are hidden otherwise: ECR's authorization token is asked for with them; a role is assumed with session kigumi-registry-<id>",
+							}),
+							"caFile": str("A PEM file of the certificate authorities its API is trusted by, besides the system's, for a registry on a private CA"),
 							"allowedAddresses": map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string"},
 								"description": "Addresses or CIDR ranges its webhooks may come from; worth setting for Docker Hub and Quay, whose secret is in the URL"},
 						}}},

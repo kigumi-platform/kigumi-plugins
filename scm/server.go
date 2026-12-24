@@ -20,9 +20,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	speccatalog "kigumi.sadman.xyz/kigumi/spec/catalog"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -30,7 +33,6 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
-	speccatalog "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -143,7 +145,7 @@ func parseConfig(raw []byte) (*config, error) {
 		if _, dup := c.Hosts[h.ID]; dup {
 			return nil, fmt.Errorf("hosts: %s twice", h.ID)
 		}
-		if (h.WebhookSecret != "" || h.APIToken != "" || h.StatusToken != "") && c.SecretsDir == "" {
+		if (h.WebhookSecret != "" || h.Read.Set() || h.Status.Set()) && c.SecretsDir == "" {
 			return nil, fmt.Errorf("hosts.%s names secrets, so secretsDir is required", h.ID)
 		}
 		c.Hosts[h.ID] = h
@@ -826,7 +828,7 @@ func (s *server) manifest() map[string]any {
 						"match": entitymatch.Schema("The entities that get the tab, such as components in a monorepo"),
 					},
 				},
-				"secretsDir": str("The directory of the secrets hosts name (webhookSecret, apiToken, statusToken), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
+				"secretsDir": str("The directory of the secrets hosts name (webhookSecret, read.token.file, status.token.file), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},
 				"spool": map[string]any{"type": "object", "additionalProperties": false, "description": "Webhooks taken and not yet made into events, kept on disk",
@@ -840,13 +842,19 @@ func (s *server) manifest() map[string]any {
 							"title":         map[string]any{"type": "string", "maxLength": 100, "description": "What people call it, as the tabs' links say: Open on GitHub; its type's name by default"},
 							"baseUrl":       map[string]any{"type": "string", "pattern": "^https?://", "description": "Where it is; left out for github.com, gitlab.com, bitbucket.org and dev.azure.com, required for Gitea and Bitbucket Data Center"},
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks are signed with (its token for GitLab and Azure DevOps); a second line holds the one before while it is rotated. Without it, the host's webhooks are taken only from a forwarder"),
-							"apiToken":      str("The file in secretsDir with a read-only token of the host's API, for the files a change touched and to check forwarded changes: GitHub contents and pull requests read, GitLab read_api, Bitbucket repository read, Azure DevOps Code read"),
-							"statusToken":   str("The file in secretsDir with a token that may write commit statuses, for Workflows' reportStatus; apart from apiToken so the read-only one stays read-only"),
-							"caFile":        map[string]any{"type": "string", "description": "A PEM file of the certificate authorities to trust for its API as well as the system's, such as a private CA of a self-hosted GitHub Enterprise or GitLab"},
+							"read": credential.Schema("The host API's read-only credential, for the files a change touched, to check forwarded changes, and for pull requests and branches: GitHub contents and pull requests read, GitLab read_api, Bitbucket repository read, Azure DevOps Code read", tokenUse, map[string]string{
+								credential.None:  "public repositories are read anonymously",
+								credential.Token: "a read-only token",
+							}),
+							"status": credential.Schema("A credential that can write commit statuses, for Workflows' reportStatus; apart from read, so that one stays read-only", tokenUse, map[string]string{
+								credential.None:  "reportStatus is refused",
+								credential.Token: "a token that can write commit statuses",
+							}),
+							"caFile": map[string]any{"type": "string", "description": "A PEM file of the certificate authorities to trust for its API as well as the system's, such as a private CA of a self-hosted GitHub Enterprise or GitLab"},
 							"allowedAddresses": map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string"},
 								"description": "Addresses or CIDR ranges its webhooks may come from; required for Azure DevOps, which cannot sign them"},
 							"verifyForwarded": map[string]any{"type": "boolean", "default": true,
-								"description": "Check changes a forwarder passes on with the host before taking them: the commit must be the branch's newest. Needs apiToken"},
+								"description": "Check changes a forwarder passes on with the host before taking them: the commit must be the branch's newest. Needs read"},
 						}}},
 			},
 		},

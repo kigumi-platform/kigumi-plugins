@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -74,6 +75,8 @@ type ociClient struct {
 	user string
 	pass string // the read token, "" to read anonymously
 
+	ecr *ecrAuth // ECR's credential, asked of AWS, in place of user and pass
+
 	mu     sync.Mutex
 	tokens map[string]bearer // by scope
 	basic  bool              // the registry asks for the credential itself
@@ -101,17 +104,20 @@ func repoName(reg *registry, p string) string {
 	return p
 }
 
+// testTransport, set by tests, changes the transport clients read through.
+var testTransport func(*http.Transport)
+
 // newOCIClient is a client for reg, its read token read from dir now, so a
 // token rotated in place takes on the next read.
 func newOCIClient(reg *registry, dir string) (*ociClient, error) {
 	c := &ociClient{reg: reg, base: "https://" + apiHost(reg), tokens: map[string]bearer{}}
-	if reg.ReadToken != "" {
-		b, err := os.ReadFile(filepath.Join(dir, reg.ReadToken))
+	if reg.Read.Source == credential.Token {
+		b, err := os.ReadFile(filepath.Join(dir, reg.Read.Token.File))
 		if err != nil {
-			return nil, fmt.Errorf("registries.%s: readToken: %w", reg.ID, err)
+			return nil, fmt.Errorf("registries.%s: read.token.file: %w", reg.ID, err)
 		}
 		c.pass = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
-		c.user = reg.ReadUsername
+		c.user = reg.Read.Token.Username
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if reg.CAFile != "" {
@@ -127,6 +133,12 @@ func newOCIClient(reg *registry, dir string) (*ociClient, error) {
 			return nil, fmt.Errorf("registries.%s: caFile has no certificate", reg.ID)
 		}
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	if reg.ecr != nil {
+		c.ecr, c.basic = reg.ecr, true // ECR asks for Basic: no round trip to learn it
+	}
+	if testTransport != nil {
+		testTransport(tr)
 	}
 	c.hc = &http.Client{Timeout: ociTimeout, Transport: logs.Transport(tr)}
 	return c, nil
@@ -144,13 +156,21 @@ func (c *ociClient) get(ctx context.Context, name, path, accept string) (*http.R
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		c.mu.Lock()
-		if t, ok := c.tokens[scope]; ok && time.Now().Before(t.expires) {
-			req.Header.Set("Authorization", "Bearer "+t.token)
-		} else if c.basic {
-			req.SetBasicAuth(cmpOr(c.user, "token"), c.pass)
+		if c.ecr != nil {
+			user, pass, err := c.ecr.credential(ctx)
+			if err != nil {
+				return nil, err
+			}
+			req.SetBasicAuth(user, pass)
+		} else {
+			c.mu.Lock()
+			if t, ok := c.tokens[scope]; ok && time.Now().Before(t.expires) {
+				req.Header.Set("Authorization", "Bearer "+t.token)
+			} else if c.basic {
+				req.SetBasicAuth(cmpOr(c.user, "token"), c.pass)
+			}
+			c.mu.Unlock()
 		}
-		c.mu.Unlock()
 		res, err := c.hc.Do(req)
 		if err != nil {
 			return nil, &errRegistry{err: err}
@@ -164,6 +184,10 @@ func (c *ociClient) get(ctx context.Context, name, path, accept string) (*http.R
 		}
 		challenge := res.Header.Get("WWW-Authenticate")
 		res.Body.Close()
+		if c.ecr != nil {
+			c.ecr.drop() // expired or revoked: ask AWS again, once
+			continue
+		}
 		if err := c.authenticate(ctx, challenge, scope); err != nil {
 			return nil, err
 		}

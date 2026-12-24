@@ -24,6 +24,7 @@ type fakeOCI struct {
 	repos map[string]map[string]string
 	order map[string][]string
 	reads atomic.Int32 // tags/list reads
+	basic atomic.Value // a string: the password it takes as Basic, user AWS, as ECR does
 }
 
 func newFakeOCI(t *testing.T, password string) *fakeOCI {
@@ -44,7 +45,13 @@ func newFakeOCI(t *testing.T, password string) *fakeOCI {
 				name = p[:i]
 			}
 		}
-		if r.Header.Get("Authorization") != "Bearer tok-repository:"+name+":pull" {
+		if pass, _ := f.basic.Load().(string); pass != "" {
+			if u, p, _ := r.BasicAuth(); u != "AWS" || p != pass {
+				w.Header().Set("WWW-Authenticate", `Basic realm="ecr"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		} else if r.Header.Get("Authorization") != "Bearer tok-repository:"+name+":pull" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="`+f.srv.URL+`/token",service="fake"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -148,8 +155,8 @@ func tagRig(t *testing.T) (*rig, *fakeOCI, string) {
 	index := f.seed()
 	dir := secretsDir(t, map[string]string{"lab-read": "read-pass\n", "lab-bad": "nope"})
 	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [
-		{"id": "lab", "type": "distribution", "host": %q, "title": "Lab", "readToken": "lab-read", "readUsername": "reader", "caFile": %q},
-		{"id": "bad", "type": "distribution", "host": "bad.example.com", "readToken": "lab-bad"},
+		{"id": "lab", "type": "distribution", "host": %q, "title": "Lab", "read": {"source": "token", "token": {"file": "lab-read", "username": "reader"}}, "caFile": %q},
+		{"id": "bad", "type": "distribution", "host": "bad.example.com", "read": {"source": "token", "token": {"file": "lab-bad"}}},
 		{"id": "ecr", "type": "ecr", "host": "123456789012.dkr.ecr.eu-west-1.amazonaws.com"}]}`, dir, f.host(), f.caFile(t)))
 	repo := func(name, url string) map[string]any {
 		return map[string]any{"kind": "Repository", "metadata": map[string]any{"namespace": "default", "name": name, "title": "App image"},
@@ -264,13 +271,13 @@ func TestTags(t *testing.T) {
 func TestTagsRefused(t *testing.T) {
 	g, f, _ := tagRig(t)
 	dir := secretsDir(t, map[string]string{"lab-read": "wrong"})
-	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [{"id": "lab", "type": "distribution", "host": %q, "readToken": "lab-read", "caFile": %q}]}`, dir, f.host(), f.caFile(t)))
+	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [{"id": "lab", "type": "distribution", "host": %q, "read": {"source": "token", "token": {"file": "lab-read"}}, "caFile": %q}]}`, dir, f.host(), f.caFile(t)))
 	rec := g.do("GET", labPath, "alice", nil, "")
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "registry_error") || strings.Contains(rec.Body.String(), "wrong") {
 		t.Fatalf("a refused read: %d %s", rec.Code, rec.Body)
 	}
 	// An untrusted certificate is a registry that can't be reached.
-	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [{"id": "lab", "type": "distribution", "host": %q, "readToken": "lab-read"}]}`, dir, f.host()))
+	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [{"id": "lab", "type": "distribution", "host": %q, "read": {"source": "token", "token": {"file": "lab-read"}}}]}`, dir, f.host()))
 	if rec := g.do("GET", labPath, "alice", nil, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("untrusted: %d %s", rec.Code, rec.Body)
 	}
@@ -339,10 +346,19 @@ func TestByVersion(t *testing.T) {
 
 func TestReadConfig(t *testing.T) {
 	for _, cfg := range []string{
-		`{"registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "readToken": "x"}]}`,
-		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "readToken": "../x"}]}`,
-		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "readUsername": "u"}]}`,
-		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "readToken": "x"}]}`,
+		`{"registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "token", "token": {"file": "x"}}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "token", "token": {"file": "../x"}}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "token"}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "token", "token": {}}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"token": {"file": "x"}}}]}`,
+		`{"registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "vault"}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "token", "token": {"file": "x"}}}]}`,
+		`{"registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "read": {"source": "aws", "aws": {}}}]}`,
+		`{"registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "aws"}}]}`,
+		`{"secretsDir": "/s", "registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "aws", "aws": {}, "token": {"file": "x"}}}]}`,
+		`{"registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "aws", "aws": {"roleArn": "arn:aws:iam::1:user/x"}}}]}`,
+		`{"registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "aws", "aws": {"externalId": "abc"}}}]}`,
+		`{"registries": [{"id": "a", "type": "ecr", "host": "1.dkr.ecr.eu-west-1.amazonaws.com", "read": {"source": "aws", "aws": {"roleArn": "arn:aws:iam::123456789012:role/r", "externalId": "x"}}}]}`,
 		`{"registries": [{"id": "a", "type": "harbor", "host": "h.example.com", "title": "` + strings.Repeat("x", 101) + `"}]}`,
 		`{"repositoryTabs": {}}`,
 	} {

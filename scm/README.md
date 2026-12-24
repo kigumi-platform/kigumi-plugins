@@ -33,7 +33,10 @@ Events hold paths and names only: no file contents, diffs or commit messages. Th
            - id: github
              type: github
              webhookSecret: github-webhook
-             apiToken: github-api
+             read:                    # the host API's read-only credential
+               source: token
+               token:
+                 file: github-api
    ```
 
 3. On the host, add a webhook to the repository or organisation:
@@ -56,7 +59,7 @@ A git Repository's page gets two tabs:
 
 An entity kept in repositories, such as a component in a monorepo, gets a **Pull requests** tab too: for each Repository in its `spec.repositories` (up to 5), the pull requests that change a file in its `path`, of the newest 100.
 
-They're read from the host with `apiToken`, as the person looking, who needs `scm.pullrequest.read` on the Repository. A person without it doesn't see the tabs. Answers are kept for a minute, or until a webhook of a change to the Repository comes, so a busy page doesn't spend the host's rate limit. Without `apiToken`, only public repositories can be read.
+They're read from the host with the `read` credential, as the person looking, who needs `scm.pullrequest.read` on the Repository. A person without it doesn't see the tabs. Answers are kept for a minute, or until a webhook of a change to the Repository comes, so a busy page doesn't spend the host's rate limit. Without `apiToken`, only public repositories can be read.
 
 ## Hosts
 
@@ -90,7 +93,7 @@ Authorization: Bearer <a token of the forwarder's service account>
 
 The service account needs `scm.event.create`. Holding it starts every repository trigger's runs, so grant it to the forwarder alone.
 
-With `apiToken` set, the plugin checks each change with the host before it answers. The commit must be there, and be the branch's newest for a push, or the pull request's head. A change the host doesn't confirm is `422 not_confirmed` and audited. A host that can't be reached is `503`, for the forwarder to try again.
+With a `read` credential, the plugin checks each change with the host before it answers. The commit must be there, and be the branch's newest for a push, or the pull request's head. A change the host doesn't confirm is `422 not_confirmed` and audited. A host that can't be reached is `503`, for the forwarder to try again.
 
 The same change heard both ways, straight and forwarded, is one change.
 
@@ -148,11 +151,17 @@ Without it, every webhook is dropped as `no_repository`.
 | `hosts[].title` | its type's name | What people call it, at most 100 characters, as the tabs' links say: "Open on GitHub". Set it for a host people know by another name, such as `GitHub Enterprise`. |
 | `hosts[].baseUrl` | the hosted service | Where it is. Leave it out for github.com, gitlab.com, bitbucket.org and dev.azure.com. Required for Gitea and Bitbucket Data Center. |
 | `hosts[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks are signed with; GitLab's and Azure DevOps' token. A second line holds the old one while rotating. Without it, the host's changes are taken only from a forwarder. |
-| `hosts[].apiToken` | none | The file in `secretsDir` with a read-only API token. Used for the files a change touched, to check forwarded changes, and for pull requests and branches. Scopes: GitHub contents and pull requests read, GitLab `read_api`, Bitbucket repository read, Azure DevOps Code read. Without it, public repositories are read anonymously. |
-| `hosts[].statusToken` | none | The file in `secretsDir` with a token that can write commit statuses, for Workflows' `reportStatus`. Kept apart from `apiToken`, so that one stays read-only. |
+| `hosts[].read` | anonymous | The host API's read-only credential: a `source` and that source's block. Used for the files a change touched, to check forwarded changes, and for pull requests and branches. Scopes: GitHub contents and pull requests read, GitLab `read_api`, Bitbucket repository read, Azure DevOps Code read. |
+| `hosts[].read.source` | `none` | `none` (public repositories are read anonymously) or `token`. |
+| `hosts[].read.token` | | Source `token`: a read-only token. |
+| `hosts[].read.token.file` | | The file in `secretsDir` with it, read on every use. |
+| `hosts[].status` | none | A credential that can write commit statuses, for Workflows' `reportStatus`. Kept apart from `read`, so that one stays read-only. |
+| `hosts[].status.source` | `none` | `none` (`reportStatus` is refused) or `token`. |
+| `hosts[].status.token` | | Source `token`: a token that can write commit statuses. |
+| `hosts[].status.token.file` | | The file in `secretsDir` with it, read on every use. |
 | `hosts[].caFile` | the system's | A PEM file of the certificate authorities to trust for its API as well as the system's, such as the private CA of a self-hosted GitHub Enterprise, GitLab or Gitea. Not a secret: a path, not a file in `secretsDir`. |
 | `hosts[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Required for Azure DevOps. |
-| `hosts[].verifyForwarded` | `true` | Check changes a forwarder passes on with the host before taking them. Needs `apiToken`. |
+| `hosts[].verifyForwarded` | `true` | Check changes a forwarder passes on with the host before taking them. Needs `read`. |
 
 ## Data
 

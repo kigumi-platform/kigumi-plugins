@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 )
 
 // Host types: the git hosts the plugin takes webhooks from and reads.
@@ -60,17 +62,21 @@ const azureMaxAge = 10 * time.Minute
 
 // hostConfig is one of the config's hosts.
 type hostConfig struct {
-	ID               string   `json:"id"`
-	Type             string   `json:"type"`
-	Title            string   `json:"title"`
-	BaseURL          string   `json:"baseUrl"`
-	WebhookSecret    string   `json:"webhookSecret"`
-	APIToken         string   `json:"apiToken"`
-	StatusToken      string   `json:"statusToken"`
-	AllowedAddresses []string `json:"allowedAddresses"`
-	VerifyForwarded  *bool    `json:"verifyForwarded"`
-	CAFile           string   `json:"caFile"`
+	ID               string            `json:"id"`
+	Type             string            `json:"type"`
+	Title            string            `json:"title"`
+	BaseURL          string            `json:"baseUrl"`
+	WebhookSecret    string            `json:"webhookSecret"`
+	Read             credential.Config `json:"read"`
+	Status           credential.Config `json:"status"`
+	AllowedAddresses []string          `json:"allowedAddresses"`
+	VerifyForwarded  *bool             `json:"verifyForwarded"`
+	CAFile           string            `json:"caFile"`
 }
+
+// tokenUse is what a host's credentials take: a token alone. Sources such
+// as a GitHub App or workload identity come as blocks of their own.
+var tokenUse = credential.Use{Sources: []string{credential.Token}}
 
 // host is a configured git host.
 type host struct {
@@ -102,7 +108,13 @@ func newHost(c hostConfig) (*host, error) {
 	if !strings.HasPrefix(c.BaseURL, "https://") && !strings.HasPrefix(c.BaseURL, "http://") {
 		return nil, fmt.Errorf("hosts.%s: baseUrl is required for %s, an http or https URL", c.ID, c.Type)
 	}
-	for _, f := range []string{c.WebhookSecret, c.APIToken, c.StatusToken} {
+	if err := c.Read.Check("hosts."+c.ID+".read", tokenUse); err != nil {
+		return nil, err
+	}
+	if err := c.Status.Check("hosts."+c.ID+".status", tokenUse); err != nil {
+		return nil, err
+	}
+	for _, f := range []string{c.WebhookSecret} {
 		if f != "" && (filepath.Base(f) != f || strings.HasPrefix(f, ".")) {
 			return nil, fmt.Errorf("hosts.%s: %q: a file name in secretsDir, not a path", c.ID, f)
 		}
@@ -147,7 +159,7 @@ func newHost(c hostConfig) (*host, error) {
 // verifyForwarded reports whether forwarded changes are checked with the
 // host: by default, when there is a read credential to check with.
 func (h *host) verifyForwarded() bool {
-	return h.APIToken != "" && (h.VerifyForwarded == nil || *h.VerifyForwarded)
+	return h.Read.Set() && (h.VerifyForwarded == nil || *h.VerifyForwarded)
 }
 
 // secrets reads the file name in dir: up to two values, one a line, the

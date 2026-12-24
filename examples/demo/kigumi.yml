@@ -376,8 +376,14 @@ plugins:
           baseUrl: https://127.0.0.1:8097
           caFile: data/forge/cert.pem  # forge's own certificate, as a host on a private CA has
           webhookSecret: forge-hook
-          apiToken: forge-api        # read-only: files a change touched, pull requests and branches
-          statusToken: forge-status  # commit statuses, for reportStatus
+          read:                      # read-only: files a change touched, pull requests and branches
+            source: token
+            token:
+              file: forge-api
+          status:                    # commit statuses, for reportStatus
+            source: token
+            token:
+              file: forge-status
           allowedAddresses: [127.0.0.1]
 
   - name: registry               # container registries' webhooks into image pushes, which start Workflows' image triggers
@@ -391,7 +397,10 @@ plugins:
           webhookSecret: forge-hook
           allowedAddresses: [127.0.0.1]
           title: Forge                 # on the Tags tab
-          readToken: forge-read        # its tags are read with this (Tags and Images tabs)
+          read:                        # how its tags are read (Tags and Images tabs)
+            source: token
+            token:
+              file: forge-read
           caFile: data/forge/cert.pem  # forge's own certificate, as a registry on a private CA has
 
   - name: workflows              # the Workflows page: form, review, start

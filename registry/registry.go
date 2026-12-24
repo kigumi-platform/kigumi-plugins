@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 )
 
 // Registry types: the artifact registries the plugin takes webhooks from.
@@ -86,21 +88,25 @@ var (
 
 // registryConfig is one of the config's registries.
 type registryConfig struct {
-	ID               string   `json:"id"`
-	Type             string   `json:"type"`
-	Host             string   `json:"host"`
-	WebhookSecret    string   `json:"webhookSecret"`
-	AllowedAddresses []string `json:"allowedAddresses"`
-	Title            string   `json:"title"`
-	ReadUsername     string   `json:"readUsername"`
-	ReadToken        string   `json:"readToken"`
-	CAFile           string   `json:"caFile"`
+	ID               string            `json:"id"`
+	Type             string            `json:"type"`
+	Host             string            `json:"host"`
+	WebhookSecret    string            `json:"webhookSecret"`
+	AllowedAddresses []string          `json:"allowedAddresses"`
+	Title            string            `json:"title"`
+	CAFile           string            `json:"caFile"`
+	Read             credential.Config `json:"read"`
 }
+
+// readUse is what a registry's read credential takes; ECR takes aws only,
+// and only it.
+var readUse = credential.Use{Sources: []string{credential.Token, credential.AWS}, Username: true}
 
 // registry is a configured registry.
 type registry struct {
 	registryConfig
 	nets []*net.IPNet
+	ecr  *ecrAuth // an ECR registry's credential, when its tags are read
 }
 
 func newRegistry(c registryConfig) (*registry, error) {
@@ -122,18 +128,13 @@ func newRegistry(c registryConfig) (*registry, error) {
 			return nil, fmt.Errorf("registries.%s: host %q is not an ECR registry's, <account>.dkr.ecr.<region>.amazonaws.com", c.ID, c.Host)
 		}
 	}
-	for _, f := range []string{c.WebhookSecret, c.ReadToken} {
+	if err := checkRead(&c); err != nil {
+		return nil, err
+	}
+	for _, f := range []string{c.WebhookSecret, c.Read.TokenFile()} {
 		if f != "" && (filepath.Base(f) != f || strings.HasPrefix(f, ".")) {
 			return nil, fmt.Errorf("registries.%s: %q: a file name in secretsDir, not a path", c.ID, f)
 		}
-	}
-	switch {
-	case c.ReadUsername != "" && c.ReadToken == "":
-		return nil, fmt.Errorf("registries.%s: readUsername goes with readToken", c.ID)
-	case c.Type == typeECR && c.ReadToken != "":
-		return nil, fmt.Errorf("registries.%s: ECR's tags are read with AWS credentials, which the plugin doesn't take yet: leave readToken out", c.ID)
-	case len(c.ReadUsername) > 256:
-		return nil, fmt.Errorf("registries.%s: readUsername is at most 256 characters", c.ID)
 	}
 	if c.Title = strings.TrimSpace(c.Title); c.Title == "" {
 		c.Title = registryTitles[c.Type]
@@ -141,6 +142,10 @@ func newRegistry(c registryConfig) (*registry, error) {
 		return nil, fmt.Errorf("registries.%s: title is at most 100 characters", c.ID)
 	}
 	r := &registry{registryConfig: c}
+	if c.Read.Source == credential.AWS {
+		_, region, _ := ecrHost(c.Host)
+		r.ecr = &ecrAuth{region: region, session: ecrSession(c.ID), roleARN: c.Read.AWS.RoleARN, externalID: c.Read.AWS.ExternalID}
+	}
 	for _, a := range c.AllowedAddresses {
 		if !strings.Contains(a, "/") {
 			if strings.Contains(a, ":") {
@@ -156,6 +161,21 @@ func newRegistry(c registryConfig) (*registry, error) {
 		r.nets = append(r.nets, n)
 	}
 	return r, nil
+}
+
+// checkRead checks c.Read: as a credential, then against c's type.
+func checkRead(c *registryConfig) error {
+	field := "registries." + c.ID + ".read"
+	if err := c.Read.Check(field, readUse); err != nil {
+		return err
+	}
+	switch {
+	case c.Type == typeECR && c.Read.Source == credential.Token:
+		return fmt.Errorf("%s.source: ECR's tags are read with AWS credentials, source aws", field)
+	case c.Read.Source == credential.AWS && c.Type != typeECR:
+		return fmt.Errorf("%s.source aws is for ecr registries", field)
+	}
+	return nil
 }
 
 // ecrHost is an ECR registry host's account and region.

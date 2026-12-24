@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
@@ -83,7 +84,7 @@ func newRig(t *testing.T) *rig {
 	}
 	g.s = s
 	g.configure(fmt.Sprintf(`{"secretsDir": %q, "hosts": [{"id": "gh", "type": "github",
-		"webhookSecret": "gh-hook", "apiToken": "gh-api", "statusToken": "gh-status"}]}`, g.dir))
+		"webhookSecret": "gh-hook", "read": {"source": "token", "token": {"file": "gh-api"}}, "status": {"source": "token", "token": {"file": "gh-status"}}}]}`, g.dir))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	s.run(ctx)
@@ -556,7 +557,7 @@ func TestRepositoryReads(t *testing.T) {
 		t.Errorf("GitHub down: %d %s", rec.Code, rec.Body)
 	}
 	// No status credential.
-	g.s.config().Hosts["gh"].StatusToken = ""
+	g.s.config().Hosts["gh"].Status = credential.Config{Source: credential.None}
 	if rec := g.do("POST", base+"/statuses", "alice", nil, status); rec.Code != http.StatusConflict {
 		t.Errorf("no status token: %d %s", rec.Code, rec.Body)
 	}

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/drone/go-scm/scm"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 )
 
 func sign(key string, body []byte) string {
@@ -132,12 +134,12 @@ func TestHostConfig(t *testing.T) {
 			t.Errorf("%+v taken", c)
 		}
 	}
-	h, err := newHost(hostConfig{ID: "x", Type: typeGitHub, APIToken: "t"})
+	h, err := newHost(hostConfig{ID: "x", Type: typeGitHub, Read: credential.Config{Source: credential.Token, Token: &credential.TokenSource{File: "t"}}})
 	if err != nil || h.BaseURL != "https://github.com" || !h.verifyForwarded() {
 		t.Errorf("%+v %v", h, err)
 	}
 	off := false
-	h, _ = newHost(hostConfig{ID: "x", Type: typeGitHub, APIToken: "t", VerifyForwarded: &off})
+	h, _ = newHost(hostConfig{ID: "x", Type: typeGitHub, Read: credential.Config{Source: credential.Token, Token: &credential.TokenSource{File: "t"}}, VerifyForwarded: &off})
 	if h.verifyForwarded() {
 		t.Error("verifyForwarded false")
 	}
