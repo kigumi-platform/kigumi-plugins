@@ -71,9 +71,9 @@ audit:
     - plugin: audit-sink-http
     - plugin: audit-sink-syslog
     - plugin: audit-sink-s3
-      batchWait: 10s               # fewer, bigger objects; 1m or more in production
+      batchWait: 2s                # fewer, bigger objects: short for the demo, 1m or more in production
     - plugin: audit-sink-lake
-      batchWait: 10s               # 5m or more for Security Lake
+      batchWait: 2s                # short for the demo; 5m or more for Security Lake
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin

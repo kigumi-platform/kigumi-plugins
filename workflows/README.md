@@ -299,7 +299,7 @@ spec:
   resources: {types: [catalog-entity], kinds: [workflow, group, user, serviceaccount, repository]}
 ```
 
-Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, it begins after the newest change, so older changes start nothing.
+Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, changes from before it started start nothing; one made after does, even if the plugin reads it only later, such as once the catalog has every source. After a gap longer than the scm plugin keeps, the plugin starts over from then.
 
 The engine, the catalog or core that cannot be reached is tried again for about two minutes; then the decision is `StartFailed` and the next change goes on.
 

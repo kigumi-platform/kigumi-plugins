@@ -98,6 +98,10 @@ type feed struct {
 	types    []string
 	optional bool
 	cursor   string // under evaluator.mu
+	// since is, while there is no cursor, when triggers came on for the
+	// feed: the plugin's start, or when the log lost what it had not read.
+	// Its events from before start nothing. Under evaluator.mu.
+	since time.Time
 }
 
 func newFeeds() (scm, registry *feed) {
@@ -149,6 +153,7 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		if b, err := os.ReadFile(filepath.Join(dir, f.file)); err == nil {
 			f.cursor = strings.TrimSpace(string(b))
 		}
+		f.since = s.now()
 	}
 	return e, nil
 }
@@ -238,12 +243,14 @@ func (e *evaluator) catchUp(ctx context.Context) {
 }
 
 // catchUpFeed evaluates a feed's events after its cursor, page by page,
-// keeping the cursor after each page. Without a cursor, the first time, it
-// starts after the newest: changes from before triggers were on start
-// nothing.
+// keeping the cursor after each page. Without a cursor, the first time,
+// changes from before triggers were on (f.since) start nothing; by their
+// time, not by what the log has when it is first read, which may be later:
+// a change that came while the catalog was still being read is not one of
+// them.
 func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 	e.mu.Lock()
-	fresh := f.cursor == ""
+	fresh, since := f.cursor == "", f.since
 	e.mu.Unlock()
 	for ctx.Err() == nil {
 		e.mu.Lock()
@@ -266,17 +273,21 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			e.s.triggerMissed.Inc()
 			e.s.health.Set(f.cond, false, "EventsMissed", upperFirst(f.what)+" were missed while the plugin was away")
 			e.setCursor(f, "")
-			return // the next read begins after the newest
+			e.mu.Lock()
+			f.since = e.s.now()
+			e.mu.Unlock()
+			return // the next read begins now: what the log keeps from before starts nothing
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read the "+f.name+" plugin's events", "err", err)
 			e.s.health.Set(f.cond, false, "EventsUnavailable", "Couldn't read "+f.what+": "+err.Error())
 			return
 		}
 		e.s.health.Set(f.cond, true, "Reading", "")
-		if !fresh {
-			for _, ev := range items {
-				e.evaluate(ctx, ev, wfs)
+		for _, ev := range items {
+			if fresh && ev.Time.Before(since) {
+				continue // from before triggers were on
 			}
+			e.evaluate(ctx, ev, wfs)
 		}
 		e.setCursor(f, next)
 		if len(items) == 0 || next == "" || next == cur {

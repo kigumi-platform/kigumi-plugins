@@ -75,14 +75,15 @@ func main() {
 	entityEvents(alice)
 	entityStatus(alice)
 	deployments(alice, bob)
-	triggers(alice, bob) // after deployments: its deploys change what runs where
 	badges(alice, guest)
 	// These mostly wait: for kigumi to notice a process broken, each its
-	// own (diagram-d2 crashed and hung, Dagu hung), and for the CLI's
-	// device login to come round. Run together, they wait together, each
-	// as its own copy of the user.
-	healer, watcher, cli := *alice, *alice, *bob
-	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher) }, func() { cliLogin(&cli) })
+	// own (diagram-d2 crashed and hung, Dagu hung), for the CLI's device
+	// login to come round, and for triggers' runs. Run together, they wait
+	// together, each as its own copy of the user. Triggers start runs in
+	// Dagu, so they go once Dagu answers again; and after deployments,
+	// whose deploys change what runs where.
+	healer, watcher, cli, trigAlice, trigBob := *alice, *alice, *bob, *alice, *bob
+	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) })
 	restartPlugin(alice, bob)
 	auditSinks()
 	auditStore(alice, bob)
@@ -539,7 +540,7 @@ func entityStatus(alice *user) {
 			if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(page, w) }) {
 				break
 			}
-			time.Sleep(time.Second)
+			time.Sleep(250 * time.Millisecond)
 		}
 		for _, w := range want {
 			if !strings.Contains(page, w) {
@@ -643,7 +644,7 @@ func liveWorkflows(alice *user) {
 				fail(alice, http.MethodGet, page, "no "+what+" in "+wait.String())
 				return false
 			}
-			time.Sleep(time.Second)
+			time.Sleep(250 * time.Millisecond)
 		}
 	}
 	// Paused in Dagu, as its operators do: kigumi only reads it. Reading
@@ -744,7 +745,7 @@ func runGate(alice, bob *user) {
 			fail(alice, http.MethodGet, page, "no Admitted condition from the run's gate")
 			return
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 	if body := string(alice.get(page)); !strings.Contains(body, "Started in kigumi by user:default/alice") {
 		fail(alice, http.MethodGet, page, "the gate did not see the run started in kigumi")
@@ -1010,7 +1011,7 @@ func docLinks(alice *user) {
 			fail(alice, http.MethodGet, "/_kigumi/status", "docs never said whether its links lead somewhere")
 			return
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -1101,7 +1102,7 @@ func platformHealth(alice *user) {
 			fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("notifications does not watch platform health: %+v", watching))
 			return
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -1183,7 +1184,7 @@ func auditSinks() {
 		return all.String()
 	}
 	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(store, name)); return string(b) }
-	// The S3 sink waits 10s (batchWait) to make bigger objects.
+	// The S3 sink waits batchWait (2s in the demo) to make bigger objects.
 	deadline := time.Now().Add(40 * time.Second)
 	for !(strings.Contains(read("http.jsonl"), restart) && strings.Contains(read("syslog.log"), restart) && strings.Contains(s3(), restart)) {
 		if time.Now().After(deadline) {
@@ -1656,7 +1657,7 @@ func deployments(alice, bob *user) {
 		}
 		return grid.Rows[i].Sources[0].Current.Version
 	}
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(250 * time.Millisecond) {
 		if !alice.getJSON(path, &grid) {
 			return
 		}
@@ -2372,7 +2373,7 @@ func validationRules(u *user) {
 				fail(u, http.MethodGet, path, "no problem with "+want+" in 90 seconds")
 				break
 			}
-			time.Sleep(time.Second)
+			time.Sleep(250 * time.Millisecond)
 		}
 	}
 }
@@ -2409,7 +2410,7 @@ func entityDefaults(u *user) {
 			fail(u, http.MethodGet, path, fmt.Sprintf("no team label filled in by %s in 90 seconds: labels %v, defaults %v", rule, e.Metadata.Labels, e.Defaults))
 			return
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -3097,7 +3098,7 @@ func startRun(u *user) {
 			fail(u, http.MethodGet, "/api/workflows/runs", "run "+started.ID+" did not finish in 2 minutes")
 			return
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -3209,7 +3210,7 @@ func tracing(alice *user) {
 		if root = spans("attr=" + url.QueryEscape("kigumi.request_id="+rid)); len(root) > 0 {
 			break
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 	if len(root) == 0 {
 		failed("tracing: no span of request " + rid + " reached tracesink")
@@ -3272,7 +3273,7 @@ func tracing(alice *user) {
 		if len(missing()) == 0 {
 			break
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 	for _, what := range missing() {
 		failed("tracing: trace " + id + " has no " + what)

@@ -321,12 +321,15 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (tw *trigWorld) push(typ, data string) {
+func (tw *trigWorld) push(typ, data string) { tw.pushAt(typ, data, time.Now()) }
+
+// pushAt adds a change made at when to the scm log.
+func (tw *trigWorld) pushAt(typ, data string, when time.Time) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	n := len(tw.events) + 1
 	tw.events = append(tw.events, fmt.Sprintf(`{"id": "ev-%d", "type": %q, "time": %q, "subject": "github.com/acme/platform", "data": %s}`,
-		n, typ, time.Now().UTC().Format(time.RFC3339), data))
+		n, typ, when.UTC().Format(time.RFC3339), data))
 }
 
 // pushImage adds a registry push to the registry log.
@@ -351,15 +354,16 @@ const mainPush = `{"host": "github", "url": "https://github.com/acme/platform", 
 const buildOnMain = `{"name": "build-on-main", "serviceAccount": "ci", "repository": {"ref": "acme", "push": {"branches": {"include": ["main"]}}},
  "with": {"BRANCH": "{trigger.ref}", "PR": "7", "SERVICE": "{name}"}}`
 
-// The first read begins after the newest change; a change after it starts
+// Changes from before triggers were on start nothing; a change after starts
 // a run as the trigger's account, which is assumed for the Workflow, once,
 // however often it is read.
 func TestTriggerStartsRun(t *testing.T) {
 	tw := newTrigWorld(t, buildOnMain+`, {"name": "dev", "serviceAccount": "ci", "repository": {"ref": "acme", "push": {"branches": {"include": ["dev"]}}}}`)
 	ctx := context.Background()
-	tw.push(eventPush, mainPush) // from before triggers were on
-	tw.push(eventPush, mainPush)
-	tw.push(eventPush, mainPush)
+	before := time.Now().Add(-time.Hour) // from before triggers were on
+	tw.pushAt(eventPush, mainPush, before)
+	tw.pushAt(eventPush, mainPush, before)
+	tw.pushAt(eventPush, mainPush, before)
 	tw.ev.catchUp(ctx)
 	if len(tw.starts) != 0 || tw.ev.scm.cursor != "3" {
 		t.Fatalf("old changes started %d runs; cursor %q", len(tw.starts), tw.ev.scm.cursor)
@@ -483,6 +487,20 @@ func TestTriggerAccount(t *testing.T) {
 	}
 }
 
+// The first read is not where triggers came on: a change after the plugin
+// started, read first only once the catalog has every source, starts its
+// run. (A smoke run on fresh data lost its first push this way.)
+func TestTriggerFirstReadLate(t *testing.T) {
+	tw := newTrigWorld(t, buildOnMain)
+	tw.ev.scm.since = time.Now().Add(-time.Minute) // started a minute ago, nothing read yet
+	tw.pushAt(eventPush, mainPush, time.Now().Add(-time.Hour))
+	tw.push(eventPush, mainPush)
+	tw.ev.catchUp(context.Background())
+	if len(tw.starts) != 1 || tw.starts[0]["cause"] != "ev-2" || tw.ev.scm.cursor != "2" {
+		t.Fatalf("runs %v, cursor %q: want the change after the start's", tw.starts, tw.ev.scm.cursor)
+	}
+}
+
 // Changes the scm plugin no longer keeps are counted as missed, and the
 // read goes on from the newest.
 func TestTriggerEventsMissed(t *testing.T) {
@@ -493,7 +511,7 @@ func TestTriggerEventsMissed(t *testing.T) {
 	if c, _ := tw.s.health.Get(condTriggers); c.Status != "False" || c.Reason != "EventsMissed" || tw.ev.scm.cursor != "" {
 		t.Errorf("condition %+v, cursor %q", c, tw.ev.scm.cursor)
 	}
-	tw.push(eventPush, mainPush) // kept from before: starts nothing
+	tw.pushAt(eventPush, mainPush, time.Now().Add(-time.Hour)) // kept from before: starts nothing
 	tw.gone = false
 	tw.ev.catchUp(context.Background())
 	if c, _ := tw.s.health.Get(condTriggers); c.Status != "True" || tw.ev.scm.cursor != "1" || len(tw.starts) != 0 {
