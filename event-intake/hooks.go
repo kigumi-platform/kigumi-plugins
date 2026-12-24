@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -285,12 +286,14 @@ func newHookCache(s *server) *catalog.Cache[map[string]*hook] {
 
 func (s *server) fetchHooks(ctx context.Context) (map[string]*hook, bool, error) {
 	out := map[string]*hook{}
+	var all []*hookEntity
 	complete, err := s.catalog.List(ctx, catalog.Query{Kind: hookKind}, "", func(b json.RawMessage) {
 		var e hookEntity
 		if err := json.Unmarshal(b, &e); err != nil {
 			slog.Warn("ignoring an incoming webhook", "err", err)
 			return
 		}
+		all = append(all, &e)
 		h, err := readHook(&e)
 		if err != nil {
 			slog.Warn("ignoring an incoming webhook", "ref", e.ref(), "err", err)
@@ -301,7 +304,35 @@ func (s *server) fetchHooks(ctx context.Context) (map[string]*hook, bool, error)
 	if errors.Is(err, catalog.ErrNoCatalog) {
 		return out, true, nil
 	}
+	if err == nil && complete {
+		s.reportHooks(ctx, all)
+	}
 	return out, complete, err
+}
+
+// reconcileHooks reads the incoming webhooks at each change of them or of
+// a service account, and each minute, so their Ready conditions follow
+// without a request.
+func (s *server) reconcileHooks(ctx context.Context, w *catalog.Watcher) {
+	kick := make(chan struct{}, 1)
+	w.On([]string{hookKind, "serviceaccount"}, func(catalog.Change) {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	})
+	t := time.NewTicker(hooksTTL)
+	defer t.Stop()
+	for {
+		s.hooks.Load(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-kick:
+			s.hooks.Forget()
+		case <-t.C:
+		}
+	}
 }
 
 // errRefused is a request that isn't the tool's; its text is the reason
@@ -322,9 +353,33 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("namespace") + "/" + r.PathValue("name")
 	hooks, complete := s.hooks.Load(r.Context())
 	h := hooks[key]
+	// What came and what it came to, for the Received tab. A refused
+	// request keeps its headers only: its body is a stranger's.
+	cw := &capture{ResponseWriter: w}
+	w = cw
+	rec := request{ID: newRequestID(), At: s.now().UTC(), Address: addr}
+	var body []byte
+	var ev *cdevent
+	if h != nil {
+		defer func() {
+			rec.outcome(cw)
+			x := &exchange{Headers: shownHeaders(r.Header, &h.Verify)}
+			if rec.Result != resultRefused {
+				x.Body, x.Truncated = shownBody(body)
+			}
+			if ev != nil {
+				rec.Type, rec.EventID = ev.Context.Type, ev.Context.ID
+				x.Event, _ = json.Marshal(ev.raw)
+			}
+			rec.Exchange = x
+			s.received.add(h.Ref, rec)
+			s.reportReceiving(h.Ref, rec)
+		}()
+	}
 	refuse := func(ref, reason string) {
 		s.refused.add(ref, addr, reason)
 		s.m.hooks.WithLabelValues("refused").Inc()
+		rec.Result, rec.Message = resultRefused, reason
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "the request isn't from a sender this incoming webhook takes")
 	}
 	if h == nil {
@@ -340,7 +395,8 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 		refuse(h.Ref, "bad_address")
 		return
 	}
-	body, err := readLimited(w, r, c.MaxBodyBytes)
+	var err error
+	body, err = readLimited(w, r, c.MaxBodyBytes)
 	if err != nil {
 		return
 	}
@@ -364,7 +420,7 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the incoming webhook can't check requests now; try again")
 		return
 	}
-	ev, err := mapRequest(r.Context(), h, r.Header, body, s.now())
+	ev, err = mapRequest(r.Context(), h, r.Header, body, s.now())
 	switch {
 	case errors.Is(err, errFiltered):
 		s.m.hooks.WithLabelValues("filtered").Inc()
@@ -395,6 +451,13 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 	// The account is who sent it, for the audit trail too.
 	r.Header.Set(identity.Header, token)
 	s.answer(w, r, c, sender{token: token, sub: h.Account, via: h.Ref}, []item{{ev: ev}}, false)
+}
+
+// newRequestID is a request's id on the Received tab.
+func newRequestID() string {
+	b := make([]byte, 9)
+	_, _ = rand.Read(b)
+	return "req-" + hex.EncodeToString(b)
 }
 
 // readLimited reads at most max bytes of the body, or answers why not.
@@ -598,6 +661,15 @@ func mapRequest(ctx context.Context, h *hook, header http.Header, raw []byte, no
 		s, _ := out.Value().(string)
 		return s, nil
 	}
+	// optional is str for what may be left out: a field the request
+	// hasn't gives nothing, as tools leave fields out.
+	optional := func(p cel.Program, what string) (string, error) {
+		s, err := str(p, what)
+		if err != nil && (strings.Contains(err.Error(), "no such key") || strings.Contains(err.Error(), "no such attribute")) {
+			return "", nil
+		}
+		return s, err
+	}
 	for i, m := range h.Mappings {
 		if m.when != nil {
 			out, _, err := m.when.ContextEval(ctx, vars)
@@ -622,7 +694,7 @@ func mapRequest(ctx context.Context, h *hook, header http.Header, raw []byte, no
 		e.Context.Source = "/kigumi/" + h.Ref
 		e.Context.Type = "dev.cdevents." + m.Type + ".0.2.0"
 		e.Context.Timestamp = now.UTC().Format(time.RFC3339Nano)
-		if ts, err := str(m.timestamp, at+"timestamp"); err != nil {
+		if ts, err := optional(m.timestamp, at+"timestamp"); err != nil {
 			return nil, err
 		} else if ts != "" {
 			if _, err := time.Parse(time.RFC3339Nano, ts); err != nil {
@@ -630,7 +702,7 @@ func mapRequest(ctx context.Context, h *hook, header http.Header, raw []byte, no
 			}
 			e.Context.Timestamp = ts
 		}
-		sub, err := str(m.subject, at+"subject")
+		sub, err := optional(m.subject, at+"subject")
 		if err != nil {
 			return nil, err
 		}
@@ -638,7 +710,7 @@ func mapRequest(ctx context.Context, h *hook, header http.Header, raw []byte, no
 		e.Subject.Type = subjectType(m.Type)
 		content := map[string]any{}
 		for k, p := range m.fields {
-			v, err := str(p, at+"fields."+k)
+			v, err := optional(p, at+"fields."+k)
 			if err != nil {
 				return nil, err
 			}
@@ -653,8 +725,9 @@ func mapRequest(ctx context.Context, h *hook, header http.Header, raw []byte, no
 		}
 		if ent != "" {
 			e.CustomData, _ = json.Marshal(map[string]string{"kigumiEntity": ent})
+			e.entityFrom = at + "entity"
 		}
-		e.raw = map[string]any{"context": map[string]any{"id": e.Context.ID, "source": e.Context.Source, "type": e.Context.Type},
+		e.raw = map[string]any{"context": map[string]any{"specversion": e.Context.SpecVersion, "id": e.Context.ID, "source": e.Context.Source, "type": e.Context.Type, "timestamp": e.Context.Timestamp},
 			"subject": map[string]any{"id": e.Subject.ID, "type": e.Subject.Type, "content": content}}
 		return e, nil
 	}

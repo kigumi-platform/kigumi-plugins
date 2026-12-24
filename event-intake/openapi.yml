@@ -1,0 +1,123 @@
+openapi: 3.1.0
+info:
+  title: event-intake
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/event-intake` by
+    default), which the Received tab of an IncomingWebhook calls as the
+    signed-in user: what came to the incoming webhook lately, and what
+    became of each request.
+paths:
+  /received:
+    get:
+      operationId: listReceived
+      summary: What an incoming webhook received
+      description: >
+        Its latest 200 requests checked as the tool's, and its latest 20
+        refused, newest first: what each came to (taken as an event, sent
+        before, filtered out by the mappings, refused, or why no event was
+        made). Needs event-intake.delivery.read on the incoming webhook.
+      parameters:
+        - { name: entity, in: query, required: true, description: "The IncomingWebhook, `incomingwebhook.events.kigumi:namespace/name`.", schema: { type: string, examples: ["incomingwebhook.events.kigumi:default/github"] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string } }
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, refused]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Request" } }
+                  total: { type: integer }
+                  refused: { type: integer, description: How many of them were refused. }
+                  nextCursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /received/{id}:
+    get:
+      operationId: getReceived
+      summary: What one request sent
+      description: >
+        The request's headers, credentials and signatures shown as `…`, its
+        body, cut at 16 KiB, and the CDEvent made of it. A refused request
+        keeps its headers only. Kept for the latest 50 of each list. The
+        body can hold more than the event made of it, so this needs
+        event-intake.payload.read on the incoming webhook, and each look is
+        recorded in the audit trail (event-intake.payload.read) before it is
+        answered: 503 when the trail can't take it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: entity, in: query, required: true, description: The IncomingWebhook., schema: { type: string } }
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, at, result, exchange]
+                properties:
+                  id: { type: string }
+                  at: { type: string, format: date-time }
+                  result: { type: string }
+                  exchange: { $ref: "#/components/schemas/Exchange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_entity, forbidden, not_found, catalog_unavailable, audit_unavailable] }
+            message: { type: string }
+    Request:
+      type: object
+      required: [id, at, result, status, inspectable]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        address: { type: string, description: Where it came from. }
+        result:
+          type: string
+          description: >
+            What it came to: accepted, duplicate, filtered, refused, or why
+            no event was made, such as unmatched, forbidden or map_failed.
+        status: { type: integer, description: The HTTP status the tool was answered. }
+        message: { type: string, description: "Why, cut short; for a refused request, such as bad_signature." }
+        type: { type: string, description: The CDEvent's type. }
+        eventId: { type: string, description: The event's id. }
+        entity: { type: string, description: The entity the event is about. }
+        inspectable: { type: boolean, description: "Its request is kept and the viewer holds event-intake.payload.read: GET /received/{id}." }
+    Exchange:
+      type: object
+      required: [headers]
+      properties:
+        headers: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        body: { type: string }
+        truncated: { type: boolean, description: The body was cut at 16 KiB. }
+        event: { type: object, description: The CDEvent made of it. }
+  responses:
+    Error:
+      description: >
+        400 bad_entity, bad_request or bad_cursor; 401 without a user; 403
+        forbidden without the permission; 404 not_found; 502
+        catalog_unavailable or permission_unavailable; 503
+        audit_unavailable.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

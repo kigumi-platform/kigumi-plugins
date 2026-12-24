@@ -25,7 +25,7 @@ const testToken = "test-token"
 
 // contracts checks every response the tests get against the plugin
 // protocol and cdevents.v1.
-var contracts = plugintest.New(testToken).Provides("cdevents.v1", "entity-validator.v1").Config("README.md")
+var contracts = plugintest.New(testToken).Provides("cdevents.v1", "entity-validator.v1", "catalog-entity-ui.v1").Config("README.md")
 
 func TestMain(m *testing.M) {
 	if os.Getenv("EVENT_INTAKE_TEST_LOG") == "" {
@@ -49,7 +49,12 @@ const (
 // ops's, nobody reads nothing.
 func allow(who, perm, ref string) bool {
 	devs := ref == receipts || ref == receiptsRepo || ref == receiptsImg
+	hook := strings.HasPrefix(ref, hookKind+":default/")
 	switch who {
+	case "dev-reader": // sees what came, not the payloads
+		return hook && perm == "event-intake.delivery.read"
+	case "dev-lead":
+		return hook && (perm == "event-intake.delivery.read" || perm == "event-intake.payload.read")
 	case "ci-dev":
 		return devs
 	case "ci-ops":
@@ -203,6 +208,10 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "ServiceAccount", "metadata": map[string]any{"namespace": "default", "name": "x"},
 			"spec": map[string]any{"owner": owner, "assumableBy": []string{"event-intake"}}})
 	default:
+		if name, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/"+hookKind+"/default/"); ok && who != "nobody" {
+			writeJSON(w, http.StatusOK, map[string]any{"kind": "IncomingWebhook", "metadata": map[string]any{"namespace": "default", "name": name}, "spec": map[string]any{}})
+			return
+		}
 		name, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/")
 		if !ok || who == "nobody" || (name != "receipts" && name != "billing") {
 			writeError(w, http.StatusNotFound, "not_found", r.URL.Path)

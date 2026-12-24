@@ -80,6 +80,9 @@ type cdevent struct {
 	// entity is a CloudEvents extension's kigumientity, for tools that set
 	// extensions but not customData.
 	entity string
+	// entityFrom is what named the entity, for messages: an incoming
+	// webhook's mapping rather than customData.
+	entityFrom string
 }
 
 // eventData is cdevents.v1's data of every type.

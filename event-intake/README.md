@@ -23,7 +23,21 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
        run: /usr/local/bin/event-intake
    ```
 
-2. Give your CI a service account of the team's, and grant it `cdevents.event.create` on the team's entities:
+2. If the catalog is closed (the default), let the plugin read IncomingWebhooks, service accounts and groups (an owner it can't read is left out of what it reads):
+
+   ```yaml
+   apiVersion: rbac.kigumi/v1
+   kind: RoleBinding
+   metadata: { name: event-intake-reads-hooks }
+   spec:
+     role: plugin-reader          # catalog.entity.read
+     plugins: [event-intake]
+     resources: { types: [catalog-entity], kinds: [incomingwebhook.events.kigumi, serviceaccount, group] }
+   ```
+
+   For IncomingWebhooks, also set `assumeServiceAccounts: true` on the plugin and `config.secretsDir`.
+
+3. Give your CI a service account of the team's, and grant it `cdevents.event.create` on the team's entities:
 
    ```yaml
    apiVersion: rbac.kigumi/v1
@@ -36,7 +50,7 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
          entities: { owners: [group:default/dev] }
    ```
 
-3. Send an event from the CI job, with the account's token (an API token, or a CI job's token exchanged for one):
+4. Send an event from the CI job, with the account's token (an API token, or a CI job's token exchanged for one):
 
    ```sh
    curl -sf https://kigumi.example.com/api/_cap/cdevents.v1/events \
@@ -87,9 +101,20 @@ The tool posts to `https://kigumi.example.com/api/_cap/cdevents.v1/hooks/default
 
 Secrets are named, never written in the catalog. Each is a file in the owner's folder, `<secretsDir>/<namespace>/<group>/<name>`, so a team can only name its own. A file holds one value a line: add the new one, move the tool to it, then drop the old.
 
-**Mapping.** The first mapping whose `when` is true makes the event. Each field is a CEL expression of `body` (the JSON, or a form's `payload` field) and `headers` (lowercase names). Each gives a string: wrap a number in `string()`, as `string(body.workflow_run.id)`. `id` is required: a redelivery with the same id is one event. `entity` is optional; without it, the event is matched by `fields.repository` or `fields.artifactId`, as any CDEvent. A request no mapping takes is answered `204`.
+**Mapping.** The first mapping whose `when` is true makes the event. Each field is a CEL expression of `body` (the JSON, or a form's `payload` field) and `headers` (lowercase names). Each gives a string: wrap a number in `string()`, as `string(body.workflow_run.id)`. A field, `subject` or `timestamp` naming what the request hasn't is left out; an `id` or `entity` that can't be worked out fails the request (`422 map_failed`). `id` is required: a redelivery with the same id is one event. `entity` is optional; without it, the event is matched by `fields.repository` or `fields.artifactId`, as any CDEvent. A request no mapping takes is answered `204`.
 
 **Answers.** A path that names no IncomingWebhook and a request that fails its check are both `401`, so the answer doesn't tell which exist. Refusals are audited as `cdevents.webhook.refuse`, one event per IncomingWebhook and address each minute. Otherwise the answer is as for one event below; `403` also when the account isn't the owner's or doesn't name event-intake.
+
+### The Received tab
+
+An IncomingWebhook's page has a Received tab: its latest 200 requests checked as the tool's, and apart from them its latest 20 refused, so strangers' requests can't push the tool's out. Each shows what it came to: an event made, sent before, filtered out, refused and why, or why no event was made. Details shows a request's headers, credentials and signatures as `…`, its body (not for a refused one) and the event made of it.
+
+| Permission, on the IncomingWebhook | Lets one |
+|---|---|
+| `event-intake.delivery.read` | See the tab |
+| `event-intake.payload.read` | See Details. Each look is audited as `event-intake.payload.read` |
+
+Its page also shows two conditions: `Ready`, False with why when it can't take requests (no secret, an account that isn't the owner's), and `Receiving`, how its last request checked as the tool's went. Refused requests don't change it, so strangers can't make a webhook look broken.
 
 ## Events
 
@@ -165,6 +190,7 @@ The plugin keeps, in its data directory:
 
 - `events.jsonl`: the events of the last day, for `listEvents`, written before a tool is answered. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
 - `seen.json`: the events' sources and ids of the last day, to tell one sent again.
+- `received/`: each incoming webhook's latest requests, for its Received tab.
 
 See [the backup guide](../guides/backup.md).
 

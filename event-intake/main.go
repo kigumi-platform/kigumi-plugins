@@ -135,6 +135,10 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
 		s.hooks.Watch(w, hookKind)
 		go w.Run(ctx)
+		// Each incoming webhook's conditions show on its page.
+		s.status = catalog.NewStatusReporter(s.catalog.Core, token)
+		go s.status.Run(ctx)
+		go s.reconcileHooks(ctx, w)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

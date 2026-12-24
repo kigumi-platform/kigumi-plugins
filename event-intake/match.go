@@ -111,7 +111,7 @@ func (s *server) match(ctx context.Context, c *config, e *cdevent, typ, identity
 		return canonical(b, r), "", nil
 	}
 	if r := e.customEntity(); r != "" {
-		return read(r, "customData.kigumiEntity")
+		return read(r, cmpOr(e.entityFrom, "customData.kigumiEntity"))
 	}
 	d := e.data("", "")
 	for _, u := range []string{repoURL(d.Repository), purlURL(d.ArtifactID)} {

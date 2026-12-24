@@ -1,0 +1,40 @@
+# Events in (event-intake): dev's CI posts its own webhook to dev-ci, which
+# event-intake checks by the token in X-Ci-Token (the secret
+# data/event-intake-secrets/default/dev/dev-ci-hook, written by run.sh),
+# makes a CDEvent of, and sends as dev-ci: the account may send events
+# about dev's entities only (policies/events.yaml).
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: dev-ci
+  title: Dev CI
+  description: Sends dev's delivery events into kigumi.
+spec:
+  type: automation
+  owner: dev
+  memberOf: [dev]
+  assumableBy: [event-intake]
+---
+apiVersion: events.kigumi/v1
+kind: IncomingWebhook
+metadata:
+  name: dev-ci
+  title: Dev CI
+  description: Deploys and pipeline runs from dev's CI.
+spec:
+  owner: dev
+  serviceAccount: dev-ci
+  verify:
+    type: token
+    token: {secret: dev-ci-hook, header: X-Ci-Token}
+  mappings:
+    - when: "body.kind == 'deploy'"
+      type: service.deployed
+      id: body.id
+      entity: "'component:default/' + body.service"
+      fields: {environment: body.env, url: body.url}
+    - when: "body.kind == 'pipeline'"
+      type: pipelinerun.finished
+      id: body.id
+      entity: "'component:default/' + body.service"
+      fields: {name: body.pipeline, outcome: body.outcome, url: body.url}

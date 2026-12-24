@@ -24,3 +24,28 @@ spec:
       permissions: [notify-webhook.delivery.read]
       resources: {types: [catalog-entity], kinds: [eventsubscription.notify.kigumi]}
       when: ownerDepth >= 0
+---
+# Events in (event-intake): dev-ci, the account dev's IncomingWebhook sends
+# as, sends events about what dev owns; dev sees what came to its incoming
+# webhooks (Received), and admins the requests in full (Details).
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-ci-sends-own}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/dev-ci]
+      permissions: [catalog.entity.read, cdevents.event.create]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-sees-received}
+spec:
+  rules:
+    - effect: allow
+      subjects: [group:default/dev]
+      permissions: [event-intake.delivery.read]
+      resources: {types: [catalog-entity], kinds: [incomingwebhook.events.kigumi]}
+      when: ownerDepth >= 0

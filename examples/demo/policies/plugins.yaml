@@ -80,3 +80,11 @@ spec:
   role: plugin-reader
   plugins: [catalog-api-docs]
   resources: {types: [catalog-entity], kinds: [api, component]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: event-intake-reads-hooks}
+spec:
+  role: plugin-reader
+  plugins: [event-intake]
+  resources: {types: [catalog-entity], kinds: [incomingwebhook.events.kigumi, serviceaccount, group]}

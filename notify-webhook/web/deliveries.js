@@ -10,7 +10,7 @@ const PAGE = 25;
 
 const RESULTS = {
   delivered: { label: "Delivered", tone: "k-tone-ok" },
-  dead_lettered: { label: "Dead letter", tone: "k-tone-error" },
+  dead_lettered: { label: "Dead letter", tone: "k-tone-danger" },
   not_allowed: { label: "Not allowed", tone: "", title: "The subscription's service account can't read what this event is about, so it wasn't sent" },
   not_selected: { label: "Not selected", tone: "", title: "The subscription's entities don't include what this event is about, so it wasn't sent" },
   retried: { label: "Tried again", tone: "k-tone-info" },

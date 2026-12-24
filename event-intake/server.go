@@ -123,9 +123,13 @@ type server struct {
 
 	// Incoming webhooks: the catalog's, the refusals counted for audit,
 	// and assume, which acts as a hook's account; replaceable for tests.
-	hooks   *catalog.Cache[map[string]*hook]
-	refused *refusals
-	assume  func(ctx context.Context, sub, forRef string) (string, serviceaccount.Account, error)
+	hooks    *catalog.Cache[map[string]*hook]
+	refused  *refusals
+	received *received
+	// status reports incoming webhooks' conditions; nil without core.
+	status *catalog.StatusReporter
+	known  map[string]bool // the incoming webhooks last read, under mu
+	assume func(ctx context.Context, sub, forRef string) (string, serviceaccount.Account, error)
 
 	m struct {
 		reg       *metrics.Registry
@@ -150,6 +154,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.limits = &limiter{now: func() time.Time { return s.now() }, buckets: map[string]*bucket{}}
 	s.hooks = newHookCache(s)
 	s.refused = &refusals{counts: map[refusalKey]*refusal{}}
+	s.received = newReceived(filepath.Join(dataDir, "received"))
 	s.assume = serviceaccount.NewAssumer(core, token, nil).Assume
 	var err error
 	if s.seen, err = openSeen(filepath.Join(dataDir, "seen.json"), func() time.Time { return s.now() }); err != nil {
@@ -168,9 +173,9 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("POST /_kigumi/cap/"+capability+"/hooks/{namespace}/{name}", s.handleHook)
 	s.api.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
-	})
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("/", s.serveUI)
 	s.health.ReadyWhen(health.Configured)
 	s.health.Set("Publishing", true, "UpToDate", "")
 	return s, nil
@@ -195,7 +200,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	route.Named(s.api).ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -536,6 +541,7 @@ func (s *server) run(ctx context.Context) {
 	go s.audit.Run(ctx)
 	go s.publish(ctx)
 	go s.refused.run(ctx, s)
+	go s.received.run(ctx)
 }
 
 // publish sends taken events to core in order, and lets go of them only
@@ -649,9 +655,21 @@ func (s *server) manifest() map[string]any {
 		"title":       "Delivery events",
 		"description": "Takes CDEvents from CI, deploy, test and incident tools, ties each to its catalog entity, and publishes them for Workflows' triggers and event subscriptions",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"provides":    []string{capability, validatorCapability},
+		"provides":    []string{capability, validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1", "permission.v1"},
-		"events":      map[string]any{"provides": types},
+		"optional":    []string{"entity-status.v1"},
+		"audit":       map[string]any{"types": s.auditTypes()},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the tab's module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"permissions": []map[string]any{
+			{"name": s.permRead(), "resource": "catalog-entity", "description": "See what came to an incoming webhook lately and what became of each request: results, events made and who sent them"},
+			{"name": s.permPayload(), "resource": "catalog-entity", "implies": []string{s.permRead()}, "description": "See the requests a tool sent to an incoming webhook: headers, secrets masked, and bodies"},
+		},
+		"events": map[string]any{"provides": types, "subscribes": []string{catalog.EntityChanged}},
+		// What it may make the catalog do for a person: matching reads as
+		// the sender, and the Received tab as the viewer.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

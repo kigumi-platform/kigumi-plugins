@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -214,14 +215,15 @@ func TestHookVerifyTypes(t *testing.T) {
 		"basic wrong":         {path("basic"), http.Header{"X-Kigumi-Webhook-Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("tool:nope"))}}, body("9"), http.StatusUnauthorized},
 		"core's credential":   {path("bearer"), http.Header{"X-Kigumi-Webhook-Authorization": {""}}, body("10"), http.StatusUnauthorized},
 		"mapping gives no id": {path("gl"), http.Header{"X-Gitlab-Token": {"gitlab-token-value"}}, `{"env": "prod"}`, http.StatusUnprocessableEntity},
+		"field left out":      {path("gl"), http.Header{"X-Gitlab-Token": {"gitlab-token-value"}}, `{"id": "11"}`, http.StatusAccepted},
 	} {
 		if code := g.deliver(c.path, c.h, c.body); code != c.want {
 			t.Errorf("%s: %d, want %d", name, code, c.want)
 		}
 	}
-	evs := g.published(4)
+	evs := g.published(5)
 	for _, ev := range evs {
-		if ev["type"] != "cdevents.service.deployed.v1" || ev["data"].(map[string]any)["environment"] != "prod" {
+		if env := ev["data"].(map[string]any)["environment"]; ev["type"] != "cdevents.service.deployed.v1" || (env != "prod" && env != nil) {
 			t.Errorf("published %v", ev)
 		}
 	}
@@ -319,5 +321,101 @@ func TestValidateHooks(t *testing.T) {
 	}
 	if rec := g.do("GET", "/_kigumi/cap/entity-validator.v1/kinds", "", nil, ""); !strings.Contains(rec.Body.String(), hookKind) {
 		t.Errorf("kinds: %s", rec.Body)
+	}
+}
+
+func TestReceivedTab(t *testing.T) {
+	g := hookRig(t, githubHook("github", `{"type": "hmac", "hmac": {"secret": "gh"}}`, `[]`))
+	body := workflowRun("success")
+	gh := func(delivery, sig string) http.Header {
+		return http.Header{"X-Github-Event": {"workflow_run"}, "X-Github-Delivery": {delivery}, "X-Hub-Signature-256": {sig}, "X-Kigumi-Webhook-Authorization": {"Bearer leak"}}
+	}
+	g.deliver(hookPath, gh("r1", ghSign(ghSecret, body)), body)
+	g.deliver(hookPath, gh("r2", ghSign("not-the-secret-at-all", body)), body)
+	g.deliver(hookPath, http.Header{"X-Github-Event": {"ping"}, "X-Github-Delivery": {"r3"}, "X-Hub-Signature-256": {ghSign(ghSecret, `{}`)}}, `{}`)
+
+	if rec := g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", nil, ""); !strings.Contains(rec.Body.String(), hookKind) {
+		t.Errorf("extensions: %d %s", rec.Code, rec.Body)
+	}
+	presence := func(who string) string {
+		return g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/presence?entity="+url.QueryEscape(ghRef), who, nil, "").Body.String()
+	}
+	if !strings.Contains(presence("dev-reader"), `"present":true`) || !strings.Contains(presence("ci-ops"), `"present":false`) {
+		t.Errorf("presence: %s / %s", presence("dev-reader"), presence("ci-ops"))
+	}
+
+	list := g.do("GET", "/api/event-intake/received?entity="+url.QueryEscape(ghRef), "dev-reader", nil, "")
+	var out struct {
+		Items []struct {
+			ID, Result, Message, Type, EventID, Entity string
+			Inspectable                                bool
+		}
+		Total, Refused int
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &out); err != nil || list.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", list.Code, list.Body)
+	}
+	if out.Total != 3 || out.Refused != 1 || out.Items[0].Inspectable || out.Items[0].Result != resultFiltered || out.Items[1].Result != resultRefused || out.Items[1].Message != "bad_signature" ||
+		out.Items[2].Result != statusAccepted || out.Items[2].Entity != receipts || out.Items[2].EventID != "r1" {
+		t.Fatalf("list %+v", out)
+	}
+	if rec := g.do("GET", "/api/event-intake/received?entity="+url.QueryEscape(ghRef), "ci-ops", nil, ""); rec.Code != http.StatusForbidden {
+		t.Errorf("another team: %d", rec.Code)
+	}
+
+	detail := func(who, id string) *httptest.ResponseRecorder {
+		return g.do("GET", "/api/event-intake/received/"+id+"?entity="+url.QueryEscape(ghRef), who, nil, "")
+	}
+	if rec := detail("dev-reader", out.Items[2].ID); rec.Code != http.StatusForbidden {
+		t.Errorf("details without payload.read: %d", rec.Code)
+	}
+	before := len(contracts.AuditEvents())
+	rec := detail("dev-lead", out.Items[2].ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("details: %d %s", rec.Code, rec.Body)
+	}
+	if got := contracts.AuditEvents()[before:]; len(got) != 1 || got[0].Type != "event-intake.payload.read" {
+		t.Errorf("audited %v", got)
+	}
+	shown := rec.Body.String()
+	if !strings.Contains(shown, `"authorization":["…"]`) || strings.Contains(shown, "leak") || strings.Contains(shown, ghSign(ghSecret, body)[7:]) || !strings.Contains(shown, `"workflow_run"`) || !strings.Contains(shown, "pipelinerun.finished") {
+		t.Errorf("details: %s", shown)
+	}
+	// A refused request's body is a stranger's: headers only.
+	if rec := detail("dev-lead", out.Items[1].ID); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "receipts") {
+		t.Errorf("refused details: %d %s", rec.Code, rec.Body)
+	}
+
+	// Kept across a restart, once flushed.
+	g.s.received.flush()
+	g.start(`{"secretsDir": "` + filepath.Join(g.dir, "secrets") + `"}`)
+	if rec := g.do("GET", "/api/event-intake/received?entity="+url.QueryEscape(ghRef), "dev-reader", nil, ""); !strings.Contains(rec.Body.String(), `"total":3`) {
+		t.Errorf("after restart: %s", rec.Body)
+	}
+}
+
+func TestReceivedFloodKeepsTools(t *testing.T) {
+	g := hookRig(t, githubHook("github", `{"type": "hmac", "hmac": {"secret": "gh"}}`, `[]`))
+	body := workflowRun("success")
+	g.deliver(hookPath, http.Header{"X-Github-Event": {"workflow_run"}, "X-Github-Delivery": {"k1"}, "X-Hub-Signature-256": {ghSign(ghSecret, body)}}, body)
+	for i := 0; i < 100; i++ {
+		g.deliver(hookPath, http.Header{"X-Hub-Signature-256": {"sha256=00"}}, body)
+	}
+	recs := g.s.received.list(ghRef)
+	if len(recs) != 1+maxRefused || recs[len(recs)-1].Result != statusAccepted {
+		t.Errorf("%d kept, oldest %+v", len(recs), recs[len(recs)-1])
+	}
+}
+
+func TestShownHeaders(t *testing.T) {
+	v := &verify{Type: verifyToken}
+	v.Token = &struct {
+		Secret string  `json:"secret"`
+		Header string  `json:"header"`
+		Scheme *string `json:"scheme"`
+	}{Secret: "x", Header: "X-Tool-Auth"}
+	got := shownHeaders(http.Header{"X-Tool-Auth": {"t"}, "X-Api-Key": {"k"}, "Cookie": {"c"}, "X-Kigumi-Identity": {"i"}, "User-Agent": {"GitHub-Hookshot"}}, v)
+	if got["x-tool-auth"][0] != "…" || got["x-api-key"][0] != "…" || got["cookie"][0] != "…" || got["x-kigumi-identity"] != nil || got["user-agent"][0] != "GitHub-Hookshot" {
+		t.Errorf("%v", got)
 	}
 }

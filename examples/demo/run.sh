@@ -108,6 +108,7 @@ fi
 (umask 077 && mkdir -p data/webhook-secrets/default/dev)   # a folder per owner group
 [ -s data/webhook-secrets/default/dev/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/default/dev/dev-hooks)
 (umask 077 && mkdir -p data/event-intake-secrets/default/dev)   # IncomingWebhooks' secrets, a folder per owner group
+[ -s data/event-intake-secrets/default/dev/dev-ci-hook ] || (umask 077 && head -c 24 /dev/urandom | base64 > data/event-intake-secrets/default/dev/dev-ci-hook)
 
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
