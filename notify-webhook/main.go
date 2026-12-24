@@ -17,10 +17,12 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -84,14 +86,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
 		fmt.Fprintf(stderr, "notify-webhook: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
@@ -109,6 +111,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		s.name = name
 	}
 	s.catalog.Core = strings.TrimRight(core, "/")
+	s.types.core, s.authz.Core, s.baseURL = s.catalog.Core, s.catalog.Core, baseURL
 	if s.catalog.Core == "" {
 		slog.Warn("KIGUMI_CORE is not set; no webhooks can be read from the catalog")
 	}
@@ -134,6 +137,16 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		s.status = catalog.NewStatusReporter(s.catalog.Core, token)
 		go s.status.Run(ctx)
 		go s.reconcile(ctx, w)
+		// Events out: the subscriptions, read again at each change, and
+		// the exporter, which queues the events they take and sends them.
+		s.subs.Watch(w, subscriptionKind)
+		s.assume = serviceaccount.NewAssumer(s.catalog.Core, token, nil)
+		s.audit = audit.New(s.catalog.Core, token)
+		go s.audit.Run(ctx)
+		s.exporter = newExporter(s, dataDir)
+		w.On(nil, func(catalog.Change) { s.allow.forget() }) // policies, or what they are about, may have changed
+		go s.exporter.run(ctx)
+		go s.reconcileSubscriptions(ctx, w)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

@@ -31,6 +31,7 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `notifications` | `inboxes.json`, `preferences.json`, `silences.json`, `deliveries.json`, `platform-health.json` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
 | `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
+| `notify-webhook` | `events/` | Each event subscription's queue, deliveries and dead letters, and how far it has read kigumi's events | Yes | Waiting events and dead letters are gone; each subscription is sent a resync |
 | `registry` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Pushes taken and not yet published start no runs |
 | `registry` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
 | `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |

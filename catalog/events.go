@@ -126,8 +126,11 @@ func (s *server) publishChanges(old, cur *index) {
 // entityChangedType is the manifest's declaration of the event.
 func (s *server) entityChangedType() map[string]any {
 	return map[string]any{
-		"type":        s.entityChanged(),
-		"visibility":  "plugins",
+		"type":       s.entityChanged(),
+		"visibility": "plugins",
+		// May leave kigumi, to whoever may read the entity; change many is
+		// about no entity, so subscribers get a resync instead.
+		"export":      map[string]any{"entities": "subject"},
 		"description": "Catalog entities were created, updated or deleted: subject is the entity's ref; change many (no subject) means more than 500 changed at once, so list the kind again",
 		"schema": map[string]any{
 			"type":                 "object",

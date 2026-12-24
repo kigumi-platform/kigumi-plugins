@@ -19,6 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -26,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -38,6 +43,8 @@ const (
 	maxAllowedURLs        = 100
 	defaultTimeout        = 10 * time.Second
 	defaultSendsPerMinute = 60
+	defaultEventsMaxQueue = 10000
+	defaultEventsMaxAge   = 24 * time.Hour
 )
 
 // deliveryIDRE is what the plugin takes as a delivery id: it is the
@@ -51,6 +58,18 @@ type config struct {
 	AllowedURLs []allowedURL
 	Timeout     time.Duration
 	PerMinute   int
+	// EventsMaxQueue is how many events a subscription's queue holds, and
+	// EventsMaxAge how long one may wait before it is dead-lettered.
+	EventsMaxQueue int
+	EventsMaxAge   time.Duration
+}
+
+// eventsMaxQueue is c's, or the default before a config.
+func (c *config) eventsMaxQueue() int {
+	if c == nil {
+		return defaultEventsMaxQueue
+	}
+	return c.EventsMaxQueue
 }
 
 type server struct {
@@ -64,7 +83,22 @@ type server struct {
 	now        func() time.Time
 	client     *http.Client // to the endpoints
 	hooks      *catalog.Cache[[]*webhook]
-	status     *catalog.StatusReporter // each Webhook's Delivering condition; nil without core
+	status     *catalog.StatusReporter // each Webhook's and subscription's conditions; nil without core
+
+	// Events out: EventSubscriptions, the types that may leave kigumi, and
+	// what is sent; exporter is nil without core.
+	coreToken string
+	coreHTTP  *http.Client
+	baseURL   string // KIGUMI_BASE_URL, for the CloudEvents' source
+	subs      *catalog.Cache[[]*subscription]
+	types     *typeCache
+	exporter  *exporter
+	records   *records
+	assume    *serviceaccount.Assumer
+	authz     *authz.Client
+	audit     *audit.Recorder // Try again and Details, in core's audit trail; nil without core
+	allow     allowCache
+	m         eventMetrics
 
 	mu      sync.Mutex
 	cfg     *config            // nil until configured
@@ -82,23 +116,31 @@ func newServer(token, dataDir string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
+	coreHTTP := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, budgets: map[string]*budget{},
-		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
+		catalog: &catalog.Client{Token: token, HTTP: coreHTTP}, coreToken: token, coreHTTP: coreHTTP}
 	s.client = newClient(s.config)
 	s.hooks = newWebhookCache(s)
+	s.subs = newSubscriptionCache(s)
+	s.types = &typeCache{token: token, client: coreHTTP, now: func() time.Time { return s.now() }}
+	s.records = newRecords(dataDir, func() time.Time { return s.now() })
+	s.authz = &authz.Client{Token: token}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/notify-channel.v1/channel", s.handleChannel)
 	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/deliveries", s.handleDeliver)
 	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/preview", s.handlePreview)
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
+	s.api.HandleFunc("/", s.serveUI)
 	return s, nil
 }
 
@@ -109,7 +151,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	route.Named(s.api).ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -140,6 +182,10 @@ func parseConfig(raw []byte) (*config, error) {
 		AllowedURLs    []string `json:"allowedUrls"`
 		Timeout        string   `json:"timeout"`
 		SendsPerMinute int      `json:"sendsPerMinute"`
+		Events         struct {
+			MaxQueue int    `json:"maxQueue"`
+			MaxAge   string `json:"maxAge"`
+		} `json:"events"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -149,7 +195,18 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{SecretsDir: in.SecretsDir, Timeout: defaultTimeout, PerMinute: cmpOr(in.SendsPerMinute, defaultSendsPerMinute)}
+	c := &config{SecretsDir: in.SecretsDir, Timeout: defaultTimeout, PerMinute: cmpOr(in.SendsPerMinute, defaultSendsPerMinute),
+		EventsMaxQueue: cmpOr(in.Events.MaxQueue, defaultEventsMaxQueue), EventsMaxAge: defaultEventsMaxAge}
+	if c.EventsMaxQueue < 100 || c.EventsMaxQueue > 1000000 {
+		return nil, fmt.Errorf("invalid events.maxQueue %d: want 100 to 1000000", c.EventsMaxQueue)
+	}
+	if in.Events.MaxAge != "" {
+		d, err := time.ParseDuration(in.Events.MaxAge)
+		if err != nil || d < time.Minute || d > 7*24*time.Hour {
+			return nil, fmt.Errorf("invalid events.maxAge %q: want a duration from 1m to 168h, such as 24h", in.Events.MaxAge)
+		}
+		c.EventsMaxAge = d
+	}
 	if len(in.AllowedURLs) > maxAllowedURLs {
 		return nil, fmt.Errorf("invalid config: allowedUrls: at most %d", maxAllowedURLs)
 	}
@@ -195,6 +252,7 @@ func (s *server) applyConfig(raw []byte) error {
 	s.cfg = c
 	s.mu.Unlock()
 	s.hooks.Forget()
+	s.subs.Forget()
 	slog.Info("configured", "secretsDir", c.SecretsDir, "allowedUrls", len(c.AllowedURLs))
 	return nil
 }
@@ -364,6 +422,13 @@ func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if h.TokenSecret != "" {
 		headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer … from secret " + h.TokenSecret})
 	}
+	for _, hd := range h.Headers {
+		v := hd.Value
+		if hd.ValueSecret != "" {
+			v = "… from secret " + hd.ValueSecret
+		}
+		headers = append(headers, map[string]string{"name": hd.Name, "value": v})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"kind": "http", "headers": headers, "body": pretty.String()})
 }
 
@@ -394,7 +459,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	res := s.post(r.Context(), c, h, d)
+	res := s.post(r.Context(), c, h, request{id: d.ID, contentType: "application/json", body: func(now time.Time) ([]byte, error) { return payload(d, now) }})
 	switch {
 	case res.retryAfter > 0 && res.status == http.StatusTooManyRequests:
 		notifychannel.SendingContext(r.Context(), start, notifychannel.RateLimited)
@@ -458,17 +523,26 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "Sends groups' kigumi notifications to their Webhook entities' endpoints, signed as Standard Webhooks",
-		"title":       "Webhook notifications",
-		"provides":    []string{"notify-channel.v1", validatorCapability},
+		"description": "Sends groups' kigumi notifications, and the events teams subscribe to, to their Webhook entities' endpoints, signed as Standard Webhooks",
+		"title":       "Webhooks",
+		"provides":    []string{"notify-channel.v1", validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1"},
+		"audit":       map[string]any{"types": s.auditTypes()},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the tab's module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"permissions": []map[string]any{
+			{"name": s.permRead(), "resource": "catalog-entity", "description": "See an event subscription's deliveries: the events' types and subjects, and what the endpoint answered"},
+			{"name": s.permPayload(), "resource": "catalog-entity", "implies": []string{s.permRead()}, "description": "See the requests an event subscription sent and what the endpoint answered: headers and bodies, secrets masked, the events as its account reads them"},
+			{"name": s.permManage(), "resource": "catalog-entity", "implies": []string{s.permPayload()}, "description": "Try an event subscription's dead letters again"},
+		},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
-		"optional":   []string{"entity-status.v1"},
+		"optional":   []string{"entity-status.v1", "permission.v1"},
 		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",
@@ -482,6 +556,14 @@ func (s *server) manifest() map[string]any {
 					"description": "The longest one request may take, as a Go duration from 1s to 1m"},
 				"sendsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 6000, "default": defaultSendsPerMinute,
 					"description": "How many requests each webhook gets a minute, in bursts of as many; the hub tries the rest again later"},
+				"events": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "Events sent to the webhooks EventSubscriptions name, which needs plugins[].exportEvents in kigumi.yml",
+					"properties": map[string]any{
+						"maxQueue": map[string]any{"type": "integer", "minimum": 100, "maximum": 1000000, "default": defaultEventsMaxQueue,
+							"description": "How many events each subscription's queue holds; past it the oldest go, and the receiver is sent a resync"},
+						"maxAge": map[string]any{"type": "string", "default": "24h",
+							"description": "How long an event may wait to be sent, as a Go duration from 1m to 168h; past it, it is dead-lettered"},
+					}},
 			},
 		},
 	}
@@ -530,4 +612,28 @@ func (c *config) allowed(u *url.URL) (ok, private bool) {
 		}
 	}
 	return false, false
+}
+
+// eventMetrics are the plugin's own metrics, about events sent.
+type eventMetrics struct {
+	deliveries *prometheus.CounterVec
+	resyncs    *prometheus.CounterVec
+	dropped    prometheus.Counter
+}
+
+func (s *server) initMetrics() {
+	r := metrics.New(defaultPluginName)
+	s.m.deliveries = r.Counter("event_deliveries_total", "Tries at events and resyncs for event subscriptions, by result: delivered, retried, dead_lettered, not_allowed (the account can't read what it is about) or not_selected.", "result")
+	s.m.resyncs = r.Counter("event_resyncs_total", "Resyncs queued, telling receivers to read again what they keep, by reason: gap, overflow, bulk, start or resume.", "reason")
+	s.m.dropped = r.Counter("events_dropped_total", "Events dropped from full queues (events.maxQueue); a resync took their place.").WithLabelValues()
+	r.GaugeFunc("event_queue_depth", "Events and resyncs waiting to be sent, in every subscription's queue.", func() float64 {
+		n, _ := s.exporter.depth()
+		return float64(n)
+	})
+	r.GaugeFunc("event_queue_oldest_seconds", "How long the oldest waiting event has waited, in seconds; 0 with none.", func() float64 {
+		_, age := s.exporter.depth()
+		return age.Seconds()
+	})
+	r.GaugeFunc("event_dead_letters", "Dead letters kept, which may be tried again on the Deliveries tab.", func() float64 { return float64(s.records.deadLetters()) })
+	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }

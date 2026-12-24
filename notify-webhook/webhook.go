@@ -288,6 +288,63 @@ type result struct {
 	// who may read the entity may see, so never the endpoint's answer, a
 	// secret's path or a URL.
 	reason, note string
+	// exchange is the request as sent and the answer, for the Deliveries
+	// tab of an event subscription; nil when no request was made.
+	exchange *exchange
+}
+
+// exchange is one request and its answer, as the Deliveries tab shows
+// them: secrets masked, bodies cut at maxExchangeBody.
+type exchange struct {
+	URL      string              `json:"url"`
+	Request  map[string][]string `json:"requestHeaders"`
+	Body     string              `json:"requestBody"`
+	Status   int                 `json:"status,omitempty"`
+	Response map[string][]string `json:"responseHeaders,omitempty"`
+	Answer   string              `json:"responseBody,omitempty"`
+	// Truncated says a body was cut.
+	Truncated bool    `json:"truncated,omitempty"`
+	Error     string  `json:"error,omitempty"`
+	Seconds   float64 `json:"seconds"`
+}
+
+const maxExchangeBody = 16 << 10
+
+// masked are headers whose values are never kept: kigumi's, and the
+// Webhook's own from secrets.
+func masked(h *webhook) map[string]bool {
+	m := map[string]bool{"Authorization": true, "Webhook-Signature": true}
+	for _, hd := range h.Headers {
+		if hd.ValueSecret != "" {
+			m[http.CanonicalHeaderKey(hd.Name)] = true
+		}
+	}
+	return m
+}
+
+// newExchange records req, its body and where it went: the URL as written
+// in the Webhook, or only its host when it came from urlSecret.
+func newExchange(h *webhook, target string, req *http.Request, body []byte) *exchange {
+	x := &exchange{URL: target, Request: map[string][]string{}}
+	if h.URLSecret != "" {
+		x.URL = redactURL(target)
+	}
+	hide := masked(h)
+	for k, vs := range req.Header {
+		if hide[k] {
+			vs = []string{"…"}
+		}
+		x.Request[k] = vs
+	}
+	x.Body, x.Truncated = clipBody(body)
+	return x
+}
+
+func clipBody(b []byte) (string, bool) {
+	if len(b) <= maxExchangeBody {
+		return string(b), false
+	}
+	return strings.ToValidUTF8(string(b[:maxExchangeBody]), ""), true
 }
 
 // because sets r's reason and note.
@@ -300,8 +357,16 @@ func later(status int, wait time.Duration, msg string) result {
 	return result{status: status, retryAfter: wait, message: msg}
 }
 
-// post makes d's request to h's endpoint.
-func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) result {
+// request is what post sends: its webhook-id, and its body as made at
+// the time it is sent.
+type request struct {
+	id          string
+	contentType string
+	body        func(now time.Time) ([]byte, error)
+}
+
+// post makes req to h's endpoint.
+func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) result {
 	target := h.URL
 	if h.URLSecret != "" {
 		v, err := c.secret(h.URLSecret)
@@ -322,7 +387,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 	}
 	ctx = context.WithValue(ctx, privateKey{}, private)
 	now := s.now()
-	body, err := payload(d, now)
+	body, err := rq.body(now)
 	if err != nil {
 		return result{message: err.Error()}.because("Rejected", "Couldn't encode the notification, so it wasn't sent")
 	}
@@ -332,9 +397,9 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 	if err != nil {
 		return later(0, retryLater, "the URL cannot be used").because("URLNotAllowed", "The URL cannot be used; it is tried again")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", rq.contentType)
 	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+pluginVersion)
-	req.Header.Set("webhook-id", d.ID)
+	req.Header.Set("webhook-id", rq.id)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
 	if h.SigningSecret != "" {
 		v, err := c.secret(h.SigningSecret)
@@ -345,7 +410,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 		if err != nil {
 			return later(0, retryLater, "signingSecret: "+err.Error()).because("SecretMissing", "Secret "+h.SigningSecret+" (signingSecret) cannot be read; it is tried again")
 		}
-		req.Header.Set("webhook-signature", sign(keys, d.ID, now.Unix(), body))
+		req.Header.Set("webhook-signature", sign(keys, rq.id, now.Unix(), body))
 	}
 	if h.TokenSecret != "" {
 		tok, err := c.secret(h.TokenSecret)
@@ -354,7 +419,31 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
 	}
+	for _, hd := range h.Headers {
+		v := hd.Value
+		if hd.ValueSecret != "" {
+			sec, err := c.secret(hd.ValueSecret)
+			if err != nil {
+				return later(0, retryLater, "headers: "+err.Error()).because("SecretMissing", "Secret "+hd.ValueSecret+" (header "+hd.Name+") cannot be read; it is tried again")
+			}
+			v = strings.TrimSpace(sec)
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return result{message: "header " + hd.Name + ": its value is more than one line"}.because("Rejected", "Header "+hd.Name+"'s value is more than one line; not sent")
+		}
+		req.Header.Set(hd.Name, v)
+	}
 
+	x := newExchange(h, target, req, body)
+	start := time.Now()
+	res := s.do(req, target, x, now)
+	x.Seconds = time.Since(start).Seconds()
+	res.exchange = x
+	return res
+}
+
+// do makes req and reads its answer into x.
+func (s *server) do(req *http.Request, target string, x *exchange, now time.Time) result {
 	resp, err := s.client.Do(req)
 	if err != nil {
 		// The URL may hold a token: say what failed, not where.
@@ -362,10 +451,15 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
+		x.Error = err.Error()
 		return later(0, retryLater, redactURL(target)+" is unreachable: "+err.Error()).because("Unreachable", "The endpoint is unreachable; it will be retried")
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes))
+	x.Status, x.Response = resp.StatusCode, resp.Header.Clone()
+	var cut bool
+	x.Answer, cut = clipBody(b)
+	x.Truncated = x.Truncated || cut
 	answered := "The endpoint returned HTTP " + strconv.Itoa(resp.StatusCode)
 	msg := "HTTP " + strconv.Itoa(resp.StatusCode)
 	if a := excerpt(b); a != "" {

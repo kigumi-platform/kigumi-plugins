@@ -137,11 +137,14 @@ plugins:
 
   - name: notify-webhook         # webhooks for notifications, to hooksink (run.sh), a stand-in receiver
     run: ../../notify-webhook/bin/notify-webhook
+    exportEvents: true           # EventSubscriptions send kigumi's events out, checked as their service accounts
+    assumeServiceAccounts: true  # ...which name notify-webhook in spec.assumableBy (dev-events)
     config:
       # Platform knobs only: which webhooks there are, and who owns each, is
       # catalog code (Webhook entities, git-catalog/notify-routing.yaml).
       secretsDir: data/webhook-secrets          # written by run.sh; entities name the files
       allowedUrls: [http://127.0.0.1:8092/hooks/]   # hooksink: http and loopback, demo only
+      events: {maxQueue: 1000, maxAge: 1h}
 
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
@@ -222,7 +225,7 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas]   # Role, RoleBinding, Policy; Webhook; NotificationPolicy; ValidationRule; DefaultRule
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; DefaultRule
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:

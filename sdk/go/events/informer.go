@@ -66,6 +66,15 @@ type InformerOptions struct {
 	Types []string
 	// Subject, when set, hears only events about it.
 	Subject string
+	// Exportable hears every event of a type that may leave kigumi (an
+	// event type's export), with data, whatever the manifest subscribes
+	// to: for the plugin kigumi.yml lets export events
+	// (plugins[].exportEvents); core answers any other 403.
+	Exportable bool
+	// ResourceVersion, when set, is where the first watch starts, such as
+	// the version a consumer kept before it stopped, without listing first.
+	// When it is gone (410), List is called as after any gap.
+	ResourceVersion string
 	// List reads the owner's current state into the consumer's cache, or
 	// enqueues every key. It is called first, again after the watch's
 	// version is gone (410, a core restart), and every Resync. An error
@@ -74,6 +83,11 @@ type InformerOptions struct {
 	// OnEvent is called with each event heard after the list, in order.
 	// It must not block long: enqueue a key and return.
 	OnEvent func(Received)
+	// OnVersion, when set, is called with the version the watch has
+	// reached once OnEvent has returned for every event up to it, after
+	// each event and bookmark: the version to keep, to start from again
+	// (ResourceVersion) without missing an event OnEvent took.
+	OnVersion func(resourceVersion string)
 	// Resync is how often List is called again, ±10%, while the watch
 	// stays open; 0 is DefaultResync and a negative one never.
 	Resync time.Duration
@@ -178,6 +192,10 @@ func (i *Informer) Run(ctx context.Context) {
 		backoff = min(backoff*2, i.retryMax)
 	}
 	needList, gones, reason := true, 0, "start"
+	if i.opts.ResourceVersion != "" {
+		i.setRV(i.opts.ResourceVersion)
+		needList = false
+	}
 	for ctx.Err() == nil {
 		if needList {
 			rv, err := i.head(ctx)
@@ -192,6 +210,7 @@ func (i *Informer) Run(ctx context.Context) {
 				continue
 			}
 			i.setRV(rv)
+			i.reached(rv)
 			i.synced.Store(true)
 			needList = false
 			select {
@@ -304,6 +323,9 @@ func (i *Informer) query(extra url.Values) string {
 	if i.opts.Subject != "" {
 		extra.Set("subject", i.opts.Subject)
 	}
+	if i.opts.Exportable {
+		extra.Set("exportable", "true")
+	}
 	return i.core + publishPath + "?" + extra.Encode()
 }
 
@@ -414,6 +436,7 @@ func (i *Informer) dispatch(id, event, data string) error {
 		}
 		_ = json.Unmarshal([]byte(data), &b)
 		i.setRV(cmp.Or(b.ResourceVersion, id))
+		i.reached(cmp.Or(b.ResourceVersion, id))
 	case "", "message":
 		if data == "" {
 			return nil
@@ -422,6 +445,7 @@ func (i *Informer) dispatch(id, event, data string) error {
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			i.log.Warn("skipping an event that is not a CloudEvent in JSON", "id", id, "err", err)
 			i.setRV(id)
+			i.reached(id)
 			return nil
 		}
 		i.setRV(cmp.Or(id, ev.ResourceVersion))
@@ -429,8 +453,16 @@ func (i *Informer) dispatch(id, event, data string) error {
 			ev.ResourceVersion = id
 		}
 		i.deliver(ev)
+		i.reached(ev.ResourceVersion)
 	}
 	return nil
+}
+
+// reached tells OnVersion that everything up to rv was handled.
+func (i *Informer) reached(rv string) {
+	if i.opts.OnVersion != nil && rv != "" {
+		i.opts.OnVersion(rv)
+	}
 }
 
 // deliver calls OnEvent, logging a panic.

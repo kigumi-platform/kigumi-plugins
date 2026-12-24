@@ -1,0 +1,26 @@
+# Events out (notify-webhook): dev's EventSubscriptions send as dev-events
+# (git-catalog/notify-routing.yaml), which reads only what its group owns,
+# so an event about another team's entity never leaves kigumi. dev sees its
+# subscriptions' Deliveries; what was sent in full (Details) shows to
+# admins, who have everything from the starter set.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-events-reads-own}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/dev-events]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-sees-deliveries}
+spec:
+  rules:
+    - effect: allow
+      subjects: [group:default/dev]
+      permissions: [notify-webhook.delivery.read]
+      resources: {types: [catalog-entity], kinds: [eventsubscription.notify.kigumi]}
+      when: ownerDepth >= 0

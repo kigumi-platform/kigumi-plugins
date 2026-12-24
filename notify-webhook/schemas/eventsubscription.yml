@@ -1,0 +1,83 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kigumi-kind: EventSubscription
+x-kigumi-api-version: notify.kigumi/v1
+x-kigumi-icon: bell
+title: EventSubscription spec
+description: >
+  kigumi's events a team has sent to one of its webhooks, as CloudEvents,
+  such as to Argo Events or a CI system: catalog changes, workflow runs,
+  deployments, repository changes and image pushes. Only types their
+  publisher lets leave kigumi, and each event only when the service
+  account may read what it is about: notify-webhook checks every event as
+  the account. Read by notify-webhook, which kigumi.yml lets export events;
+  the catalog loads it with extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, webhook, serviceAccount, types]
+properties:
+  owner:
+    description: The group whose subscription it is, such as `dev` or `group:default/dev`.
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
+  webhook:
+    description: >
+      The Webhook the events go to, which the owner may use: its own, or one
+      shared with it. Its URL, signing and token secrets are used as for
+      notifications.
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: webhook.notify.kigumi
+    x-kigumi-allowed-kinds: [webhook.notify.kigumi]
+    x-kigumi-relation: deliversTo
+    x-kigumi-inverse-relation: subscribedBy
+  serviceAccount:
+    description: >
+      Who the events are for, a ServiceAccount the owner owns, whose
+      `assumableBy` names notify-webhook. An event is sent only when the
+      account holds the event type's permission on one of the entities it is
+      about, such as `catalog.entity.read`; refs to entities it can't read are
+      left out of the event.
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: serviceaccount
+    x-kigumi-allowed-kinds: [serviceaccount]
+    x-kigumi-relation: deliversAs
+    x-kigumi-inverse-relation: receivesEventsFor
+  types:
+    description: >
+      The event types, such as `catalog.entity.changed.v1`, or prefixes
+      ending in `.*`, such as `scm.*`. Each must name types that may leave
+      kigumi.
+    type: array
+    minItems: 1
+    maxItems: 32
+    items:
+      type: string
+      maxLength: 128
+      pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*(\\.v[1-9][0-9]*|\\.\\*)$"
+  entities:
+    description: >
+      Only events about entities this selector selects, as the account reads
+      them, such as `{kinds: [component], within: [group:default/dev]}`.
+      Without it, events about any entity the account may read.
+    $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+  include:
+    description: >
+      `hint` (the default) sends the event as it is: the receiver reads what
+      changed, with the account's token. `entity` also sends the entity it is
+      about as the account reads it, for receivers that can't call back, the
+      event's data then `{"data": …, "entity": …}`.
+    type: string
+    enum: [hint, entity]
+    default: hint
+  suspend:
+    description: >
+      Stops sending: events that come while it is suspended are not kept.
+      When it is resumed, the receiver is sent a resync event, to read again
+      what it keeps.
+    type: boolean
+    default: false

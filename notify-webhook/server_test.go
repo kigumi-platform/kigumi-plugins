@@ -549,7 +549,7 @@ func TestProtocol(t *testing.T) {
 // allowedUrls and a secret not in secretsDir.
 func TestValidate(t *testing.T) {
 	g := newRig(t)
-	if rec := g.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["webhook.notify.kigumi"]`) {
+	if rec := g.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["webhook.notify.kigumi","eventsubscription.notify.kigumi"]`) {
 		t.Fatalf("kinds: %s", rec.Body)
 	}
 	u := g.hook.srv.URL

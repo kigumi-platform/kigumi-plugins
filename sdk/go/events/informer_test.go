@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -253,6 +254,38 @@ func TestInformerBookmark(t *testing.T) {
 	if q := f.watched()[0]; q.Has("types") || q.Has("subject") {
 		t.Errorf("filters without options: %v", q)
 	}
+}
+
+// An Informer given a version starts watching there, without the head or
+// a list, asking for every exportable event; OnVersion hears each version
+// once the event up to it was handled, and bookmarks; a version gone
+// lists as after any gap.
+func TestInformerResumes(t *testing.T) {
+	f, srv := newFakeHub(t, "e.30")
+	f.addStreams(sse(ready("e.5")+message("e.6", "a")+bookmark("e.9"), false), gone)
+	rec := &recorder{}
+	var mu sync.Mutex
+	var versions []string
+	var heardAt []int // how many events OnEvent had when each version came
+	inf := startInformer(t, srv, rec, InformerOptions{ResourceVersion: "e.5", Exportable: true, OnVersion: func(v string) {
+		mu.Lock()
+		versions, heardAt = append(versions, v), append(heardAt, len(rec.heard()))
+		mu.Unlock()
+	}})
+	eventually(t, "a third watch", func() bool { return len(f.watched()) >= 3 })
+	w := f.watched()
+	if w[0].Get("resourceVersion") != "e.5" || w[0].Get("exportable") != "true" || w[2].Get("resourceVersion") != "e.30" {
+		t.Errorf("watches %v", w)
+	}
+	if n := rec.listCount(); n != 1 {
+		t.Errorf("listed %d times: only after the gap", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"e.6", "e.9", "e.30"}; !slices.Equal(versions, want) || heardAt[0] != 1 {
+		t.Errorf("versions %v (events heard %v), want %v", versions, heardAt, want)
+	}
+	_ = inf
 }
 
 // A ready saying relist lists again, as a 410 does.

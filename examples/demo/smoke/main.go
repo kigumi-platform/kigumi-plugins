@@ -82,8 +82,9 @@ func main() {
 	// together, each as its own copy of the user. Triggers start runs in
 	// Dagu, so they go once Dagu answers again; and after deployments,
 	// whose deploys change what runs where.
-	healer, watcher, cli, trigAlice, trigBob := *alice, *alice, *bob, *alice, *bob
-	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) })
+	healer, watcher, cli, trigAlice, trigBob, evAlice, evBob := *alice, *alice, *bob, *alice, *bob, *alice, *bob
+	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) },
+		func() { eventsOut(&evAlice, &evBob) })
 	restartPlugin(alice, bob)
 	auditSinks()
 	auditStore(alice, bob)
@@ -605,6 +606,138 @@ func entityEvents(alice *user) {
 	}
 	os.RemoveAll(dir)
 	heard("deleted")
+}
+
+// eventsOut: kigumi's events leave through notify-webhook's
+// EventSubscriptions (git-catalog/notify-routing.yaml), signed CloudEvents
+// to hooksink with the Webhook's own header, each only when the
+// subscription's account may read what it is about: dev's new component
+// arrives, the admins' doesn't, and shows not allowed on the Deliveries
+// tab. Details (what was sent and answered) is for admins: bob sees the
+// list, not the requests. A subscription the smoke adds is sent a start
+// resync, and one on resume.
+func eventsOut(alice, bob *user) {
+	const sink = "http://127.0.0.1:8092/events"
+	const sub = "eventsubscription.notify.kigumi:default/dev-components"
+	type event struct {
+		ID, Type, Source, Subject, Route, Hook string
+		Subscription                           string `json:"kigumisubscription"`
+		Data                                   struct{ Change, Subscription, Reason string }
+	}
+	sunk := func() []event {
+		resp, err := http.Get(sink)
+		if err != nil {
+			return nil
+		}
+		defer resp.Body.Close()
+		var out struct{ Items []event }
+		json.NewDecoder(resp.Body).Decode(&out)
+		return out.Items
+	}
+	wait := func(what string, ok func(event) bool) (event, bool) {
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if i := slices.IndexFunc(sunk(), ok); i >= 0 {
+				return sunk()[i], true
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		failed("events out: hooksink got no " + what)
+		return event{}, false
+	}
+	services := filepath.Join("..", "data", "services")
+	write := func(name, yaml string) {
+		dir := filepath.Join(services, name)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "catalog-info.yaml"), []byte(yaml), 0o644)
+	}
+	component := func(name, owner string) string {
+		return "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: " + name + "\nspec:\n  type: service\n  lifecycle: experimental\n  owner: " + owner + "\n"
+	}
+	defer os.RemoveAll(filepath.Join(services, "smoke-out-admins"))
+	defer os.RemoveAll(filepath.Join(services, "smoke-out-dev"))
+	defer os.RemoveAll(filepath.Join(services, "smoke-resync"))
+	write("smoke-out-admins", component("smoke-out-admins", "group:default/admins"))
+	write("smoke-out-dev", component("smoke-out-dev", "group:default/dev"))
+
+	ev, ok := wait("event for dev's new component", func(e event) bool {
+		return e.Subject == "component:default/smoke-out-dev" && e.Type == "catalog.entity.changed.v1" && e.Data.Change == "created"
+	})
+	if ok && (ev.Route != "dev-automation" || ev.Subscription != sub || !strings.HasSuffix(ev.Source, "/plugins/catalog") || ev.Hook != "events") {
+		failed(fmt.Sprintf("events out: the event came as %+v", ev))
+	}
+
+	// The admins' component is not dev-events' to read: not allowed.
+	list := "/api/notify-webhook/deliveries?entity=" + q(sub) + "&limit=100"
+	type delivery struct {
+		ID, Subject, Result string
+		Inspectable         bool
+	}
+	var deliveries struct{ Items []delivery }
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if alice.getJSON(list, &deliveries) && slices.ContainsFunc(deliveries.Items, func(d delivery) bool {
+			return d.Subject == "component:default/smoke-out-admins" && d.Result == "not_allowed"
+		}) {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !slices.ContainsFunc(deliveries.Items, func(d delivery) bool {
+		return d.Subject == "component:default/smoke-out-admins" && d.Result == "not_allowed"
+	}) {
+		fail(alice, http.MethodGet, list, "the admins' component is not shown not allowed")
+	}
+	if slices.ContainsFunc(sunk(), func(e event) bool { return e.Subject == "component:default/smoke-out-admins" }) {
+		failed("events out: an event about an entity dev-events can't read left kigumi")
+	}
+
+	// Details: what was sent and answered, for admins; bob sees the list.
+	if i := slices.IndexFunc(deliveries.Items, func(d delivery) bool { return d.ID == ev.ID && d.Inspectable }); i < 0 {
+		fail(alice, http.MethodGet, list, "the delivered event has no details")
+	} else {
+		detail := "/api/notify-webhook/deliveries/" + ev.ID + "?entity=" + q(sub)
+		var d struct {
+			Exchange struct {
+				URL            string
+				RequestHeaders map[string][]string
+				RequestBody    string
+				Status         int
+			}
+		}
+		if alice.getJSON(detail, &d) {
+			x := d.Exchange
+			if x.Status != 200 || x.URL != "http://127.0.0.1:8092/hooks/events" || x.RequestHeaders["X-Route"][0] != "dev-automation" ||
+				x.RequestHeaders["Webhook-Signature"][0] != "…" || !strings.Contains(x.RequestBody, "smoke-out-dev") {
+				fail(alice, http.MethodGet, detail, fmt.Sprintf("details: %+v", x))
+			}
+		}
+		bob.get(list)
+		bob.get(detail, http.StatusForbidden)
+	}
+
+	// A new subscription is sent a start resync; resumed, a resume one.
+	resync := func(suspend bool) string {
+		return fmt.Sprintf("apiVersion: notify.kigumi/v1\nkind: EventSubscription\nmetadata:\n  name: smoke-resync\nspec:\n  owner: dev\n  webhook: dev-events\n  serviceAccount: dev-events\n  types: [deployment-source.*]\n  suspend: %v\n", suspend)
+	}
+	const mine = "eventsubscription.notify.kigumi:default/smoke-resync"
+	write("smoke-resync", resync(false))
+	if _, ok := wait("start resync", func(e event) bool {
+		return e.Type == "notify-webhook.resync.v1" && e.Data.Subscription == mine && e.Data.Reason == "start"
+	}); !ok {
+		return
+	}
+	write("smoke-resync", resync(true))
+	page := "/catalog/eventsubscription.notify.kigumi/default/smoke-resync"
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		if strings.Contains(string(alice.get(page)), "Suspended: events are not sent or kept") {
+			break
+		}
+	}
+	write("smoke-resync", resync(false))
+	wait("resume resync", func(e event) bool {
+		return e.Type == "notify-webhook.resync.v1" && e.Data.Subscription == mine && e.Data.Reason == "resume"
+	})
 }
 
 // liveWorkflows: workflow-dagu published that startRun's runs changed, for

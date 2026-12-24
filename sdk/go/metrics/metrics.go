@@ -106,6 +106,13 @@ func (r *Registry) Gauge(name, help string, labels ...string) *prometheus.GaugeV
 	return g
 }
 
+// GaugeFunc registers a gauge, without labels, whose value fn answers each
+// time the metrics are read: for what is kept elsewhere, such as a queue's
+// depth. fn must be quick and safe to call from any goroutine.
+func (r *Registry) GaugeFunc(name, help string, fn func() float64) {
+	r.reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: r.add(name, nil), Help: help}, fn))
+}
+
 // Histogram registers a histogram, with these buckets (nil for
 // prometheus.DefBuckets) and labels, named after the plugin.
 func (r *Registry) Histogram(name, help string, buckets []float64, labels ...string) *prometheus.HistogramVec {

@@ -1,6 +1,7 @@
 // Command hooksink is the demo's webhook receiver: it takes notify-webhook's
 // requests, checks their Standard Webhooks signature and age, and logs each
-// notification, so the webhook channel's deliveries succeed without a real
+// notification, or CloudEvent an EventSubscription sent (listed at GET
+// /events), so the webhook channel's deliveries succeed without a real
 // endpoint. What was sent and how it went is on kigumi's Notifications →
 // Deliveries page. Demo only: plain HTTP, loopback only.
 package main
@@ -18,7 +19,25 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+)
+
+// received is a CloudEvent taken, as GET /events lists it.
+type received struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	Source       string          `json:"source"`
+	Subject      string          `json:"subject,omitempty"`
+	Subscription string          `json:"kigumisubscription"`
+	Data         json.RawMessage `json:"data,omitempty"`
+	Route        string          `json:"route,omitempty"`
+	Hook         string          `json:"hook"`
+}
+
+var (
+	mu     sync.Mutex
+	events []received
 )
 
 func main() {
@@ -45,6 +64,17 @@ func main() {
 			http.Error(w, why, http.StatusUnauthorized)
 			return
 		}
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/cloudevents+json") {
+			var ev received
+			json.Unmarshal(body, &ev)
+			ev.Route, ev.Hook = r.Header.Get("X-Route"), r.PathValue("name")
+			mu.Lock()
+			events = append(events[max(0, len(events)-499):], ev)
+			mu.Unlock()
+			log.Printf("event %s on %s: %s %s", id, ev.Hook, ev.Type, ev.Subject)
+			fmt.Fprintf(w, "verified and kept %s\n", id)
+			return
+		}
 		var p struct {
 			Data struct {
 				To           struct{ Ref string }
@@ -54,6 +84,13 @@ func main() {
 		json.Unmarshal(body, &p)
 		log.Printf("webhook %s on %s for %s: [%s] %s", id, r.PathValue("name"), p.Data.To.Ref, p.Data.Notification.Severity, p.Data.Notification.Title)
 		fmt.Fprintf(w, "verified and kept %s\n", id)
+	})
+	// The CloudEvents taken, newest last, for the smoke test.
+	http.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": events})
 	})
 	log.Printf("webhooks on http://%s/hooks/<name>", *addr)
 	log.Fatal(http.ListenAndServe(*addr, nil))

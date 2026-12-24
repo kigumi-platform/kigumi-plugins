@@ -38,7 +38,24 @@ type webhook struct {
 	URLSecret     string
 	SigningSecret string
 	TokenSecret   string
+	Headers       []header
 }
+
+// header is a Webhook's own header: its value written in the entity, or
+// in the secret ValueSecret names.
+type header struct {
+	Name        string `json:"name"`
+	Value       string `json:"value"`
+	ValueSecret string `json:"valueSecret"`
+}
+
+const maxHeaders = 10
+
+var (
+	headerNameRE = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
+	// reservedHeaderRE are the headers kigumi sets, which a Webhook can't.
+	reservedHeaderRE = regexp.MustCompile(`^(?i)(content-type|content-length|host|user-agent|authorization|webhook-.*|ce-.*)$`)
+)
 
 // newWebhookCache holds the catalog's webhooks, asked again after
 // hooksTTL. It keeps the last complete answer: one the catalog gave
@@ -63,6 +80,7 @@ type entity struct {
 		URLSecret     string   `json:"urlSecret"`
 		SigningSecret string   `json:"signingSecret"`
 		TokenSecret   string   `json:"tokenSecret"`
+		Headers       []header `json:"headers"`
 	} `json:"spec"`
 }
 
@@ -96,7 +114,7 @@ func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 func readWebhook(e *entity) (*webhook, error) {
 	m, sp := e.Metadata, e.Spec
 	h := &webhook{Ref: webhookKind + ":" + m.Namespace + "/" + m.Name, Name: m.Namespace + "/" + m.Name, Title: clean(m.Title),
-		URL: sp.URL, URLSecret: sp.URLSecret, SigningSecret: sp.SigningSecret, TokenSecret: sp.TokenSecret}
+		URL: sp.URL, URLSecret: sp.URLSecret, SigningSecret: sp.SigningSecret, TokenSecret: sp.TokenSecret, Headers: sp.Headers}
 	if !groupRefRE.MatchString(sp.Owner) {
 		return nil, fmt.Errorf("spec.owner %q is not a group", sp.Owner)
 	}
@@ -118,6 +136,23 @@ func readWebhook(e *entity) (*webhook, error) {
 	for _, f := range []struct{ key, name string }{{"urlSecret", sp.URLSecret}, {"signingSecret", sp.SigningSecret}, {"tokenSecret", sp.TokenSecret}} {
 		if f.name != "" && !secretNameRE.MatchString(f.name) {
 			return nil, fmt.Errorf("spec.%s %q: letters, digits, '.', '_' and '-'", f.key, f.name)
+		}
+	}
+	if len(sp.Headers) > maxHeaders {
+		return nil, fmt.Errorf("spec.headers: at most %d", maxHeaders)
+	}
+	for i, hd := range sp.Headers {
+		switch {
+		case !headerNameRE.MatchString(hd.Name):
+			return nil, fmt.Errorf("spec.headers[%d].name %q is not a header name", i, hd.Name)
+		case reservedHeaderRE.MatchString(hd.Name):
+			return nil, fmt.Errorf("spec.headers[%d].name %s is kigumi's to set", i, hd.Name)
+		case (hd.Value == "") == (hd.ValueSecret == ""):
+			return nil, fmt.Errorf("spec.headers[%d]: value or valueSecret, one of them", i)
+		case strings.ContainsAny(hd.Value, "\r\n") || len(hd.Value) > 1024:
+			return nil, fmt.Errorf("spec.headers[%d].value: one line, at most 1024 characters", i)
+		case hd.ValueSecret != "" && !secretNameRE.MatchString(hd.ValueSecret):
+			return nil, fmt.Errorf("spec.headers[%d].valueSecret %q: letters, digits, '.', '_' and '-'", i, hd.ValueSecret)
 		}
 	}
 	return h, nil
@@ -163,6 +198,10 @@ func (s *server) reportReady(e *entity) {
 		reason = "URLNotAllowed"
 	case "spec.urlSecret", "spec.signingSecret", "spec.tokenSecret":
 		reason = "SecretMissing"
+	default:
+		if strings.HasPrefix(ps[0].Field, "spec.headers[") && strings.HasSuffix(ps[0].Field, "valueSecret") {
+			reason = "SecretMissing"
+		}
 	}
 	s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: reason, Message: clip(ps[0].Message, 500)})
 }

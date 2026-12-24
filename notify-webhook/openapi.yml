@@ -1,0 +1,154 @@
+openapi: 3.1.0
+info:
+  title: notify-webhook
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/notify-webhook` by
+    default), which the Deliveries tab of an EventSubscription calls as the
+    signed-in user: what became of the subscription's latest events, and
+    trying a dead letter again.
+paths:
+  /deliveries:
+    get:
+      operationId: listDeliveries
+      summary: An event subscription's deliveries
+      description: >
+        What became of the subscription's latest 200 events and resyncs,
+        newest first, and its dead letters of the last 7 days: delivered,
+        dead-lettered (refused for good, or not sent within events.maxAge),
+        not allowed (its account can't read what the event is about) or not
+        selected (spec.entities selects none of it). Needs
+        notify-webhook.delivery.read on the subscription.
+      parameters:
+        - { name: entity, in: query, required: true, description: "The EventSubscription, `eventsubscription.notify.kigumi:namespace/name`.", schema: { type: string, examples: ["eventsubscription.notify.kigumi:default/dev-argo"] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string } }
+      responses:
+        "200":
+          description: The deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, deadLetters, queued]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Delivery" } }
+                  total: { type: integer }
+                  deadLetters: { type: integer, description: How many may be tried again. }
+                  queued: { type: integer, description: How many events wait to be sent. }
+                  nextCursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /deliveries/{id}:
+    get:
+      operationId: getDelivery
+      summary: What one delivery sent and got back
+      description: >
+        The last try's request, its URL (only the host when it comes from
+        urlSecret), headers and body, and the endpoint's status, headers and
+        body. Authorization, webhook-signature and headers from secrets show
+        as `…`; bodies are cut at 16 KiB. Kept for the latest 50 records and
+        dead letters. The body is the event as the subscription's account
+        reads it, so this needs notify-webhook.payload.read on the
+        subscription, and each look is recorded in the audit trail
+        (notify-webhook.payload.read) before it is answered: 503 when the
+        trail can't take it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: entity, in: query, required: true, description: The EventSubscription., schema: { type: string } }
+      responses:
+        "200":
+          description: The delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, result, at, attempts, exchange]
+                properties:
+                  id: { type: string }
+                  result: { type: string }
+                  at: { type: string, format: date-time }
+                  attempts: { type: integer }
+                  exchange: { $ref: "#/components/schemas/Exchange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /deliveries/{id}/retry:
+    post:
+      operationId: retryDelivery
+      summary: Try a dead letter again
+      description: >
+        Queues the dead letter again, at the end of the subscription's queue,
+        so it arrives after events heard since: receivers that care about
+        order read the entity again. It is checked again as the account.
+        Needs notify-webhook.delivery.manage on the subscription. Recorded in
+        the audit trail (notify-webhook.delivery.retry) before it is queued:
+        503 when the trail can't take it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: entity, in: query, required: true, description: The EventSubscription., schema: { type: string } }
+      responses:
+        "202": { description: Queued again. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_entity, forbidden, not_found, catalog_unavailable, audit_unavailable] }
+            message: { type: string }
+    Delivery:
+      type: object
+      required: [id, queued, at, attempts, result, retryable]
+      properties:
+        id: { type: string, description: "The CloudEvent's id and webhook-id." }
+        type: { type: string, description: The event's type; absent for a resync. }
+        subject: { type: string }
+        resync: { type: string, enum: [gap, overflow, bulk, start, resume], description: "Why the receiver was told to read again what it keeps, for a resync." }
+        queued: { type: string, format: date-time }
+        at: { type: string, format: date-time, description: When it was done with. }
+        attempts: { type: integer }
+        result: { type: string, enum: [delivered, dead_lettered, not_allowed, not_selected, retried] }
+        status: { type: integer, description: The endpoint's HTTP status on the last try. }
+        message: { type: string, description: "What the endpoint answered, cut short." }
+        retryable: { type: boolean, description: A dead letter that may be tried again. }
+        inspectable: { type: boolean, description: "Its request and answer are kept: GET /deliveries/{id}." }
+    Exchange:
+      type: object
+      required: [url, requestHeaders, requestBody, seconds]
+      properties:
+        url: { type: string }
+        requestHeaders: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        requestBody: { type: string }
+        status: { type: integer }
+        responseHeaders: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        responseBody: { type: string }
+        truncated: { type: boolean, description: A body was cut at 16 KiB. }
+        error: { type: string, description: "Why no answer came, such as a timeout." }
+        seconds: { type: number, description: How long the request took. }
+  responses:
+    Error:
+      description: >
+        400 bad_entity, bad_request or bad_cursor; 401 without a user; 403
+        forbidden without the permission; 404 not_found; 502
+        catalog_unavailable or permission_unavailable; 503 unavailable or
+        audit_unavailable.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

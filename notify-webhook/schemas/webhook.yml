@@ -57,6 +57,31 @@ properties:
   tokenSecret:
     description: The name of a secret holding a token sent as Authorization Bearer.
     $ref: "#/$defs/secret"
+  headers:
+    description: >
+      More headers sent with every request, such as one the receiver routes
+      on, or an API key it wants. A value is written here only when anyone
+      who may read the entity may see it; else valueSecret names a secret
+      holding it. Not Content-Type, Content-Length, Host, User-Agent,
+      Authorization (tokenSecret sends that), webhook-* or ce-*: kigumi sets
+      those.
+    type: array
+    maxItems: 10
+    items:
+      type: object
+      additionalProperties: false
+      required: [name]
+      oneOf:
+        - required: [value]
+        - required: [valueSecret]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
+          not:
+            pattern: "^(?i)(content-type|content-length|host|user-agent|authorization|webhook-.*|ce-.*)$"
+        value: { type: string, maxLength: 1024, pattern: "^[^\\r\\n]*$" }
+        valueSecret: { $ref: "#/$defs/secret" }
 $defs:
   secret:
     type: string

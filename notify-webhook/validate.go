@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with Webhook entities,
@@ -25,13 +28,13 @@ type validationProblem struct {
 }
 
 func (s *server) handleValidatedKinds(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"items": []string{webhookKind}})
+	writeJSON(w, http.StatusOK, map[string]any{"items": []string{webhookKind, subscriptionKind}})
 }
 
 func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Mode     string   `json:"mode"`
-		Entities []entity `json:"entities"`
+		Mode     string            `json:"mode"`
+		Entities []json.RawMessage `json:"entities"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxValidateBody)).Decode(&in); err != nil || (in.Mode != "load" && in.Mode != "check") {
 		writeError(w, http.StatusBadRequest, "bad_request", `want {"mode": "load" or "check", "entities": [...]}`)
@@ -44,10 +47,27 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []map[string]any{}
-	for i := range in.Entities {
-		e := &in.Entities[i]
-		ref := webhookKind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
-		if ps := c.validate(e); len(ps) > 0 {
+	for _, raw := range in.Entities {
+		var head struct {
+			Kind string `json:"kind"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		var ref string
+		var ps []validationProblem
+		if strings.EqualFold(head.Kind, "EventSubscription") {
+			var e subEntity
+			if err := json.Unmarshal(raw, &e); err != nil {
+				continue
+			}
+			ref, ps = e.ref(), s.validateSubscription(r.Context(), &e)
+		} else {
+			var e entity
+			if err := json.Unmarshal(raw, &e); err != nil {
+				continue
+			}
+			ref, ps = webhookKind+":"+e.Metadata.Namespace+"/"+e.Metadata.Name, c.validate(&e)
+		}
+		if len(ps) > 0 {
 			items = append(items, map[string]any{"ref": ref, "problems": ps})
 		}
 	}
@@ -70,7 +90,11 @@ func (c *config) validate(e *entity) []validationProblem {
 			}
 		}
 	}
-	for _, f := range []struct{ field, name string }{{"spec.urlSecret", h.URLSecret}, {"spec.signingSecret", h.SigningSecret}, {"spec.tokenSecret", h.TokenSecret}} {
+	secrets := []struct{ field, name string }{{"spec.urlSecret", h.URLSecret}, {"spec.signingSecret", h.SigningSecret}, {"spec.tokenSecret", h.TokenSecret}}
+	for i, hd := range h.Headers {
+		secrets = append(secrets, struct{ field, name string }{fmt.Sprintf("spec.headers[%d].valueSecret", i), hd.ValueSecret})
+	}
+	for _, f := range secrets {
 		if f.name == "" {
 			continue
 		}
@@ -84,6 +108,26 @@ func (c *config) validate(e *entity) []validationProblem {
 		case err != nil:
 			out = append(out, validationProblem{Severity: "error", Field: f.field, Message: err.Error()})
 		}
+	}
+	return out
+}
+
+// validateSubscription answers what keeps e from sending that is known
+// without the catalog, which asks while it loads: what readSubscription
+// refuses, types that name nothing that may leave kigumi, and kigumi.yml
+// not letting the plugin export. Whether its Webhook and account are there
+// and its owner's shows on its Ready condition.
+func (s *server) validateSubscription(ctx context.Context, e *subEntity) []validationProblem {
+	sub, err := readSubscription(e)
+	if err != nil {
+		return []validationProblem{{Severity: "error", Message: err.Error()}}
+	}
+	var out []validationProblem
+	for _, p := range s.typeProblems(ctx, sub) {
+		out = append(out, validationProblem{Severity: "warning", Field: p.field, Message: p.message})
+	}
+	if s.exporter != nil && s.exporter.refused.Load() {
+		out = append(out, validationProblem{Severity: "warning", Message: "kigumi.yml doesn't let " + s.name + " export events (plugins[].exportEvents), so nothing is sent"})
 	}
 	return out
 }

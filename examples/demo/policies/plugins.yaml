@@ -55,7 +55,7 @@ metadata: {name: notify-webhook-reads-webhooks}
 spec:
   role: plugin-reader
   plugins: [notify-webhook]
-  resources: {types: [catalog-entity], kinds: [webhook.notify.kigumi, notificationpolicy.notify.kigumi, group]}
+  resources: {types: [catalog-entity], kinds: [webhook.notify.kigumi, notificationpolicy.notify.kigumi, group, eventsubscription.notify.kigumi, serviceaccount]}
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

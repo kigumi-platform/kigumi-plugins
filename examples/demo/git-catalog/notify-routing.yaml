@@ -22,6 +22,47 @@ spec:
   url: http://127.0.0.1:8092/hooks/pager
   signingSecret: dev-hooks
 ---
+# Where dev's EventSubscriptions send kigumi's events, as CloudEvents.
+# X-Route is a header of the Webhook's own, as a receiver may route on.
+apiVersion: notify.kigumi/v1
+kind: Webhook
+metadata:
+  name: dev-events
+  title: Dev automation (hooksink)
+spec:
+  owner: dev
+  url: http://127.0.0.1:8092/hooks/events
+  signingSecret: dev-hooks
+  headers:
+    - {name: X-Route, value: dev-automation}
+---
+# Who dev's events are for: notify-webhook checks each one as this account,
+# which reads only what dev owns (policies/events.yaml).
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: dev-events
+  title: Dev events
+  description: Receives dev's events; reads only what dev owns.
+spec:
+  type: automation
+  owner: dev
+  memberOf: [dev]
+  assumableBy: [notify-webhook]
+---
+apiVersion: notify.kigumi/v1
+kind: EventSubscription
+metadata:
+  name: dev-components
+  title: Dev's component changes
+spec:
+  owner: dev
+  webhook: dev-events
+  serviceAccount: dev-events
+  types: [catalog.entity.changed.v1]
+  entities:
+    kinds: [component]
+---
 apiVersion: notify.kigumi/v1
 kind: NotificationPolicy
 metadata:
