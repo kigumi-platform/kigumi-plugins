@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/teamsecret"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with Webhook entities,
@@ -98,13 +97,10 @@ func (c *config) validate(e *entity) []validationProblem {
 		if f.name == "" {
 			continue
 		}
-		p, err := c.secretPath(f.name)
-		if err == nil {
-			_, err = os.Stat(p)
-		}
+		ok, err := teamsecret.Exists(c.SecretsDir, h.Groups[0], f.name)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			out = append(out, validationProblem{Severity: "error", Field: f.field, Message: "no secret " + f.name + " in notify-webhook's secretsDir, so sending fails; ask the platform team to add it"})
+		case err == nil && !ok:
+			out = append(out, validationProblem{Severity: "error", Field: f.field, Message: "no secret " + f.name + " in " + teamsecret.Folder(h.Groups[0]) + " of notify-webhook's secretsDir, so sending fails; ask the platform team to add it"})
 		case err != nil:
 			out = append(out, validationProblem{Severity: "error", Field: f.field, Message: err.Error()})
 		}

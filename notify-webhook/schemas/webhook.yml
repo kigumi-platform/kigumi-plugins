@@ -9,7 +9,8 @@ description: >
   here, and so may those of the groups it is shared with. Read by
   notify-webhook; the catalog loads it with extraKindSchemas. Secrets are
   never written here: they are named, and notify-webhook reads them from
-  its secretsDir.
+  the owner's folder of its secretsDir (<namespace>/<group>/<name>), so a
+  Webhook names only its owner's secrets, also when it is shared.
 type: object
 additionalProperties: false
 required: [owner]

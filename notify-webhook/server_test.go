@@ -141,9 +141,12 @@ func hook(name, owner string, spec map[string]any) map[string]any {
 		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": spec}
 }
 
-// secret writes a secret into the secrets directory.
+// secret writes a secret of dev's, into its folder of the secrets
+// directory.
 func (g *rig) secret(name, content string) {
-	if err := os.WriteFile(filepath.Join(g.dir, "secrets", name), []byte(content), 0o600); err != nil {
+	dir := filepath.Join(g.dir, "secrets", "default", "dev")
+	os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 		g.t.Fatal(err)
 	}
 }
@@ -311,7 +314,7 @@ func TestURLSecret(t *testing.T) {
 	if rec := g.deliver("d2", "default/hidden"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "unencrypted") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	os.Remove(filepath.Join(g.dir, "secrets", "default", "dev", "dev-url"))
 	if rec := g.deliver("d3", "default/hidden"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "urlSecret") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -578,7 +581,7 @@ func TestValidate(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"outside":  "spec.url hooks.example.com is not in notify-webhook's allowedUrls",
-		"nosecret": "spec.signingSecret no secret missing in notify-webhook's secretsDir",
+		"nosecret": "spec.signingSecret no secret missing in default/dev of notify-webhook's secretsDir",
 		"slack":    "error  spec.url: a hooks.slack.com webhook URL is its credential",
 	} {
 		if !strings.Contains(got[name], want) {
@@ -664,7 +667,7 @@ func TestDeliveryStatus(t *testing.T) {
 	want := map[string]string{"ops": "True Delivered", "busy": "False EndpointFailing Warning", "gone": "False Rejected",
 		"moved": "False Rejected", "down": "False Unreachable Warning", "hidden": "False SecretMissing Warning"}
 	wait := g.statuses(len(g.hooks) + len(want)) // Ready of each, Delivering of these
-	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	os.Remove(filepath.Join(g.dir, "secrets", "default", "dev", "dev-url"))
 	for name := range want {
 		g.deliver("s-"+name, "default/"+name)
 	}
@@ -682,7 +685,7 @@ func TestDeliveryStatus(t *testing.T) {
 func TestReadyStatus(t *testing.T) {
 	g := newRig(t)
 	g.hooks = append(g.hooks, hook("outside", "group:default/dev", map[string]any{"url": "https://outside.example.com/x"}))
-	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	os.Remove(filepath.Join(g.dir, "secrets", "default", "dev", "dev-url"))
 	want := map[string]string{"ops": "True Configured", "hidden": "False SecretMissing", "outside": "False URLNotAllowed"}
 	wait := g.statuses(len(g.hooks))
 	g.s.hooks.Invalidate()
@@ -713,4 +716,22 @@ func served(t *testing.T, series string) float64 {
 		}
 	}
 	return 0
+}
+
+// TestTeamSecrets checks that a Webhook names only its owner's secrets:
+// sre's webhook naming dev's token finds none, and so can't send dev's
+// token to sre's endpoint.
+func TestTeamSecrets(t *testing.T) {
+	g := newRig(t)
+	var e entity
+	raw, _ := json.Marshal(hook("thief", "group:default/sre", map[string]any{"url": g.hook.srv.URL + "/ok/x", "tokenSecret": "dev-token"}))
+	json.Unmarshal(raw, &e)
+	ps := g.s.config().validate(&e)
+	if len(ps) != 1 || ps[0].Field != "spec.tokenSecret" || !strings.Contains(ps[0].Message, "default/sre") {
+		t.Fatalf("sre names dev's secret: %+v", ps)
+	}
+	h, _ := readWebhook(&e)
+	if v, err := g.s.config().secret(h, "dev-token"); err == nil || v != "" {
+		t.Fatalf("sre read dev's token: %q", v)
+	}
 }

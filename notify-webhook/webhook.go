@@ -176,28 +176,6 @@ func redactURL(s string) string {
 	return out
 }
 
-// readFile reads a secret's file, dropping one trailing newline. Errors
-// name the file, never its content.
-func readFile(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
-	if err != nil {
-		return "", err
-	}
-	if len(b) > maxFileBytes {
-		return "", fmt.Errorf("%s: larger than %d bytes", path, maxFileBytes)
-	}
-	v := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
-	if strings.TrimSpace(v) == "" {
-		return "", fmt.Errorf("%s: empty", path)
-	}
-	return v, nil
-}
-
 // secrets reads signing secrets, one a line: whsec_ followed by base64,
 // as Standard Webhooks writes them, or the raw text.
 func secrets(v string) ([][]byte, error) {
@@ -369,7 +347,7 @@ type request struct {
 func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) result {
 	target := h.URL
 	if h.URLSecret != "" {
-		v, err := c.secret(h.URLSecret)
+		v, err := c.secret(h, h.URLSecret)
 		if err == nil {
 			err = checkURL(strings.TrimSpace(v))
 		}
@@ -402,7 +380,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 	req.Header.Set("webhook-id", rq.id)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
 	if h.SigningSecret != "" {
-		v, err := c.secret(h.SigningSecret)
+		v, err := c.secret(h, h.SigningSecret)
 		var keys [][]byte
 		if err == nil {
 			keys, err = secrets(v)
@@ -413,7 +391,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 		req.Header.Set("webhook-signature", sign(keys, rq.id, now.Unix(), body))
 	}
 	if h.TokenSecret != "" {
-		tok, err := c.secret(h.TokenSecret)
+		tok, err := c.secret(h, h.TokenSecret)
 		if err != nil {
 			return later(0, retryLater, "tokenSecret: "+err.Error()).because("SecretMissing", "Secret "+h.TokenSecret+" (tokenSecret) cannot be read; it is tried again")
 		}
@@ -422,7 +400,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 	for _, hd := range h.Headers {
 		v := hd.Value
 		if hd.ValueSecret != "" {
-			sec, err := c.secret(hd.ValueSecret)
+			sec, err := c.secret(h, hd.ValueSecret)
 			if err != nil {
 				return later(0, retryLater, "headers: "+err.Error()).because("SecretMissing", "Secret "+hd.ValueSecret+" (header "+hd.Name+") cannot be read; it is tried again")
 			}

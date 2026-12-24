@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/teamsecret"
 )
 
 // Webhooks are catalog entities of the kind Webhook (notify.kigumi), each
@@ -23,7 +24,7 @@ const (
 )
 
 var (
-	secretNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	secretNameRE = teamsecret.NameRE
 	groupRefRE   = regexp.MustCompile(`^group:[^/\s]+/[^/\s]+$`)
 )
 
@@ -158,24 +159,11 @@ func readWebhook(e *entity) (*webhook, error) {
 	return h, nil
 }
 
-// secret reads a named secret from the secrets directory.
-func (c *config) secret(name string) (string, error) {
-	p, err := c.secretPath(name)
-	if err != nil {
-		return "", err
-	}
-	return readFile(p)
-}
-
-// secretPath is where a named secret is, in the secrets directory.
-func (c *config) secretPath(name string) (string, error) {
-	if c.SecretsDir == "" {
-		return "", errors.New("no secretsDir is configured")
-	}
-	if !secretNameRE.MatchString(name) || strings.Contains(name, "..") {
-		return "", fmt.Errorf("%q is not a secret's name", name)
-	}
-	return c.SecretsDir + "/" + name, nil
+// secret reads a secret the Webhook h names, from its owner's folder in
+// the secrets directory (teamsecret): a Webhook can name only its owner's
+// secrets, also when it is shared.
+func (c *config) secret(h *webhook, name string) (string, error) {
+	return teamsecret.Read(c.SecretsDir, h.Groups[0], name)
 }
 
 // reportReady reports whether e can be sent to as its Ready condition,

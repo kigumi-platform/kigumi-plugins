@@ -142,7 +142,7 @@ plugins:
     config:
       # Platform knobs only: which webhooks there are, and who owns each, is
       # catalog code (Webhook entities, git-catalog/notify-routing.yaml).
-      secretsDir: data/webhook-secrets          # written by run.sh; entities name the files
+      secretsDir: data/webhook-secrets          # written by run.sh: a folder per owner group, default/dev/dev-hooks
       allowedUrls: [http://127.0.0.1:8092/hooks/]   # hooksink: http and loopback, demo only
       events: {maxQueue: 1000, maxAge: 1h}
 

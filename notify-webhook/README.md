@@ -8,6 +8,7 @@ Teams can also send kigumi's events to a Webhook, as CloudEvents, with an [Event
 
 - Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `Webhook` entities (kind `Webhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay. The catalog may answer before it has read every source, such as while a git source still clones after a restart: such an answer takes no webhooks away, and until the catalog has answered completely once, the channel lists the webhooks it has so far.
 - **Everything as code.** A team adds an endpoint with a pull request to the catalog; nothing in kigumi's config changes. Secrets are never written in the catalog: a `Webhook` names them, and the platform provides them in `secretsDir`, such as a mounted Kubernetes Secret or Vault agent's files.
+- **A team's secrets are its own.** Each owner group has a folder in `secretsDir`, `<namespace>/<group>/`, and a `Webhook` names secrets in its owner's folder only, also when it is shared. A team can't point another team's token at its own endpoint.
 - **A webhook is its owner's.** Only its owner group, and the groups it is shared with (`sharedWith`), may route to it. The hub routes no other group there, and this plugin refuses a delivery for any other group as well (`422 not_allowed`).
 - **The platform decides where requests may go.** With `allowedUrls`, webhooks may name only those endpoints. Private, loopback and link-local addresses, such as a cloud's metadata service, are never reached unless an `allowedUrls` entry names them; the address is checked as the plugin connects, so a name that resolves elsewhere later cannot reach inside.
 - Signs each request as [Standard Webhooks](https://www.standardwebhooks.com) do, so receivers verify it with any of their libraries, and deduplicate on `webhook-id`.
@@ -46,7 +47,7 @@ metadata:
 spec:
   owner: dev
   url: https://events.pagerduty.com/x/kigumi
-  signingSecret: dev-pager-signing        # a file in secretsDir
+  signingSecret: dev-pager-signing        # secretsDir/default/dev/dev-pager-signing
 ---
 apiVersion: notify.kigumi/v1
 kind: NotificationPolicy
@@ -73,7 +74,7 @@ spec:
 
 A URL is visible wherever the entity is: on its catalog page and in the catalog's source. So a URL that grants access, with a token in its path or query, always goes in `urlSecret`; the entity then shows only the secret's name. To keep even an endpoint's host from most people, limit who may read the entity with the catalog's [`metadata.access`](../catalog/docs/reference.md).
 
-`metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work. The catalog shows the same problems against the entity (`entity-validator.v1`), together with a URL outside `allowedUrls` and a named secret missing from `secretsDir` (its presence only), and `kigumi catalog validate --server` fails on them before a change merges.
+`metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work. The catalog shows the same problems against the entity (`entity-validator.v1`), together with a URL outside `allowedUrls` and a named secret missing from the owner's folder of `secretsDir` (its presence only), and `kigumi catalog validate --server` fails on them before a change merges.
 
 ## The request
 
@@ -249,7 +250,7 @@ The plugin records in core's audit trail (see core's `docs/audit-events.md`) wha
 
 | Key | Default | Description |
 |---|---|---|
-| `secretsDir` | none | The directory of the secrets `Webhook` entities name, one file each, such as a mounted Kubernetes Secret. Read on every send, so secrets rotate in place. |
+| `secretsDir` | none | The directory of the secrets `Webhook` entities name: a folder per owner group, `<namespace>/<group>/<name>`, such as `default/dev/dev-pager-signing`. Mount a Kubernetes Secret per team at its folder, or have Vault agent write there. Read on every send, so secrets rotate in place. |
 | `allowedUrls` | any public endpoint | When set, the only endpoints webhooks may name: URL prefixes, such as `https://events.pagerduty.com/`; a host may start with `*.` for its subdomains. Private, loopback and link-local addresses need an entry. |
 | `timeout` | `10s` | The longest one request may take, as a Go duration from `1s` to `1m`. |
 | `sendsPerMinute` | `60` | How many requests each webhook gets a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |

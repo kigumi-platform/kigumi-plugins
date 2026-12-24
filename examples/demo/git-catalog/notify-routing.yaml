@@ -1,7 +1,8 @@
 # The dev team's notification routing, as code: its webhooks and the
 # policy that routes to them. hooksink (run.sh) stands in for the chat tool
 # and the pager. Secrets are never here: signingSecret names a file in
-# notify-webhook's secretsDir (data/webhook-secrets), which run.sh writes.
+# dev's folder of notify-webhook's secretsDir (data/webhook-secrets/default/dev),
+# which run.sh writes.
 apiVersion: notify.kigumi/v1
 kind: Webhook
 metadata:

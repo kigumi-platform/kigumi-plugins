@@ -549,7 +549,7 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"secretsDir": map[string]any{"type": "string", "minLength": 1,
-					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, tokenSecret), one file each, such as a mounted Kubernetes Secret; read on every send"},
+					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, tokenSecret, headers), a folder per owner group, <namespace>/<group>/<name>, so a Webhook names only its owner's secrets; such as a Kubernetes Secret per team mounted at its folder; read on every send"},
 				"allowedUrls": map[string]any{"type": "array", "maxItems": maxAllowedURLs, "items": map[string]any{"type": "string", "pattern": "^https?://"},
 					"description": "When set, the only endpoints webhooks may name: URL prefixes, a host may start with *. for its subdomains. Private, loopback and link-local addresses need one"},
 				"timeout": map[string]any{"type": "string", "default": defaultTimeout.String(),

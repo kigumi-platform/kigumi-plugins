@@ -105,8 +105,8 @@ fi
 # notify-webhook's secrets, which Webhook entities name: here the signing
 # secret of dev's webhooks (git-catalog/notify-routing.yaml), which hooksink
 # checks. Random, made once, as Standard Webhooks writes them (whsec_<base64>).
-(umask 077 && mkdir -p data/webhook-secrets)
-[ -s data/webhook-secrets/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/dev-hooks)
+(umask 077 && mkdir -p data/webhook-secrets/default/dev)   # a folder per owner group
+[ -s data/webhook-secrets/default/dev/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/default/dev/dev-hooks)
 
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
@@ -221,7 +221,7 @@ mailsink_pid=$!
 
 # hooksink: webhooks on 127.0.0.1:8092, which notify-webhook sends to. It
 # checks each signature and logs the notification to data/hooksink.log.
-data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secrets/dev-hooks >data/hooksink.log 2>&1 &
+data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secrets/default/dev/dev-hooks >data/hooksink.log 2>&1 &
 hooksink_pid=$!
 
 # tracesink: OTLP/HTTP on 127.0.0.1:4318, which core sends its spans, log
