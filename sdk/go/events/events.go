@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -215,11 +216,70 @@ func (p *Publisher) sendOne(ctx context.Context) error {
 	if n == 0 {
 		return nil
 	}
+	err := p.post(ctx, batch)
+	var refused *RefusedError
+	switch {
+	case errors.As(err, &refused):
+		p.log.Error("core refused events; dropping them", "err", err, "events", n, "first", batch[0].Type)
+	case err != nil:
+		return err
+	}
+	p.done(last)
+	return nil
+}
+
+// RefusedError is core refusing events as wrong (400, 403), such as of a
+// type the manifest lacks: sending them again won't help.
+type RefusedError struct {
+	Status int
+	Answer string
+}
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("core refused events: %d %s", e.Status, e.Answer)
+}
+
+// Send publishes evs now, at most 500, and answers once core has taken
+// them: for a plugin that keeps events itself and must know they reached
+// core before it lets go of them, such as one that took them from a tool
+// with a promise to deliver them. A *RefusedError is core refusing them;
+// another error (core away, busy, or the plugin not yet registered) is
+// worth trying again, after RetryAfter(err) when core said. Send doesn't
+// use the queue, so Run need not be running.
+func (p *Publisher) Send(ctx context.Context, evs ...Event) error {
+	if len(evs) > maxBatch {
+		return fmt.Errorf("at most %d events at once", maxBatch)
+	}
+	if len(evs) == 0 {
+		return nil
+	}
+	if tp := logs.TraceParent(ctx); tp != "" {
+		evs = slices.Clone(evs)
+		for i := range evs {
+			if evs[i].TraceParent == "" {
+				evs[i].TraceParent = tp
+			}
+		}
+	}
+	return p.post(ctx, evs)
+}
+
+// RetryAfter is how long core asked a sender to wait, from an error Send
+// answered; 0 when it didn't say.
+func RetryAfter(err error) time.Duration {
+	var re *retryError
+	if errors.As(err, &re) {
+		return re.after
+	}
+	return 0
+}
+
+// post sends batch, answering nil once core took it, a *RefusedError, or
+// a *retryError.
+func (p *Publisher) post(ctx context.Context, batch []Event) error {
 	body, err := json.Marshal(map[string]any{"events": batch})
 	if err != nil {
-		p.log.Error("cannot encode events; dropping them", "err", err, "events", n)
-		p.done(last)
-		return nil
+		return &RefusedError{Answer: "cannot encode events: " + err.Error()}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.core+publishPath, bytes.NewReader(body))
 	if err != nil {
@@ -235,7 +295,6 @@ func (p *Publisher) sendOne(ctx context.Context) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode == http.StatusAccepted:
-		p.done(last)
 		return nil
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode >= 500:
 		after := time.Duration(0)
@@ -244,9 +303,7 @@ func (p *Publisher) sendOne(ctx context.Context) error {
 		}
 		return &retryError{err: fmt.Errorf("core answered %d: %s", resp.StatusCode, bytes.TrimSpace(raw)), after: after}
 	default:
-		p.log.Error("core refused events; dropping them", "status", resp.StatusCode, "answer", string(bytes.TrimSpace(raw)), "events", n, "first", batch[0].Type)
-		p.done(last)
-		return nil
+		return &RefusedError{Status: resp.StatusCode, Answer: string(bytes.TrimSpace(raw))}
 	}
 }
 

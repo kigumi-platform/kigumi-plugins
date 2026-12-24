@@ -135,6 +135,8 @@ plugins:
       from: kigumi demo <kigumi@demo.example.com>
       smtp: {host: 127.0.0.1, port: 1025, tls: none}   # none: demo only, and only to this host
 
+  - name: event-intake           # CDEvents from CI and deploy tools: /api/_cap/cdevents.v1/events, each checked as its sender
+    run: ../../event-intake/bin/event-intake
   - name: notify-webhook         # webhooks for notifications, to hooksink (run.sh), a stand-in receiver
     run: ../../notify-webhook/bin/notify-webhook
     exportEvents: true           # EventSubscriptions send kigumi's events out, checked as their service accounts

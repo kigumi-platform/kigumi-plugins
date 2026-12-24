@@ -28,6 +28,8 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `signins.json` | Users seen signing in | Cache | Users come back as they sign in |
 | `docs-source-git` | `repos/` | Clones of the repositories | Cache | Cloned again at start |
+| `event-intake` | `events.jsonl`, `events.jsonl.published` | The day of delivery events taken, and how far core has them | Yes, while it runs | Events taken and not yet published are lost; `listEvents` starts empty |
+| `event-intake` | `seen.json` | The events' sources and ids of the last day | No | An event sent again may be taken twice |
 | `notifications` | `inboxes.json`, `preferences.json`, `silences.json`, `deliveries.json`, `platform-health.json` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
 | `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |

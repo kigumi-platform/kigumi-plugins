@@ -74,6 +74,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 | [calendar](calendar/README.md) | One calendar of the catalog's schedules, such as holidays and business hours, and of plugins' events, such as maintenance windows, in layers each person turns on and off |
 | [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |
 | [notify-webhook](notify-webhook/README.md) | Webhooks for notifications: teams declare them as catalog entities and route to them by policy, signed as Standard Webhooks |
+| [event-intake](event-intake/README.md) | Delivery events from CI, deploy, test and incident tools as CDEvents, each tied to its catalog entity and checked against who sent it, for Workflows' triggers and event subscriptions |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
 
 ## How they fit together

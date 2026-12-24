@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -187,5 +188,29 @@ func TestPublishContextTrace(t *testing.T) {
 	}
 	if logs.TraceParent(Received{TraceParent: tp}.Context(context.Background())) != tp {
 		t.Error("a received event does not hand its trace on")
+	}
+}
+
+// Send answers once core took the events, or why not: refused, or worth
+// trying again.
+func TestSend(t *testing.T) {
+	f, srv := newFakeCore(t, 503, 400)
+	p := NewPublisher(srv.URL, "tok", WithLogger(quiet))
+	ctx := context.Background()
+	var refused *RefusedError
+	if err := p.Send(ctx, ev("a")); err == nil || errors.As(err, &refused) {
+		t.Fatalf("busy: %v", err)
+	}
+	if err := p.Send(ctx, ev("b")); !errors.As(err, &refused) || refused.Status != 400 {
+		t.Fatalf("refused: %v", err)
+	}
+	if err := p.Send(ctx, ev("c")); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.taken(); len(got) != 1 || got[0][0] != "c" {
+		t.Errorf("%v", got)
+	}
+	if err := p.Send(ctx, make([]Event, 501)...); err == nil {
+		t.Error("501 events sent")
 	}
 }

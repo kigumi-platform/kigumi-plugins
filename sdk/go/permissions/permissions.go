@@ -13,6 +13,12 @@ const (
 	CatalogProblemsRead   = "catalog.problems.read"
 )
 
+// cdevents.v1's, on the entity a delivery event is about.
+const (
+	CDEventsEventCreate = "cdevents.event.create"
+	CDEventsEventRead   = "cdevents.event.read"
+)
+
 // deployment-source.v1's.
 const DeploymentSourceHistoryRead = "deployment-source.history.read"
 
@@ -48,6 +54,7 @@ const (
 // Contract is every permission above.
 var Contract = []string{
 	CatalogEntityRead, CatalogEntityDiscover, CatalogProblemsRead,
+	CDEventsEventCreate, CDEventsEventRead,
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
 	RegistryEventCreate, RegistryEventRead, RegistryTagRead,
