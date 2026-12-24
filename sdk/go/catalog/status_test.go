@@ -63,26 +63,26 @@ func TestStatusReporter(t *testing.T) {
 	ok := Condition{Type: "Delivering", Status: "True", Reason: "Delivered"}
 	bad := Condition{Type: "Delivering", Status: "False", Reason: "Rejected", Message: "The endpoint answered 500"}
 	// Before Run: only the latest of each ref is sent.
-	r.Report("webhook.notify.kigumi:team-a/ops hook", ok)
-	r.Report("webhook.notify.kigumi:team-a/ops hook", bad)
+	r.Report("outgoingwebhook.notify.kigumi:team-a/ops hook", ok)
+	r.Report("outgoingwebhook.notify.kigumi:team-a/ops hook", bad)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go r.Run(ctx)
 	// 503 first, then sent again.
 	got := waitCalls(t, calls, 2)
-	if got[1].method != "PUT" || got[1].path != "/_kigumi/cap/entity-status.v1/entities/webhook.notify.kigumi/team-a/ops%20hook" ||
+	if got[1].method != "PUT" || got[1].path != "/_kigumi/cap/entity-status.v1/entities/outgoingwebhook.notify.kigumi/team-a/ops%20hook" ||
 		len(got[1].conds) != 1 || got[1].conds[0] != bad {
 		t.Fatalf("%+v", got)
 	}
 	// What the catalog has is not sent again; a change is; a clear deletes.
-	r.Report("webhook.notify.kigumi:team-a/ops hook", bad)
-	r.Report("webhook.notify.kigumi:team-a/ops hook", ok)
+	r.Report("outgoingwebhook.notify.kigumi:team-a/ops hook", bad)
+	r.Report("outgoingwebhook.notify.kigumi:team-a/ops hook", ok)
 	got = waitCalls(t, calls, 3)
 	if len(got) != 3 || got[2].conds[0] != ok {
 		t.Fatalf("%+v", got)
 	}
-	r.Clear("webhook.notify.kigumi:team-a/ops hook")
-	r.Clear("webhook.notify.kigumi:team-a/never")
+	r.Clear("outgoingwebhook.notify.kigumi:team-a/ops hook")
+	r.Clear("outgoingwebhook.notify.kigumi:team-a/never")
 	got = waitCalls(t, calls, 4)
 	if len(got) != 4 || got[3].method != "DELETE" {
 		t.Fatalf("%+v", got)

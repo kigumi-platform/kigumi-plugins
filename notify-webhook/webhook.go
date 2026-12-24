@@ -115,7 +115,7 @@ func proxyAddrs() map[string]bool {
 // url has the same pattern under not.
 var secretURLRE = regexp.MustCompile(`^https?://([^/?#]*\.)?(hooks\.slack\.com|discord(app)?\.com/api/webhooks|webhook\.office\.com|outlook\.office(365)?\.com/webhook|chat\.googleapis\.com)([/?#:]|$)`)
 
-// checkPlainURL checks a Webhook's url, which anyone who may read the
+// checkPlainURL checks an outgoing webhook's url, which anyone who may read the
 // entity sees: as checkURL, and without what grants access, a query or a
 // known secret URL.
 func checkPlainURL(s string) error {
@@ -262,7 +262,7 @@ type result struct {
 	status     int
 	retryAfter time.Duration
 	message    string
-	// reason and note are the Webhook's Delivering condition: what anyone
+	// reason and note are the outgoing webhook's Delivering condition: what anyone
 	// who may read the entity may see, so never the endpoint's answer, a
 	// secret's path or a URL.
 	reason, note string
@@ -289,7 +289,7 @@ type exchange struct {
 const maxExchangeBody = 16 << 10
 
 // masked are headers whose values are never kept: kigumi's, and the
-// Webhook's own from secrets.
+// Outgoing webhook's own from secrets.
 func masked(h *webhook) map[string]bool {
 	m := map[string]bool{"Authorization": true, "Webhook-Signature": true}
 	for _, hd := range h.Headers {
@@ -301,7 +301,7 @@ func masked(h *webhook) map[string]bool {
 }
 
 // newExchange records req, its body and where it went: the URL as written
-// in the Webhook, or only its host when it came from urlSecret.
+// in the outgoing webhook, or only its host when it came from urlSecret.
 func newExchange(h *webhook, target string, req *http.Request, body []byte) *exchange {
 	x := &exchange{URL: target, Request: map[string][]string{}}
 	if h.URLSecret != "" {
@@ -341,8 +341,8 @@ type request struct {
 	id          string
 	contentType string
 	body        func(now time.Time) ([]byte, error)
-	// headers are a subscription's own, set before the Webhook's: a name
-	// both set is the Webhook owner's.
+	// headers are a subscription's own, set before the outgoing webhook's: a name
+	// both set is the outgoing webhook owner's.
 	headers []header
 }
 
@@ -418,9 +418,9 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 	if err != nil {
 		var se *secretError
 		if errors.As(err, &se) {
-			return later(0, retryLater, se.Error()).because("SecretMissing", "A TLS secret of the Webhook cannot be read; it is tried again")
+			return later(0, retryLater, se.Error()).because("SecretMissing", "A TLS secret of the outgoing webhook cannot be read; it is tried again")
 		}
-		return result{message: err.Error()}.because("Rejected", "The Webhook's TLS secrets can't be used; not sent")
+		return result{message: err.Error()}.because("Rejected", "The outgoing webhook's TLS secrets can't be used; not sent")
 	}
 	x := newExchange(h, target, req, body)
 	start := time.Now()

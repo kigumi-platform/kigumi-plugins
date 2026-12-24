@@ -79,7 +79,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestRefs(t *testing.T) {
-	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["Environment"]}},"TO":{"entity":{"kinds":["user","group"]},"multiple":true,"maxItems":2},"HOOK":{"entity":{"kinds":["webhook.notify.kigumi"]}}}`)
+	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["Environment"]}},"TO":{"entity":{"kinds":["user","group"]},"multiple":true,"maxItems":2},"HOOK":{"entity":{"kinds":["outgoingwebhook.notify.kigumi"]}}}`)
 	for _, c := range []struct {
 		field, in string
 		want      []string
@@ -90,7 +90,7 @@ func TestRefs(t *testing.T) {
 		{"ENV", "environment:x/y", []string{"environment:x/y"}, ""},
 		{"ENV", "a,b", nil, `"a,b" is not an entity ref`},
 		{"ENV", "x/y/z", nil, "is not an entity ref"},
-		{"HOOK", "ops", []string{"webhook.notify.kigumi:default/ops"}, ""},
+		{"HOOK", "ops", []string{"outgoingwebhook.notify.kigumi:default/ops"}, ""},
 		{"TO", " alice , group:default/admins,user:default/alice ,", []string{"user:default/alice", "group:default/admins"}, ""},
 		{"TO", "a,b,c", nil, "at most 2 entities"},
 	} {
@@ -192,17 +192,17 @@ func (c *catalogFake) ReadFull(_ context.Context, ref string) (json.RawMessage, 
 func newCatalog(t *testing.T) *catalogFake {
 	return &catalogFake{t: t,
 		entities: map[string]string{
-			"environment:default/prod":          `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"prod"},"spec":{"tier":"production"}}`,
-			"environment:default/staging":       `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"staging"},"spec":{"tier":"staging"}}`,
-			"user:default/alice":                `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"alice"}}`,
-			"user:default/bob":                  `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"bob"}}`,
-			"group:default/admins":              `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"admins"}}`,
-			"group:default/ops":                 `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"ops"}}`,
-			"user:default/robot":                `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"robot"},"spec":{"type":"bot"}}`,
-			"component:default/web":             `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"web"},"spec":{"type":"website"}}`,
-			"component:default/api":             `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"},"spec":{"type":"service"}}`,
-			"component:team-b/api":              `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"namespace":"team-b","name":"api"},"spec":{"type":"service"}}`,
-			"webhook.notify.kigumi:default/ops": `{"apiVersion":"notify.kigumi/v1","kind":"Webhook","metadata":{"name":"ops"}}`,
+			"environment:default/prod":                  `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"prod"},"spec":{"tier":"production"}}`,
+			"environment:default/staging":               `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"staging"},"spec":{"tier":"staging"}}`,
+			"user:default/alice":                        `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"alice"}}`,
+			"user:default/bob":                          `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"bob"}}`,
+			"group:default/admins":                      `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"admins"}}`,
+			"group:default/ops":                         `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"ops"}}`,
+			"user:default/robot":                        `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"robot"},"spec":{"type":"bot"}}`,
+			"component:default/web":                     `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"web"},"spec":{"type":"website"}}`,
+			"component:default/api":                     `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"},"spec":{"type":"service"}}`,
+			"component:team-b/api":                      `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"namespace":"team-b","name":"api"},"spec":{"type":"service"}}`,
+			"outgoingwebhook.notify.kigumi:default/ops": `{"apiVersion":"notify.kigumi/v1","kind":"OutgoingWebhook","metadata":{"name":"ops"}}`,
 		},
 		tiers:  map[string]string{"environment:default/prod": "production", "environment:default/staging": "staging", "component:default/api": "production"},
 		errors: map[string]int{"component:default/web": 2},
@@ -340,7 +340,7 @@ func TestFind(t *testing.T) {
 	fs := mustParse(t, `{
 	  "ANY":{"entity":{"kinds":["component"],"types":["service"]}},
 	  "WEB":{"entity":{"kinds":["component"],"names":["web-*","api"],"namespaces":["default","team-*"]}},
-	  "HOOK":{"entity":{"kinds":["webhook.notify.kigumi"]}}}`)
+	  "HOOK":{"entity":{"kinds":["outgoingwebhook.notify.kigumi"]}}}`)
 	cat := newCatalog(t)
 	ctx := context.Background()
 
@@ -376,11 +376,11 @@ func TestFind(t *testing.T) {
 		t.Error("a user is not a component")
 	}
 	// A kind alone names a kind of a group, which the entity's kind ref has.
-	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook:default/ops", fs["HOOK"].Match); !ok {
-		t.Error("webhook for webhook.notify.kigumi")
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "outgoingwebhook:default/ops", fs["HOOK"].Match); !ok {
+		t.Error("outgoingwebhook for outgoingwebhook.notify.kigumi")
 	}
-	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook.notify.kigumi:default/ops", fs["HOOK"].Match); !ok {
-		t.Error("webhook.notify.kigumi")
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "outgoingwebhook.notify.kigumi:default/ops", fs["HOOK"].Match); !ok {
+		t.Error("outgoingwebhook.notify.kigumi")
 	}
 	// What the person may not read is not there.
 	cat.hidden["alice"] = []string{"component:default/api"}

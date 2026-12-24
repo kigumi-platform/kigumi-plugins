@@ -27,9 +27,9 @@ func pickerWorld(t *testing.T) *world {
 	wd.entities = map[string]string{
 		"group/default/admins": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "admins", "title": "Admins", "description": "Who runs it"},
 			"spec": {"lifecycle": "production"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/platform"}, {"type": "partOf", "targetRef": "system:default/core"}]}`,
-		"environment/default/prod":          `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod"}, "spec": {"tier": "production"}}`,
-		"group/default/secret":              "403",
-		"webhook.notify.kigumi/default/ops": `{"apiVersion": "notify.kigumi/v1", "kind": "Webhook", "metadata": {"name": "ops"}, "spec": {"profile": {"displayName": "Ops hook"}}}`,
+		"environment/default/prod":                  `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod"}, "spec": {"tier": "production"}}`,
+		"group/default/secret":                      "403",
+		"outgoingwebhook.notify.kigumi/default/ops": `{"apiVersion": "notify.kigumi/v1", "kind": "OutgoingWebhook", "metadata": {"name": "ops"}, "spec": {"profile": {"displayName": "Ops hook"}}}`,
 	}
 	return wd
 }
@@ -82,7 +82,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	wd := pickerWorld(t)
 	row := `{"value": "group:default/admins", "label": "Admins", "group": "Group", "href": "/catalog/group/default/admins", "badges": [{"label": "tier: production", "tone": "info"}], "problems": 2}`
 	admins := `{"row": ` + row + `, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["group/default/admins"]), "{")
-	starred := `{"starred": true, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["webhook.notify.kigumi/default/ops"]), "{")
+	starred := `{"starred": true, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["outgoingwebhook.notify.kigumi/default/ops"]), "{")
 	wd.queryAns = `{"items": [` + admins + `, ` + starred + `], "nextCursor": "c2", "complete": true}`
 	rec := askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"adm"}, "limit": {"5"}, "cursor": {"c1"}, "target": {"component:default/receipts"}})
 	if rec.Code != 200 {
@@ -105,7 +105,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	if b, _ := json.Marshal(w); string(a) != string(b) {
 		t.Errorf("row %s\nwant the catalog's %s", a, b)
 	}
-	if items[1]["value"] != "webhook.notify.kigumi:default/ops" || items[1]["starred"] != true {
+	if items[1]["value"] != "outgoingwebhook.notify.kigumi:default/ops" || items[1]["starred"] != true {
 		t.Errorf("row %v", items[1])
 	}
 	var all struct{ NextCursor string }

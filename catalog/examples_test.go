@@ -105,7 +105,7 @@ func TestDemoCatalogsMerge(t *testing.T) {
 	}
 	// dev's routing, as code: its webhooks and policy relate to the group.
 	dev := x.get("group:default/dev")
-	for _, want := range []Relation{{"ownerOf", "webhook.notify.kigumi:default/dev-pager"}, {"routedBy", "notificationpolicy.notify.kigumi:default/dev"}} {
+	for _, want := range []Relation{{"ownerOf", "outgoingwebhook.notify.kigumi:default/dev-pager"}, {"routedBy", "notificationpolicy.notify.kigumi:default/dev"}} {
 		if !slices.Contains(dev.Relations, want) {
 			t.Errorf("dev lacks %v: %v", want, dev.Relations)
 		}
@@ -142,7 +142,7 @@ func demoKinds(t *testing.T) *catalogspec.KindSet {
 		}
 	}
 	kinds, err := readKinds(dirs)
-	if err != nil || len(kinds) != 8 {
+	if err != nil || len(kinds) != 9 {
 		t.Fatal(dirs, kinds, err)
 	}
 	set, err := catalogspec.NewKindSet(kinds...)

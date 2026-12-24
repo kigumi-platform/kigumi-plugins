@@ -219,7 +219,7 @@ func TestSubscriptionHeaders(t *testing.T) {
 	if len(ps) != 1 || ps[0].reason != "HeaderTaken" || ps[0].field != "spec.headers[0].name" {
 		t.Errorf("taken: %+v", ps)
 	}
-	base := map[string]any{"owner": "group:default/dev", "webhook": "webhook:default/ops", "serviceAccount": "serviceaccount:default/dev-events", "types": []string{"catalog.*"}}
+	base := map[string]any{"owner": "group:default/dev", "webhook": "outgoingwebhook:default/ops", "serviceAccount": "serviceaccount:default/dev-events", "types": []string{"catalog.*"}}
 	for name, hs := range map[string][]map[string]any{
 		"secret":   {{"name": "X-Key", "valueSecret": "dev-token"}},
 		"reserved": {{"name": "Authorization", "value": "Bearer x"}},

@@ -152,7 +152,7 @@ func readRule(e *entity) (*rule, error) {
 	}
 	for _, k := range r.kinds {
 		if !kindRefRE.MatchString(k) {
-			return nil, fmt.Errorf("spec.match.kinds: %q is not a kind ref, such as component or webhook.notify.kigumi", k)
+			return nil, fmt.Errorf("spec.match.kinds: %q is not a kind ref, such as component or outgoingwebhook.notify.kigumi", k)
 		}
 	}
 	if err := checkMatch(&sp.Match); err != nil {

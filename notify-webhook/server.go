@@ -77,16 +77,16 @@ type server struct {
 	health     health.Conditions // its answer to GET /_kigumi/health
 	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	catalog    *catalog.Client   // to read Webhook entities; Core is set from KIGUMI_CORE
+	catalog    *catalog.Client   // to read outgoing webhook entities; Core is set from KIGUMI_CORE
 	api        *http.ServeMux
 	sent       *sentLog
 	now        func() time.Time
 	client     *http.Client // to the endpoints
 	transport  *http.Transport
-	tokens     tokenCache // Webhooks' OAuth2 tokens
-	tlsClients tlsClients // clients of Webhooks with spec.tls
+	tokens     tokenCache // Outgoing webhooks' OAuth2 tokens
+	tlsClients tlsClients // clients of outgoing webhooks with spec.tls
 	hooks      *catalog.Cache[[]*webhook]
-	status     *catalog.StatusReporter // each Webhook's and subscription's conditions; nil without core
+	status     *catalog.StatusReporter // each outgoing webhook's and subscription's conditions; nil without core
 
 	// Events out: EventSubscriptions, the types that may leave kigumi, and
 	// what is sent; exporter is nil without core.
@@ -414,7 +414,7 @@ func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	headers := []map[string]string{
 		{"name": "POST", "value": where},
-		{"name": "Webhook", "value": h.Ref},
+		{"name": "Outgoing webhook", "value": h.Ref},
 		{"name": "Content-Type", "value": "application/json"},
 		{"name": "webhook-id", "value": d.ID},
 		{"name": "webhook-timestamp", "value": "when it is sent"},
@@ -538,7 +538,7 @@ func (s *server) manifest() map[string]any {
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "Sends groups' kigumi notifications, and the events teams subscribe to, to their Webhook entities' endpoints, signed as Standard Webhooks",
+		"description": "Sends groups' kigumi notifications, and the events teams subscribe to, to their outgoing webhook entities' endpoints, signed as Standard Webhooks",
 		"title":       "Webhooks",
 		"provides":    []string{"notify-channel.v1", validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1"},
@@ -561,7 +561,7 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"secretsDir": map[string]any{"type": "string", "minLength": 1,
-					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, auth, tls, headers), a folder per owner group, <namespace>/<group>/<name>, so a Webhook names only its owner's secrets; such as a Kubernetes Secret per team mounted at its folder; read on every send"},
+					"description": "The directory of the secrets outgoing webhook entities name (urlSecret, signingSecret, auth, tls, headers), a folder per owner group, <namespace>/<group>/<name>, so an outgoing webhook names only its owner's secrets; such as a Kubernetes Secret per team mounted at its folder; read on every send"},
 				"allowedUrls": map[string]any{"type": "array", "maxItems": maxAllowedURLs, "items": map[string]any{"type": "string", "pattern": "^https?://"},
 					"description": "When set, the only endpoints webhooks may name: URL prefixes, a host may start with *. for its subdomains. Private, loopback and link-local addresses need one"},
 				"timeout": map[string]any{"type": "string", "default": defaultTimeout.String(),

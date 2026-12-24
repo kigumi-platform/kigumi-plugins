@@ -22,12 +22,12 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
-// How a Webhook's endpoint knows the request is kigumi's, besides the
+// How an outgoing webhook's endpoint knows the request is kigumi's, besides the
 // Standard Webhooks signature: spec.auth, one type and its block, as
 // Kubernetes writes unions, and spec.tls for a private CA or a client
 // certificate (mTLS). Every secret is the owner's (teamsecret). The
 // endpoint's owner owns its credential: a subscription or a group the
-// Webhook is shared with never names one.
+// Outgoing webhook is shared with never names one.
 
 // Auth types.
 const (
@@ -64,7 +64,7 @@ type oauth2Auth struct {
 	Audience     string   `json:"audience,omitempty"`
 }
 
-// tlsSpec is a Webhook's TLS: certificate authorities to trust besides
+// tlsSpec is an outgoing webhook's TLS: certificate authorities to trust besides
 // the system's, and a client certificate to present.
 type tlsSpec struct {
 	CASecret         string `json:"caSecret,omitempty"`
@@ -198,7 +198,7 @@ func (s *server) authorize(ctx context.Context, c *config, h *webhook, req *http
 			if errors.As(err, &se) {
 				return missing("auth.oauth2.clientSecret", a.OAuth2.ClientSecret, se.err)
 			}
-			r := later(0, retryLater, "oauth2: "+err.Error()).because("AuthFailed", "Couldn't get a token from the Webhook's tokenUrl; it is tried again")
+			r := later(0, retryLater, "oauth2: "+err.Error()).because("AuthFailed", "Couldn't get a token from the outgoing webhook's tokenUrl; it is tried again")
 			return &r
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -210,12 +210,12 @@ type secretError struct{ err error }
 
 func (e *secretError) Error() string { return e.err.Error() }
 
-// tokenCache keeps each Webhook's OAuth2 token until shortly before it
+// tokenCache keeps each outgoing webhook's OAuth2 token until shortly before it
 // expires. A token is kept for one set of credentials: a rotated client
 // secret, or a changed tokenUrl, gets a new one.
 type tokenCache struct {
 	mu sync.Mutex
-	m  map[string]cachedToken // by Webhook ref
+	m  map[string]cachedToken // by outgoing webhook ref
 }
 
 type cachedToken struct {
@@ -313,7 +313,7 @@ func (tc *tokenCache) get(ctx context.Context, s *server, c *config, h *webhook)
 	return t.AccessToken, nil
 }
 
-// tlsClients keeps a client for each Webhook with spec.tls, made again
+// tlsClients keeps a client for each outgoing webhook with spec.tls, made again
 // when its secrets change, so they rotate in place.
 type tlsClients struct {
 	mu sync.Mutex

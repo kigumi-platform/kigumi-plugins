@@ -4,7 +4,7 @@
 # dev's folder of notify-webhook's secretsDir (data/webhook-secrets/default/dev),
 # which run.sh writes.
 apiVersion: notify.kigumi/v1
-kind: Webhook
+kind: OutgoingWebhook
 metadata:
   name: dev-chat
   title: Dev chat (hooksink)
@@ -14,7 +14,7 @@ spec:
   signingSecret: dev-hooks
 ---
 apiVersion: notify.kigumi/v1
-kind: Webhook
+kind: OutgoingWebhook
 metadata:
   name: dev-pager
   title: Dev pager (hooksink)
@@ -24,9 +24,9 @@ spec:
   signingSecret: dev-hooks
 ---
 # Where dev's EventSubscriptions send kigumi's events, as CloudEvents.
-# X-Route is a header of the Webhook's own, as a receiver may route on.
+# X-Route is a header of the OutgoingWebhook's own, as a receiver may route on.
 apiVersion: notify.kigumi/v1
-kind: Webhook
+kind: OutgoingWebhook
 metadata:
   name: dev-events
   title: Dev automation (hooksink)

@@ -11,7 +11,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/teamsecret"
 )
 
-// entity-validator.v1: the catalog asks what is wrong with Webhook entities,
+// entity-validator.v1: the catalog asks what is wrong with outgoing webhook entities,
 // and gets what readWebhook and the send path would refuse, so a team
 // learns of it in review rather than from a failed delivery.
 
@@ -114,7 +114,7 @@ func (c *config) validate(e *entity) []validationProblem {
 // validateSubscription answers what keeps e from sending that is known
 // without the catalog, which asks while it loads: what readSubscription
 // refuses, types that name nothing that may leave kigumi, and kigumi.yml
-// not letting the plugin export. Whether its Webhook and account are there
+// not letting the plugin export. Whether its outgoing webhook and account are there
 // and its owner's shows on its Ready condition.
 func (s *server) validateSubscription(ctx context.Context, e *subEntity) []validationProblem {
 	sub, err := readSubscription(e)

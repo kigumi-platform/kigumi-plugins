@@ -19,7 +19,7 @@ import (
 // entity (kind NotificationPolicy, group notify.kigumi), so a team's
 // routing is code, reviewed like any other: whether members get inbox
 // copies, what the group takes, and routes to its email and its
-// destinations, such as its Webhook entities. A group without one has the
+// destinations, such as its OutgoingWebhook entities. A group without one has the
 // config's groupDefaults.
 
 const (

@@ -285,7 +285,7 @@ type destination struct {
 	// Groups may pick it: group refs, or "*" for any group. The channel's
 	// administrator decides, so a group cannot send to another's endpoint.
 	Groups []string `json:"groups"`
-	// Source is the entity it is declared by, such as a Webhook.
+	// Source is the entity it is declared by, such as an OutgoingWebhook.
 	Source string `json:"source,omitempty"`
 }
 

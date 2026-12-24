@@ -543,10 +543,10 @@ signed tokens, for tests of either.
 
 ## `teamsecret`
 
-Entities name secrets, never hold them: a Webhook's `signingSecret: dev-hooks`. A plugin that reads such secrets reads them from the **owner group's folder** of its `secretsDir`, so a team can only name its own, and can't point another team's token at its endpoint:
+Entities name secrets, never hold them: an OutgoingWebhook's `signingSecret: dev-hooks`. A plugin that reads such secrets reads them from the **owner group's folder** of its `secretsDir`, so a team can only name its own, and can't point another team's token at its endpoint:
 
 ```go
-// secretsDir/default/dev/dev-hooks, for a Webhook owned by group:default/dev
+// secretsDir/default/dev/dev-hooks, for an OutgoingWebhook owned by group:default/dev
 v, err := teamsecret.Read(c.SecretsDir, ownerRef, "dev-hooks")
 ok, _ := teamsecret.Exists(c.SecretsDir, ownerRef, "dev-hooks") // for validators: presence only
 ```
@@ -657,7 +657,7 @@ cc := &catalog.Client{Core: os.Getenv("KIGUMI_CORE"), Token: os.Getenv("KIGUMI_T
 hooks := &catalog.Cache[[]webhook]{What: "webhooks", TTL: 30 * time.Second,
 	Fetch: func(ctx context.Context) ([]webhook, bool, error) {
 		var out []webhook
-		complete, err := cc.List(ctx, catalog.Query{Kind: "webhook.notify.kigumi"}, "", func(b json.RawMessage) { /* decode, append */ })
+		complete, err := cc.List(ctx, catalog.Query{Kind: "outgoingwebhook.notify.kigumi"}, "", func(b json.RawMessage) { /* decode, append */ })
 		return out, complete, err
 	}}
 
@@ -684,7 +684,7 @@ The catalog tells core's event hub which entities changed (`catalog.entity.chang
 ```go
 // manifest: "events": {"subscribes": ["catalog.entity.changed.v1"]}
 w := catalog.NewWatcher(core, token, catalog.WatcherOptions{})
-hooks.Watch(w, "webhook.notify.kigumi") // the cache reads again at its next Load
+hooks.Watch(w, "outgoingwebhook.notify.kigumi") // the cache reads again at its next Load
 w.On([]string{"Policy"}, func(c catalog.Change) { kick() }) // or wake a loop
 go w.Run(ctx)
 ```
@@ -701,7 +701,7 @@ A plugin that acts on catalog entities reports what it observes about each throu
 // manifest: "optional": ["entity-status.v1"]
 st := catalog.NewStatusReporter(core, token)
 go st.Run(ctx)
-st.Report("webhook.notify.kigumi:default/dev-chat",
+st.Report("outgoingwebhook.notify.kigumi:default/dev-chat",
 	catalog.Condition{Type: "Ready", Status: "False", Reason: "SecretMissing", Message: "Secret dev-hooks cannot be read"})
 st.Remove(ref, "Delivering") // drop conditions no longer observed
 st.Clear(ref)                // when the plugin no longer acts on it

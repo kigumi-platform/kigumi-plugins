@@ -1,14 +1,14 @@
 # notify-webhook
 
-kigumi's webhook channel. Teams declare their endpoints as `Webhook` entities in the catalog, such as an incident tool, a chat bridge or an automation, and route their notifications there with a [NotificationPolicy](../notifications/docs/routing.md#notification-policies). The [notifications](../notifications/README.md) hub hands each delivery here, and this plugin sends it, signed.
+kigumi's webhook channel. Teams declare their endpoints as `OutgoingWebhook` entities in the catalog, such as an incident tool, a chat bridge or an automation, and route their notifications there with a [NotificationPolicy](../notifications/docs/routing.md#notification-policies). The [notifications](../notifications/README.md) hub hands each delivery here, and this plugin sends it, signed.
 
-Teams can also send kigumi's events to a Webhook, as CloudEvents, with an [EventSubscription](#event-subscriptions): an automation such as Argo Events then reacts to a deployment, a run or a catalog change.
+Teams can also send kigumi's events to an outgoing webhook, as CloudEvents, with an [EventSubscription](#event-subscriptions): an automation such as Argo Events then reacts to a deployment, a run or a catalog change.
 
 ## What it does and does not do
 
-- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `Webhook` entities (kind `Webhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay. The catalog may answer before it has read every source, such as while a git source still clones after a restart: such an answer takes no webhooks away, and until the catalog has answered completely once, the channel lists the webhooks it has so far.
-- **Everything as code.** A team adds an endpoint with a pull request to the catalog; nothing in kigumi's config changes. Secrets are never written in the catalog: a `Webhook` names them, and the platform provides them in `secretsDir`, such as a mounted Kubernetes Secret or Vault agent's files.
-- **A team's secrets are its own.** Each owner group has a folder in `secretsDir`, `<namespace>/<group>/`, and a `Webhook` names secrets in its owner's folder only, also when it is shared. A team can't point another team's token at its own endpoint.
+- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `OutgoingWebhook` entities (kind `OutgoingWebhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay. The catalog may answer before it has read every source, such as while a git source still clones after a restart: such an answer takes no webhooks away, and until the catalog has answered completely once, the channel lists the webhooks it has so far.
+- **Everything as code.** A team adds an endpoint with a pull request to the catalog; nothing in kigumi's config changes. Secrets are never written in the catalog: an `OutgoingWebhook` names them, and the platform provides them in `secretsDir`, such as a mounted Kubernetes Secret or Vault agent's files.
+- **A team's secrets are its own.** Each owner group has a folder in `secretsDir`, `<namespace>/<group>/`, and an `OutgoingWebhook` names secrets in its owner's folder only, also when it is shared. A team can't point another team's token at its own endpoint.
 - **A webhook is its owner's.** Only its owner group, and the groups it is shared with (`sharedWith`), may route to it. The hub routes no other group there, and this plugin refuses a delivery for any other group as well (`422 not_allowed`).
 - **The platform decides where requests may go.** With `allowedUrls`, webhooks may name only those endpoints. Private, loopback and link-local addresses, such as a cloud's metadata service, are never reached unless an `allowedUrls` entry names them; the address is checked as the plugin connects, so a name that resolves elsewhere later cannot reach inside.
 - Signs each request as [Standard Webhooks](https://www.standardwebhooks.com) do, so receivers verify it with any of their libraries, and deduplicate on `webhook-id`.
@@ -20,7 +20,7 @@ Teams can also send kigumi's events to a Webhook, as CloudEvents, with an [Event
 
 ## Quick start
 
-The platform installs the plugin, with the catalog loading the `Webhook` kind:
+The platform installs the plugin, with the catalog loading the `OutgoingWebhook` kind:
 
 ```yaml
 plugins:
@@ -40,7 +40,7 @@ A team declares its endpoint and routes to it, in the catalog:
 
 ```yaml
 apiVersion: notify.kigumi/v1
-kind: Webhook
+kind: OutgoingWebhook
 metadata:
   name: dev-pager
   title: Dev on-call
@@ -60,7 +60,7 @@ spec:
       minSeverity: danger
 ```
 
-## Webhook
+## Outgoing webhook
 
 | Field | Description |
 |---|---|
@@ -75,12 +75,12 @@ spec:
 
 A URL is visible wherever the entity is: on its catalog page and in the catalog's source. So a URL that grants access, with a token in its path or query, always goes in `urlSecret`; the entity then shows only the secret's name. To keep even an endpoint's host from most people, limit who may read the entity with the catalog's [`metadata.access`](../catalog/docs/reference.md).
 
-`metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work. The catalog shows the same problems against the entity (`entity-validator.v1`), together with a URL outside `allowedUrls` and a named secret missing from the owner's folder of `secretsDir` (its presence only), and `kigumi catalog validate --server` fails on them before a change merges.
+`metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. An `OutgoingWebhook` that breaks these rules is left out and logged; the others work. The catalog shows the same problems against the entity (`entity-validator.v1`), together with a URL outside `allowedUrls` and a named secret missing from the owner's folder of `secretsDir` (its presence only), and `kigumi catalog validate --server` fails on them before a change merges.
 
 
 ### Auth and TLS
 
-The endpoint's owner holds its credentials: every secret below is in the owner's folder of `secretsDir`, and a group the Webhook is shared with, or a subscription, never names one.
+The endpoint's owner holds its credentials: every secret below is in the owner's folder of `secretsDir`, and a group the outgoing webhook is shared with, or a subscription, never names one.
 
 ```yaml
 spec:
@@ -171,7 +171,7 @@ Put the new secret on a second line of the signing secret's file: each request i
 
 ## Event subscriptions
 
-A team sends the events it cares about to one of its Webhooks:
+A team sends the events it cares about to one of its outgoing webhooks:
 
 ```yaml
 apiVersion: notify.kigumi/v1
@@ -180,7 +180,7 @@ metadata:
   name: dev-argo
 spec:
   owner: dev
-  webhook: dev-argo-events               # a Webhook dev may use
+  webhook: dev-argo-events               # an outgoing webhook dev may use
   serviceAccount: dev-events             # dev's, with assumableBy: [notify-webhook]
   types: [deployment-source.*, workflow.run.changed.v1]
   entities:                              # optional: only these
@@ -193,13 +193,13 @@ spec:
 | Field | Description |
 |---|---|
 | `spec.owner` | The group whose subscription it is. Required. |
-| `spec.webhook` | The Webhook it sends to; the owner must be allowed to use it. Required. |
+| `spec.webhook` | The outgoing webhook it sends to; the owner must be allowed to use it. Required. |
 | `spec.serviceAccount` | The service account it sends as: the owner's, naming this plugin in `assumableBy`. Each event is sent only when it may read what the event is about. Required. |
 | `spec.types` | Event types, such as `catalog.entity.changed.v1`, or prefixes such as `deployment-source.*`. Only types that may leave kigumi are sent: `kigumi plugins events` lists them, marked `export`. Required. |
 | `spec.entities` | A [selector](../catalog/docs/reference.md#selectors) of the entities whose events it takes. |
 | `spec.include` | `hint` (default) sends the event as published; `entity` also sends the entity, as the account reads it. |
 | `spec.suspend` | `true` stops sending; events are not kept. On resume, the receiver is sent a resync. |
-| `spec.headers` | Up to 10 more headers sent with its events, such as one the receiver routes on: `{name, value}`, values only. Secrets and auth belong in the Webhook. A header the Webhook sets itself keeps the Webhook's value, and the subscription's `Ready` warns (`HeaderTaken`). |
+| `spec.headers` | Up to 10 more headers sent with its events, such as one the receiver routes on: `{name, value}`, values only. Secrets and auth belong in the outgoing webhook. A header the outgoing webhook sets itself keeps the outgoing webhook's value, and the subscription's `Ready` warns (`HeaderTaken`). |
 
 ### Who may see what
 
@@ -209,7 +209,7 @@ Events leave kigumi only when all of these allow it:
 2. **The event type** is declared exportable by its contract or plugin: what it is about, and the permission needed to see it (such as `deployment-source.history.read`).
 3. **The account** holds that permission on what the event is about, checked as each event is sent: a grant taken away stops the next event. Refs in the event it can't read (`catalog.entity.read`) are left out. Without a permission provider nothing is sent.
 
-Core audits each time the plugin acts as an account. The subscription's catalog page shows its `Ready` condition (`Configured`, `Suspended`, `Invalid`, `WebhookMissing`, `WebhookNotAllowed`, `AccountNotAssumable`, `AccountNotOwned`, `TypeNotExportable`, `ExportNotAllowed`, `HeaderTaken`) and `Delivering` (`Delivered`, `EndpointFailing`, `DeadLettered`, `PermissionUnavailable`, and the Webhook's own reasons).
+Core audits each time the plugin acts as an account. The subscription's catalog page shows its `Ready` condition (`Configured`, `Suspended`, `Invalid`, `WebhookMissing`, `WebhookNotAllowed`, `AccountNotAssumable`, `AccountNotOwned`, `TypeNotExportable`, `ExportNotAllowed`, `HeaderTaken`) and `Delivering` (`Delivered`, `EndpointFailing`, `DeadLettered`, `PermissionUnavailable`, and the outgoing webhook's own reasons).
 
 ### The request
 
@@ -254,7 +254,7 @@ The subscription's **Deliveries** tab shows its last 200 events and dead letters
 
 ### Argo Events
 
-Point a Webhook at an Argo Events [webhook EventSource](https://argoproj.github.io/argo-events/eventsources/setup/webhook/), and filter in its Sensor on `body.type` and `body.subject`. Verify `webhook-signature` in front of it, or give the Webhook `auth: {type: bearer, bearer: {secret: …}}` with the token the EventSource checks as `authSecret`.
+Point an outgoing webhook at an Argo Events [webhook EventSource](https://argoproj.github.io/argo-events/eventsources/setup/webhook/), and filter in its Sensor on `body.type` and `body.subject`. Verify `webhook-signature` in front of it, or give the outgoing webhook `auth: {type: bearer, bearer: {secret: …}}` with the token the EventSource checks as `authSecret`.
 
 ### More than one replica
 
@@ -285,7 +285,7 @@ The plugin records in core's audit trail (see core's `docs/audit-events.md`) wha
 
 | Key | Default | Description |
 |---|---|---|
-| `secretsDir` | none | The directory of the secrets `Webhook` entities name: a folder per owner group, `<namespace>/<group>/<name>`, such as `default/dev/dev-pager-signing`. Mount a Kubernetes Secret per team at its folder, or have Vault agent write there. Read on every send, so secrets rotate in place. |
+| `secretsDir` | none | The directory of the secrets `OutgoingWebhook` entities name: a folder per owner group, `<namespace>/<group>/<name>`, such as `default/dev/dev-pager-signing`. Mount a Kubernetes Secret per team at its folder, or have Vault agent write there. Read on every send, so secrets rotate in place. |
 | `allowedUrls` | any public endpoint | When set, the only endpoints webhooks may name: URL prefixes, such as `https://events.pagerduty.com/`; a host may start with `*.` for its subdomains. Private, loopback and link-local addresses need an entry. |
 | `timeout` | `10s` | The longest one request may take, as a Go duration from `1s` to `1m`. |
 | `sendsPerMinute` | `60` | How many requests each webhook gets a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |

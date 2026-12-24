@@ -137,7 +137,7 @@ func newRig(t *testing.T) *rig {
 // hook is a Webhook entity named name in default, owned by owner.
 func hook(name, owner string, spec map[string]any) map[string]any {
 	spec["owner"] = owner
-	return map[string]any{"apiVersion": "notify.kigumi/v1", "kind": "Webhook",
+	return map[string]any{"apiVersion": "notify.kigumi/v1", "kind": "OutgoingWebhook",
 		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": spec}
 }
 
@@ -198,7 +198,7 @@ func TestChannel(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	ops, sre := ch.Destinations[0], ch.Destinations[7]
-	if ops.Name != "default/ops" || ops.Title != "Ops on-call" || ops.Source != "webhook.notify.kigumi:default/ops" ||
+	if ops.Name != "default/ops" || ops.Title != "Ops on-call" || ops.Source != "outgoingwebhook.notify.kigumi:default/ops" ||
 		fmt.Sprint(sre.Groups) != "[group:default/sre group:default/ops]" || strings.Contains(rec.Body.String(), "secret") {
 		t.Fatalf("%s", rec.Body)
 	}
@@ -499,7 +499,7 @@ func TestPreview(t *testing.T) {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &p)
 	if rec.Code != 200 || p.Kind != "http" || p.Headers[0].Name != "POST" || p.Headers[0].Value != g.hook.srv.URL+"/…" ||
-		p.Headers[1].Value != "webhook.notify.kigumi:default/ops" || !strings.Contains(p.Body, `"title": "Back up receipts failed"`) ||
+		p.Headers[1].Value != "outgoingwebhook.notify.kigumi:default/ops" || !strings.Contains(p.Body, `"title": "Back up receipts failed"`) ||
 		!strings.Contains(rec.Body.String(), "secret dev-signing") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -552,7 +552,7 @@ func TestProtocol(t *testing.T) {
 // allowedUrls and a secret not in secretsDir.
 func TestValidate(t *testing.T) {
 	g := newRig(t)
-	if rec := g.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["webhook.notify.kigumi","eventsubscription.notify.kigumi"]`) {
+	if rec := g.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["outgoingwebhook.notify.kigumi","eventsubscription.notify.kigumi"]`) {
 		t.Fatalf("kinds: %s", rec.Body)
 	}
 	u := g.hook.srv.URL

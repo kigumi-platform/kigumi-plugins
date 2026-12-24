@@ -1,16 +1,16 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kigumi-kind: Webhook
+x-kigumi-kind: OutgoingWebhook
 x-kigumi-api-version: notify.kigumi/v1
 x-kigumi-icon: webhook
-title: Webhook spec
+title: OutgoingWebhook spec
 description: >
   An HTTP endpoint a team's notifications go to, signed as Standard
   Webhooks. Owned by a group: its NotificationPolicy routes notifications
   here, and so may those of the groups it is shared with. Read by
   notify-webhook; the catalog loads it with extraKindSchemas. Secrets are
   never written here: they are named, and notify-webhook reads them from
-  the owner's folder of its secretsDir (<namespace>/<group>/<name>), so a
-  Webhook names only its owner's secrets, also when it is shared.
+  the owner's folder of its secretsDir (<namespace>/<group>/<name>), so an
+  OutgoingWebhook names only its owner's secrets, also when it is shared.
 type: object
 additionalProperties: false
 required: [owner]

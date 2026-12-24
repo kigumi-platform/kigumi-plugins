@@ -25,13 +25,13 @@ properties:
     x-kigumi-inverse-relation: ownerOf
   webhook:
     description: >
-      The Webhook the events go to, which the owner may use: its own, or one
+      The outgoing webhook the events go to, which the owner may use: its own, or one
       shared with it. Its URL, signing and token secrets are used as for
       notifications.
     type: string
     minLength: 1
-    x-kigumi-default-kind: webhook.notify.kigumi
-    x-kigumi-allowed-kinds: [webhook.notify.kigumi]
+    x-kigumi-default-kind: outgoingwebhook.notify.kigumi
+    x-kigumi-allowed-kinds: [outgoingwebhook.notify.kigumi]
     x-kigumi-relation: deliversTo
     x-kigumi-inverse-relation: subscribedBy
   serviceAccount:
@@ -85,8 +85,8 @@ properties:
     description: >
       More headers sent with this subscription's events, such as one the
       receiver routes on: values only, as anyone who may read the entity
-      sees them. Secrets and auth belong in the Webhook, which its owner
-      holds; a header the Webhook sets itself is sent with the Webhook's
+      sees them. Secrets and auth belong in the outgoing webhook, which its owner
+      holds; a header the outgoing webhook sets itself is sent with the outgoing webhook's
       value. Not Content-Type, Content-Length, Host, User-Agent,
       Authorization, webhook-* or ce-*.
     type: array

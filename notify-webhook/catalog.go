@@ -14,12 +14,12 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/teamsecret"
 )
 
-// Webhooks are catalog entities of the kind Webhook (notify.kigumi), each
+// Outgoing webhooks are catalog entities of the kind OutgoingWebhook (notify.kigumi), each
 // owned by a group, so teams declare their endpoints as code and the
 // platform only provides the secrets they name.
 
 const (
-	webhookKind = "webhook.notify.kigumi"
+	webhookKind = "outgoingwebhook.notify.kigumi"
 	hooksTTL    = 30 * time.Second
 )
 
@@ -28,7 +28,7 @@ var (
 	groupRefRE   = regexp.MustCompile(`^group:[^/\s]+/[^/\s]+$`)
 )
 
-// webhook is a Webhook entity as this plugin uses it. Name is the
+// webhook is an outgoing webhook entity as this plugin uses it. Name is the
 // destination groups route to: "<namespace>/<name>".
 type webhook struct {
 	Ref           string
@@ -43,7 +43,7 @@ type webhook struct {
 	Headers       []header
 }
 
-// header is a Webhook's own header: its value written in the entity, or
+// header is an outgoing webhook's own header: its value written in the entity, or
 // in the secret ValueSecret names.
 type header struct {
 	Name        string `json:"name"`
@@ -58,7 +58,7 @@ const (
 
 var (
 	headerNameRE = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
-	// reservedHeaderRE are the headers kigumi sets, which a Webhook can't.
+	// reservedHeaderRE are the headers kigumi sets, which an outgoing webhook can't.
 	reservedHeaderRE = regexp.MustCompile(`^(?i)(content-type|content-length|host|user-agent|authorization|webhook-.*|ce-.*)$`)
 )
 
@@ -70,7 +70,7 @@ func newWebhookCache(s *server) *catalog.Cache[[]*webhook] {
 	return &catalog.Cache[[]*webhook]{What: "webhooks", TTL: hooksTTL, Now: func() time.Time { return s.now() }, Fetch: s.fetchWebhooks}
 }
 
-// entity is the part of a Webhook entity read here; ref fields come from
+// entity is the part of an outgoing webhook entity read here; ref fields come from
 // the catalog as full refs.
 type entity struct {
 	Metadata struct {
@@ -90,7 +90,7 @@ type entity struct {
 	} `json:"spec"`
 }
 
-// fetchWebhooks reads every Webhook the catalog has, as the plugin, and
+// fetchWebhooks reads every outgoing webhook the catalog has, as the plugin, and
 // whether the catalog's answer is complete.
 func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 	list := []*webhook{}
@@ -174,8 +174,8 @@ func readWebhook(e *entity) (*webhook, error) {
 	return h, nil
 }
 
-// secret reads a secret the Webhook h names, from its owner's folder in
-// the secrets directory (teamsecret): a Webhook can name only its owner's
+// secret reads a secret the outgoing webhook h names, from its owner's folder in
+// the secrets directory (teamsecret): an outgoing webhook can name only its owner's
 // secrets, also when it is shared.
 func (c *config) secret(h *webhook, name string) (string, error) {
 	return teamsecret.Read(c.SecretsDir, h.Groups[0], name)
@@ -210,7 +210,7 @@ func (s *server) reportReady(e *entity) {
 	s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: reason, Message: clip(ps[0].Message, 500)})
 }
 
-// reconcile reads the Webhooks again at each change the Watcher hears
+// reconcile reads the outgoing webhooks again at each change the Watcher hears
 // and every hooksTTL, so each one's Ready condition follows its entity,
 // the configuration and the secrets directory.
 func (s *server) reconcile(ctx context.Context, w *catalog.Watcher) {

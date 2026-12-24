@@ -38,7 +38,7 @@ properties:
       kinds:
         description: >
           Kinds, as lowercase kind refs: `component`, `environment`, or
-          another group's with its group, such as `webhook.notify.kigumi`.
+          another group's with its group, such as `outgoingwebhook.notify.kigumi`.
         type: array
         minItems: 1
         maxItems: 20

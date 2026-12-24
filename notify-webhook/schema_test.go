@@ -11,7 +11,7 @@ import (
 // TestURLSchema ties the Webhook schema's url rules, which the catalog
 // checks, to checkPlainURL, which this plugin enforces.
 func TestURLSchema(t *testing.T) {
-	raw, err := os.ReadFile("schemas/webhook.yml")
+	raw, err := os.ReadFile("schemas/outgoingwebhook.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

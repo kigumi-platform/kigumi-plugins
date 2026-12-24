@@ -10,7 +10,7 @@ The plugin is a hub: senders say what happened and to whom, and the hub decides 
 |---|---|---|---|
 | Inbox | On unless the policy turns it off (`inbox: false`) | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
 | Email | A route `to: email`; it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
-| Destinations | A route `to: <channel>/<destination>`, such as `webhook/dev-pager`, to one the channel allows the group, such as the group's own [Webhook](../../notify-webhook#webhook) | That endpoint, once | No |
+| Destinations | A route `to: <channel>/<destination>`, such as `webhook/dev-pager`, to one the channel allows the group, such as the group's own [OutgoingWebhook](../../notify-webhook#outgoing-webhook) | That endpoint, once | No |
 
 A group without a policy has the plugin's `groupDefaults`: inbox copies, and email when `groupDefaults.email` is on.
 
@@ -28,7 +28,7 @@ spec:
   routes:
     - to: email                # the group's profile.email
       minSeverity: warning
-    - to: webhook/dev-chat     # the Webhook dev-chat, in the policy's namespace
+    - to: webhook/dev-chat     # the OutgoingWebhook dev-chat, in the policy's namespace
       topics: [workflow-dagu/run-failed, workflow-dagu/run-recovered]
     - to: webhook/dev-pager
       minSeverity: danger
@@ -58,7 +58,7 @@ spec:
 
 - **Every matching route sends**, once each: a danger alert can go to the chat and the pager. Two routes to the same destination send once.
 - **Required topics** go on every route, whatever its filter or the policy's.
-- **Who may use a destination** is its channel's to say: a Webhook is its owner's and those it is `sharedWith`. A route to another group's, or to one that is gone, is a failed delivery with the reason, and shows as a problem on the preferences page.
+- **Who may use a destination** is its channel's to say: an OutgoingWebhook is its owner's and those it is `sharedWith`. A route to another group's, or to one that is gone, is a failed delivery with the reason, and shows as a problem on the preferences page.
 - **A broken policy**, one the hub cannot read, such as a matcher on `recipient`, is ignored, and logged: the group has the defaults until it is fixed.
 - **Caught in review.** The hub checks policies for the catalog (`entity-validator.v1`) with the same code it routes with: a broken policy, a second one for a group, a route to a channel that is not installed, to a destination that does not exist or that the group may not use, a schedule that cannot be used. The catalog shows these against the entity on its Problems page, and `kigumi catalog validate --server` fails on them before a change merges; there, a destination or schedule not known yet is only a warning, since it may come with the same change.
 - **Schedules** are [`Schedule`](../../catalog/docs/kinds.md#schedule) entities, named by ref: `jp-holidays`, or `schedule:ops/maintenance` in another namespace. One schedule serves every policy that names it, so a team's holidays or business hours are written once.

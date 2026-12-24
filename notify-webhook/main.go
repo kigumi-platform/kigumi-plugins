@@ -129,11 +129,11 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	if s.catalog.Core != "" {
-		// A Webhook that changed is read again at once, not after hooksTTL.
+		// An outgoing webhook that changed is read again at once, not after hooksTTL.
 		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
 		s.hooks.Watch(w, webhookKind)
 		go w.Run(ctx)
-		// How each Webhook's deliveries go shows on its page.
+		// How each outgoing webhook's deliveries go shows on its page.
 		s.status = catalog.NewStatusReporter(s.catalog.Core, token)
 		go s.status.Run(ctx)
 		go s.reconcile(ctx, w)

@@ -109,11 +109,11 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 	hooks, _ := s.hooks.Load(ctx)
 	j := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Ref == sub.Webhook })
 	if j < 0 {
-		return outcome{wait: time.Minute, reason: "WebhookMissing", note: "There's no Webhook " + sub.Webhook + "; events wait"}
+		return outcome{wait: time.Minute, reason: "WebhookMissing", note: "There's no outgoing webhook " + sub.Webhook + "; events wait"}
 	}
 	h := hooks[j]
 	if !slices.Contains(h.Groups, sub.Owner) {
-		return outcome{wait: time.Minute, reason: "WebhookNotAllowed", note: sub.Owner + " can't use Webhook " + sub.Webhook + "; events wait"}
+		return outcome{wait: time.Minute, reason: "WebhookNotAllowed", note: sub.Owner + " can't use outgoing webhook " + sub.Webhook + "; events wait"}
 	}
 	var body []byte
 	if it.Resync != "" {

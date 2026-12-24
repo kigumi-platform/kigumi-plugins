@@ -18,7 +18,7 @@ import (
 
 // EventSubscriptions are catalog entities of the kind EventSubscription
 // (notify.kigumi), each owned by a group: kigumi's events of the types it
-// names go to one of the group's Webhooks as CloudEvents, each only when
+// names go to one of the group's outgoing webhooks as CloudEvents, each only when
 // the subscription's service account may read what it is about.
 
 const (
@@ -37,7 +37,7 @@ var (
 type subscription struct {
 	Ref      string
 	Owner    string
-	Webhook  string // the Webhook's full ref
+	Webhook  string // the outgoing webhook's full ref
 	Account  string // the service account's full ref
 	Types    []string
 	Entities *entitymatch.Match
@@ -79,7 +79,7 @@ func readSubscription(e *subEntity) (*subscription, error) {
 	case !groupRefRE.MatchString(sp.Owner):
 		return nil, fmt.Errorf("spec.owner %q is not a group", sp.Owner)
 	case !webhookRefRE.MatchString(sub.Webhook):
-		return nil, fmt.Errorf("spec.webhook %q is not a Webhook", sp.Webhook)
+		return nil, fmt.Errorf("spec.webhook %q is not an outgoing webhook", sp.Webhook)
 	case !accountRefRE.MatchString(sub.Account):
 		return nil, fmt.Errorf("spec.serviceAccount %q is not a service account", sp.ServiceAccount)
 	case len(sp.Types) == 0 || len(sp.Types) > 32:
@@ -105,7 +105,7 @@ func readSubscription(e *subEntity) (*subscription, error) {
 		case seen[k]:
 			return nil, fmt.Errorf("spec.headers[%d].name %s is there twice", i, hd.Name)
 		case hd.ValueSecret != "":
-			return nil, fmt.Errorf("spec.headers[%d]: a subscription's headers are values only; a secret goes in the Webhook, which its owner holds", i)
+			return nil, fmt.Errorf("spec.headers[%d]: a subscription's headers are values only; a secret goes in the outgoing webhook, which its owner holds", i)
 		case len(hd.Value) > maxHeaderValue || strings.ContainsAny(hd.Value, "\r\n"):
 			return nil, fmt.Errorf("spec.headers[%d].value: one line, at most %d characters", i, maxHeaderValue)
 		default:
@@ -175,7 +175,7 @@ type problem struct {
 	field, reason, message string
 }
 
-// check answers what keeps e from sending, in its context: the Webhook
+// check answers what keeps e from sending, in its context: the outgoing webhook
 // there and the owner's to use, the account the owner's and assumable by
 // the plugin, its types ones that may leave kigumi, and kigumi.yml letting
 // the plugin export events. Nothing secret: whoever may read the entity
@@ -190,9 +190,9 @@ func (s *server) check(ctx context.Context, e *subEntity) []problem {
 	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Ref == sub.Webhook })
 	switch {
 	case i < 0 && complete:
-		out = append(out, problem{"spec.webhook", "WebhookMissing", "There's no Webhook " + sub.Webhook + ", so nothing is sent"})
+		out = append(out, problem{"spec.webhook", "WebhookMissing", "There's no outgoing webhook " + sub.Webhook + ", so nothing is sent"})
 	case i >= 0 && !slices.Contains(hooks[i].Groups, sub.Owner):
-		out = append(out, problem{"spec.webhook", "WebhookNotAllowed", sub.Owner + " can't use Webhook " + sub.Webhook + ": it is " + hooks[i].Groups[0] + "'s, and not shared with it"})
+		out = append(out, problem{"spec.webhook", "WebhookNotAllowed", sub.Owner + " can't use outgoing webhook " + sub.Webhook + ": it is " + hooks[i].Groups[0] + "'s, and not shared with it"})
 	}
 	if p := s.checkAccount(ctx, sub); p != nil {
 		out = append(out, *p)
@@ -204,8 +204,8 @@ func (s *server) check(ctx context.Context, e *subEntity) []problem {
 	return append(out, s.headerProblems(ctx, sub)...) // last: sent all the same
 }
 
-// headerProblems names sub's headers its Webhook sets itself, which are
-// sent with the Webhook's value.
+// headerProblems names sub's headers its outgoing webhook sets itself, which are
+// sent with the outgoing webhook's value.
 func (s *server) headerProblems(ctx context.Context, sub *subscription) []problem {
 	hooks, _ := s.hooks.Load(ctx)
 	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Ref == sub.Webhook })
@@ -215,7 +215,7 @@ func (s *server) headerProblems(ctx context.Context, sub *subscription) []proble
 	var out []problem
 	for j, hd := range sub.Headers {
 		if slices.ContainsFunc(hooks[i].Headers, func(w header) bool { return strings.EqualFold(w.Name, hd.Name) }) {
-			out = append(out, problem{fmt.Sprintf("spec.headers[%d].name", j), "HeaderTaken", "Webhook " + sub.Webhook + " sets " + hd.Name + " itself, so the Webhook's value is sent"})
+			out = append(out, problem{fmt.Sprintf("spec.headers[%d].name", j), "HeaderTaken", "Outgoing webhook " + sub.Webhook + " sets " + hd.Name + " itself, so the outgoing webhook's value is sent"})
 		}
 	}
 	return out
@@ -273,7 +273,7 @@ func (s *server) reportSubscription(ctx context.Context, e *subEntity) {
 	}
 	ps := s.check(ctx, e)
 	if len(ps) > 0 && ps[0].reason == "HeaderTaken" && !e.Spec.Suspend {
-		// Sent all the same, with the Webhook owner's value.
+		// Sent all the same, with the outgoing webhook owner's value.
 		s.status.Report(e.ref(), catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "HeaderTaken", Message: clip(ps[0].message, 500), Severity: catalog.SeverityWarning})
 		return
 	}
