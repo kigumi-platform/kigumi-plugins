@@ -3,6 +3,7 @@ module kigumi.sadman.xyz/kigumi-plugins/catalog-source-git
 go 1.27
 
 require (
+	github.com/prometheus/client_golang v1.25.0
 	gopkg.in/yaml.v3 v3.0.1
 	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
 	kigumi.sadman.xyz/kigumi/spec v0.0.0
@@ -17,7 +18,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/prometheus/client_golang v1.25.0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect

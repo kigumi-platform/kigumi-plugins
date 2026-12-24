@@ -430,6 +430,22 @@ func (m *Match) fields(e Entity, who *Identity) bool {
 	return m.filterHolds(e, who)
 }
 
+// MayMatchRef reports whether m may select the entity ref names, such as
+// component:default/payments, from what the ref alone tells: its kind,
+// namespace and name. False is sure; true still needs Matches on the
+// entity. For a cheap first cut, as before reading an entity at all.
+func (m *Match) MayMatchRef(ref string) bool {
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 {
+		return true
+	}
+	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }) {
+		return false
+	}
+	return anyGlob(m.Namespaces, ns, false) && anyGlob(m.Names, name, false)
+}
+
 const defaultNamespace = "default"
 
 // anyGlob reports whether v, which must be there, matches one of patterns,

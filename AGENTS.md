@@ -24,7 +24,7 @@ A plugin that connects a capability to one tool is named `<capability>-<tool>`, 
 
 ```sh
 make build     # every plugin, in parallel
-make test      # gofmt check, then go vet and tests in every plugin and the SDK
+make test      # gofmt and go mod tidy checks, then go vet and tests in every plugin and the SDK
 make demo      # every plugin with sample data, http://127.0.0.1:8080
 make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)

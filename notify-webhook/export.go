@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,9 +139,15 @@ func (e *exporter) heard(ctx context.Context, ev events.Received) {
 		return
 	}
 	raw, _ := json.Marshal(ev)
-	about := len(entitiesOf(x, ev.Subject, ev.Data)) > 0
+	ents := entitiesOf(x, ev.Subject, ev.Data)
+	about := len(ents) > 0
 	for _, sub := range subs {
 		if sub.Suspend || !sub.covers(ev.Type) {
+			continue
+		}
+		// What spec.entities rules out by kind, namespace or name is not
+		// the subscription's at all: not queued, not on its Deliveries tab.
+		if about && sub.Entities != nil && !slices.ContainsFunc(ents, sub.Entities.MayMatchRef) {
 			continue
 		}
 		it := item{ID: deliveryID(sub.Ref, ev.Source, ev.ID), At: e.s.now().UTC(), Event: raw}

@@ -189,3 +189,24 @@ func TestSupports(t *testing.T) {
 		t.Fatal("listed")
 	}
 }
+
+// TestMayMatchRef checks the first cut from a ref alone: kind, namespace
+// and name rule an entity out; other fields need the entity.
+func TestMayMatchRef(t *testing.T) {
+	m := Match{Kinds: []string{"component"}, Namespaces: []string{"default"}, Names: []string{"pay*"}, Owners: []string{"dev"}}
+	for ref, want := range map[string]bool{
+		"component:default/payments": true,
+		"Component:default/payments": true,
+		"group:default/payments":     false,
+		"component:other/payments":   false,
+		"component:default/ledger":   false,
+		"not-a-ref":                  true,
+	} {
+		if got := m.MayMatchRef(ref); got != want {
+			t.Errorf("MayMatchRef(%s) = %v", ref, got)
+		}
+	}
+	if !(&Match{}).MayMatchRef("group:default/dev") {
+		t.Error("an empty match rules nothing out")
+	}
+}

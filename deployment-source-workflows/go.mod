@@ -2,7 +2,10 @@ module kigumi.sadman.xyz/kigumi-plugins/deployment-source-workflows
 
 go 1.27
 
-require kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
+require (
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
+	kigumi.sadman.xyz/kigumi/spec v0.0.0
+)
 
 require (
 	cel.dev/cel-go v0.33.2 // indirect
@@ -39,7 +42,6 @@ require (
 	google.golang.org/grpc v1.83.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	kigumi.sadman.xyz/kigumi/spec v0.0.0 // indirect
 )
 
 replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec

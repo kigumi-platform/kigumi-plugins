@@ -11,8 +11,8 @@ const PAGE = 25;
 const RESULTS = {
   delivered: { label: "Delivered", tone: "k-tone-ok" },
   dead_lettered: { label: "Dead letter", tone: "k-tone-error" },
-  not_allowed: { label: "Not allowed", tone: "" },
-  not_selected: { label: "Not selected", tone: "" },
+  not_allowed: { label: "Not allowed", tone: "", title: "The subscription's service account can't read what this event is about, so it wasn't sent" },
+  not_selected: { label: "Not selected", tone: "", title: "The subscription's entities don't include what this event is about, so it wasn't sent" },
   retried: { label: "Tried again", tone: "k-tone-info" },
 };
 
@@ -80,7 +80,7 @@ class Deliveries extends HTMLElement {
   #started = false;
   page = 1;
   box = el("div");
-  summary = el("p", null, { class: "k-muted k-small" });
+  summary = el("span", null, { class: "k-muted k-small", role: "status" });
 
   connectedCallback() {
     if (this.#started || !this.kigumi) return;
@@ -148,7 +148,7 @@ class Deliveries extends HTMLElement {
       }
       const res = RESULTS[d.result] ?? { label: d.result, tone: "" };
       const result = el("td");
-      result.append(el("span", res.label, { class: `k-badge ${res.tone}`.trim() }));
+      result.append(el("span", res.label, { class: `k-badge ${res.tone}`.trim(), ...(res.title ? { title: res.title } : {}) }));
       const answer = el("td", [d.status ? `HTTP ${d.status}` : "", d.message && !d.message.startsWith("HTTP") ? d.message : ""].filter(Boolean).join(" · ") || "—", { class: "k-small" });
       const at = el("td");
       at.append(when(d.at));
@@ -176,6 +176,7 @@ class Deliveries extends HTMLElement {
     if (tr.nextElementSibling?.dataset.detail === id) {
       tr.nextElementSibling.remove();
       button.setAttribute("aria-expanded", "false");
+      button.textContent = "Details";
       return;
     }
     const row = el("tr", null, { "data-detail": id });
@@ -183,6 +184,7 @@ class Deliveries extends HTMLElement {
     row.append(cell);
     tr.after(row);
     button.setAttribute("aria-expanded", "true");
+    button.textContent = "Hide";
     cell.append(el("p", "Loading…", { class: "k-muted", role: "status" }));
     const params = new URLSearchParams({ entity: this.kigumi.entityRef });
     let r, body;

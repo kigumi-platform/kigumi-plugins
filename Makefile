@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test fmt agents docs-check images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod build test fmt agents docs-check images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -40,7 +40,15 @@ fmt:
 	@out=$$(gofmt -l $$(git ls-files '*.go')); \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-test: fmt agents docs-check images-check
+# mod fails on a go.mod or go.sum that go mod tidy would change, checked
+# without a go.work: a workspace hides missing sums, which then break
+# building a plugin on its own (make demo, images).
+mod:
+	@fail=0; for m in $$(git ls-files '*go.mod' | xargs -n1 dirname); do \
+		out=$$(cd $$m && GOWORK=off go mod tidy -diff 2>&1) || { echo "go mod tidy needed in $$m:"; echo "$$out" | head -20; fail=1; }; \
+	done; exit $$fail
+
+test: fmt mod agents docs-check images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
