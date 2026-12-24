@@ -82,6 +82,9 @@ type server struct {
 	sent       *sentLog
 	now        func() time.Time
 	client     *http.Client // to the endpoints
+	transport  *http.Transport
+	tokens     tokenCache // Webhooks' OAuth2 tokens
+	tlsClients tlsClients // clients of Webhooks with spec.tls
 	hooks      *catalog.Cache[[]*webhook]
 	status     *catalog.StatusReporter // each Webhook's and subscription's conditions; nil without core
 
@@ -119,7 +122,7 @@ func newServer(token, dataDir string) (*server, error) {
 	coreHTTP := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, budgets: map[string]*budget{},
 		catalog: &catalog.Client{Token: token, HTTP: coreHTTP}, coreToken: token, coreHTTP: coreHTTP}
-	s.client = newClient(s.config)
+	s.client, s.transport = newClient(s.config)
 	s.hooks = newWebhookCache(s)
 	s.subs = newSubscriptionCache(s)
 	s.types = &typeCache{token: token, client: coreHTTP, now: func() time.Time { return s.now() }}
@@ -419,8 +422,17 @@ func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if h.SigningSecret != "" {
 		headers = append(headers, map[string]string{"name": "webhook-signature", "value": "v1,… signed with secret " + h.SigningSecret})
 	}
-	if h.TokenSecret != "" {
-		headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer … from secret " + h.TokenSecret})
+	if a := h.Auth; a != nil {
+		v := ""
+		switch a.Type {
+		case authBearer:
+			v = cmpOr(a.Bearer.Scheme, "Bearer") + " … from secret " + a.Bearer.Secret
+		case authBasic:
+			v = "Basic … from secret " + a.Basic.Secret
+		case authOAuth2:
+			v = "Bearer … a token from " + a.OAuth2.TokenURL
+		}
+		headers = append(headers, map[string]string{"name": "Authorization", "value": v})
 	}
 	for _, hd := range h.Headers {
 		v := hd.Value
@@ -549,7 +561,7 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"secretsDir": map[string]any{"type": "string", "minLength": 1,
-					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, tokenSecret, headers), a folder per owner group, <namespace>/<group>/<name>, so a Webhook names only its owner's secrets; such as a Kubernetes Secret per team mounted at its folder; read on every send"},
+					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, auth, tls, headers), a folder per owner group, <namespace>/<group>/<name>, so a Webhook names only its owner's secrets; such as a Kubernetes Secret per team mounted at its folder; read on every send"},
 				"allowedUrls": map[string]any{"type": "array", "maxItems": maxAllowedURLs, "items": map[string]any{"type": "string", "pattern": "^https?://"},
 					"description": "When set, the only endpoints webhooks may name: URL prefixes, a host may start with *. for its subdomains. Private, loopback and link-local addresses need one"},
 				"timeout": map[string]any{"type": "string", "default": defaultTimeout.String(),

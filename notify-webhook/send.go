@@ -132,7 +132,7 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 	if ok, wait := s.take(c, h.Name); !ok {
 		return outcome{wait: wait}
 	}
-	res := s.post(ctx, c, h, request{id: it.ID, contentType: ceType, body: func(time.Time) ([]byte, error) { return body, nil }})
+	res := s.post(ctx, c, h, request{id: it.ID, contentType: ceType, body: func(time.Time) ([]byte, error) { return body, nil }, headers: sub.Headers})
 	note := strings.Replace(res.note, "notification", "event", 1)
 	switch {
 	case res.sent:

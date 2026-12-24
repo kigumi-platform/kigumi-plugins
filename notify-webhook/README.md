@@ -15,7 +15,7 @@ Teams can also send kigumi's events to a Webhook, as CloudEvents, with an [Event
 - HTTPS only, certificates checked; plain HTTP only to an endpoint on the same host. Redirects are never followed. `HTTPS_PROXY` is honoured, and then the proxy decides where requests may go.
 - Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
 - Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each request, its headers and body, without sending anything. The URL shows as its host only, and secrets by name.
-- Shows how each webhook is doing on its catalog page (`entity-status.v1`): `Ready` says whether it can be sent to (`Configured`, or `SecretMissing`, `URLNotAllowed`, `Invalid`), read again at each change and every 30 seconds; `Delivering` how the last delivery went (`Delivered`, `EndpointFailing`, `RateLimited`, `Unreachable`, `Rejected`, `SecretMissing`, `URLNotAllowed`). Whoever may read the webhook sees them, so they name a secret but never its path, the URL or what the endpoint answered.
+- Shows how each webhook is doing on its catalog page (`entity-status.v1`): `Ready` says whether it can be sent to (`Configured`, or `SecretMissing`, `URLNotAllowed`, `Invalid`), read again at each change and every 30 seconds; `Delivering` how the last delivery went (`Delivered`, `EndpointFailing`, `RateLimited`, `Unreachable`, `AuthFailed`, `Rejected`, `SecretMissing`, `URLNotAllowed`). Whoever may read the webhook sees them, so they name a secret but never its path, the URL or what the endpoint answered.
 - Not a chat integration: the body is kigumi's own JSON. To post to a chat tool, point a webhook at a bridge or a workflow automation that reshapes it.
 
 ## Quick start
@@ -69,12 +69,44 @@ spec:
 | `spec.url` | Where it posts: `https`, or `http` only to kigumi's host. Everyone who may read the entity sees it, so nothing that grants access: no credentials and no query. |
 | `spec.urlSecret` | Instead of `url`: the name of a secret holding the URL, for a URL that is its own credential. Slack, Discord, Microsoft Teams and Google Chat issue such URLs, so theirs are refused in `url`. |
 | `spec.signingSecret` | The name of a secret holding the signing secret: `whsec_` and base64, as Standard Webhooks writes them, or raw text of at least 16 bytes; one a line, to sign with each while rotating. Without it, requests are not signed. |
-| `spec.tokenSecret` | The name of a secret holding a token, sent as `Authorization: Bearer`. |
+| `spec.auth` | How the endpoint knows the request is kigumi's, besides the signature: a `type` and its block. See [Auth and TLS](#auth-and-tls). |
+| `spec.tls` | A private CA to trust, and a client certificate for mTLS. See [Auth and TLS](#auth-and-tls). |
 | `spec.headers` | Up to 10 more headers sent with every request: `{name, value}`, or `{name, valueSecret}` for a value that grants access, such as an API key. Not `Content-Type`, `Content-Length`, `Host`, `User-Agent`, `Authorization`, `webhook-*` or `ce-*`: kigumi sets those. |
 
 A URL is visible wherever the entity is: on its catalog page and in the catalog's source. So a URL that grants access, with a token in its path or query, always goes in `urlSecret`; the entity then shows only the secret's name. To keep even an endpoint's host from most people, limit who may read the entity with the catalog's [`metadata.access`](../catalog/docs/reference.md).
 
 `metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work. The catalog shows the same problems against the entity (`entity-validator.v1`), together with a URL outside `allowedUrls` and a named secret missing from the owner's folder of `secretsDir` (its presence only), and `kigumi catalog validate --server` fails on them before a change merges.
+
+
+### Auth and TLS
+
+The endpoint's owner holds its credentials: every secret below is in the owner's folder of `secretsDir`, and a group the Webhook is shared with, or a subscription, never names one.
+
+```yaml
+spec:
+  url: https://events.internal.example.com/kigumi
+  auth:
+    type: oauth2                          # or bearer, basic
+    oauth2:
+      tokenUrl: https://login.example.com/oauth2/token   # in allowedUrls too
+      clientId: kigumi-events
+      clientSecret: events-client-secret
+      scopes: [events.write]
+  tls:
+    caSecret: internal-ca                 # PEM: trusted besides the system's
+    clientCertSecret: kigumi-client-cert  # PEM, for mTLS
+    clientKeySecret: kigumi-client-key
+```
+
+| `auth.type` | Its block | Sends |
+|---|---|---|
+| `bearer` | `secret`, and `scheme` (default `Bearer`) | `Authorization: <scheme> <token>`, such as `Token abc` |
+| `basic` | `secret`, holding `user:password` | `Authorization: Basic …` |
+| `oauth2` | `tokenUrl`, `clientId`, `clientSecret`, and optional `scopes` and `audience` | A token from the client credentials grant, sent as `Bearer`. The client authenticates with HTTP Basic. The token is kept until 30 seconds before it expires, and a new one is got when the client secret changes. |
+
+An API key in a header of the endpoint's own goes in `spec.headers` with `valueSecret`.
+
+**Host can't be set.** `allowedUrls` and the guard on private addresses check the URL's host; another `Host` header would reach a different site on an allowed address. Write the host the endpoint wants in the URL, and add a private CA with `tls.caSecret` when its certificate is your own.
 
 ## The request
 
@@ -116,7 +148,7 @@ webhook-signature: v1,<base64 HMAC-SHA256>
 | `webhook-id` | The delivery's id, the same on every try: deduplicate on it |
 | `webhook-timestamp` | When this try was sent, in Unix seconds: refuse old ones (Standard Webhooks suggests five minutes) |
 | `webhook-signature` | With `signingSecret`: `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, one per secret, space-separated |
-| `Authorization` | With `tokenSecret`: `Bearer <token>` |
+| `Authorization` | With `auth`: `<scheme> <token>`, `Basic …`, or the OAuth2 token as `Bearer <token>` |
 | Your own | Each of `spec.headers`, as written or from its secret |
 | `data.notification` | As the sender wrote it: plain text, never markup. `body`, `url`, `topicTitle`, `labels` and `timestamps` only when there are some |
 | `data.notification.timestamps` | The times the title and body mention, by name, in UTC: for machines. The title and body already have them written in `data.to.timezone` |
@@ -154,6 +186,8 @@ spec:
   entities:                              # optional: only these
     kinds: [component]
   include: hint                          # or entity: the entity too
+  headers:                               # optional: values only
+    - { name: X-Route, value: dev-deploys }
 ```
 
 | Field | Description |
@@ -165,6 +199,7 @@ spec:
 | `spec.entities` | A [selector](../catalog/docs/reference.md#selectors) of the entities whose events it takes. |
 | `spec.include` | `hint` (default) sends the event as published; `entity` also sends the entity, as the account reads it. |
 | `spec.suspend` | `true` stops sending; events are not kept. On resume, the receiver is sent a resync. |
+| `spec.headers` | Up to 10 more headers sent with its events, such as one the receiver routes on: `{name, value}`, values only. Secrets and auth belong in the Webhook. A header the Webhook sets itself keeps the Webhook's value, and the subscription's `Ready` warns (`HeaderTaken`). |
 
 ### Who may see what
 
@@ -174,7 +209,7 @@ Events leave kigumi only when all of these allow it:
 2. **The event type** is declared exportable by its contract or plugin: what it is about, and the permission needed to see it (such as `deployment-source.history.read`).
 3. **The account** holds that permission on what the event is about, checked as each event is sent: a grant taken away stops the next event. Refs in the event it can't read (`catalog.entity.read`) are left out. Without a permission provider nothing is sent.
 
-Core audits each time the plugin acts as an account. The subscription's catalog page shows its `Ready` condition (`Configured`, `Suspended`, `Invalid`, `WebhookMissing`, `WebhookNotAllowed`, `AccountNotAssumable`, `AccountNotOwned`, `TypeNotExportable`, `ExportNotAllowed`) and `Delivering` (`Delivered`, `EndpointFailing`, `DeadLettered`, `PermissionUnavailable`, and the Webhook's own reasons).
+Core audits each time the plugin acts as an account. The subscription's catalog page shows its `Ready` condition (`Configured`, `Suspended`, `Invalid`, `WebhookMissing`, `WebhookNotAllowed`, `AccountNotAssumable`, `AccountNotOwned`, `TypeNotExportable`, `ExportNotAllowed`, `HeaderTaken`) and `Delivering` (`Delivered`, `EndpointFailing`, `DeadLettered`, `PermissionUnavailable`, and the Webhook's own reasons).
 
 ### The request
 
@@ -219,7 +254,7 @@ The subscription's **Deliveries** tab shows its last 200 events and dead letters
 
 ### Argo Events
 
-Point a Webhook at an Argo Events [webhook EventSource](https://argoproj.github.io/argo-events/eventsources/setup/webhook/), and filter in its Sensor on `body.type` and `body.subject`. Verify `webhook-signature` in front of it, or give the Webhook a `tokenSecret` the EventSource checks as `authSecret`.
+Point a Webhook at an Argo Events [webhook EventSource](https://argoproj.github.io/argo-events/eventsources/setup/webhook/), and filter in its Sensor on `body.type` and `body.subject`. Verify `webhook-signature` in front of it, or give the Webhook `auth: {type: bearer, bearer: {secret: …}}` with the token the EventSource checks as `authSecret`.
 
 ### More than one replica
 

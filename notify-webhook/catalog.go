@@ -38,7 +38,8 @@ type webhook struct {
 	URL           string
 	URLSecret     string
 	SigningSecret string
-	TokenSecret   string
+	Auth          *authSpec
+	TLS           *tlsSpec
 	Headers       []header
 }
 
@@ -50,7 +51,10 @@ type header struct {
 	ValueSecret string `json:"valueSecret"`
 }
 
-const maxHeaders = 10
+const (
+	maxHeaders     = 10
+	maxHeaderValue = 1024
+)
 
 var (
 	headerNameRE = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
@@ -75,13 +79,14 @@ type entity struct {
 		Title     string `json:"title"`
 	} `json:"metadata"`
 	Spec struct {
-		Owner         string   `json:"owner"`
-		SharedWith    []string `json:"sharedWith"`
-		URL           string   `json:"url"`
-		URLSecret     string   `json:"urlSecret"`
-		SigningSecret string   `json:"signingSecret"`
-		TokenSecret   string   `json:"tokenSecret"`
-		Headers       []header `json:"headers"`
+		Owner         string    `json:"owner"`
+		SharedWith    []string  `json:"sharedWith"`
+		URL           string    `json:"url"`
+		URLSecret     string    `json:"urlSecret"`
+		SigningSecret string    `json:"signingSecret"`
+		Auth          *authSpec `json:"auth"`
+		TLS           *tlsSpec  `json:"tls"`
+		Headers       []header  `json:"headers"`
 	} `json:"spec"`
 }
 
@@ -115,7 +120,7 @@ func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 func readWebhook(e *entity) (*webhook, error) {
 	m, sp := e.Metadata, e.Spec
 	h := &webhook{Ref: webhookKind + ":" + m.Namespace + "/" + m.Name, Name: m.Namespace + "/" + m.Name, Title: clean(m.Title),
-		URL: sp.URL, URLSecret: sp.URLSecret, SigningSecret: sp.SigningSecret, TokenSecret: sp.TokenSecret, Headers: sp.Headers}
+		URL: sp.URL, URLSecret: sp.URLSecret, SigningSecret: sp.SigningSecret, Auth: sp.Auth, TLS: sp.TLS, Headers: sp.Headers}
 	if !groupRefRE.MatchString(sp.Owner) {
 		return nil, fmt.Errorf("spec.owner %q is not a group", sp.Owner)
 	}
@@ -134,9 +139,19 @@ func readWebhook(e *entity) (*webhook, error) {
 			return nil, fmt.Errorf("spec.url: %v", err)
 		}
 	}
-	for _, f := range []struct{ key, name string }{{"urlSecret", sp.URLSecret}, {"signingSecret", sp.SigningSecret}, {"tokenSecret", sp.TokenSecret}} {
+	for _, f := range []struct{ key, name string }{{"urlSecret", sp.URLSecret}, {"signingSecret", sp.SigningSecret}} {
 		if f.name != "" && !secretNameRE.MatchString(f.name) {
 			return nil, fmt.Errorf("spec.%s %q: letters, digits, '.', '_' and '-'", f.key, f.name)
+		}
+	}
+	if sp.Auth != nil {
+		if err := sp.Auth.check(); err != nil {
+			return nil, err
+		}
+	}
+	if sp.TLS != nil {
+		if err := sp.TLS.check(); err != nil {
+			return nil, err
 		}
 	}
 	if len(sp.Headers) > maxHeaders {
@@ -184,10 +199,11 @@ func (s *server) reportReady(e *entity) {
 	switch ps[0].Field {
 	case "spec.url":
 		reason = "URLNotAllowed"
-	case "spec.urlSecret", "spec.signingSecret", "spec.tokenSecret":
+	case "spec.urlSecret", "spec.signingSecret":
 		reason = "SecretMissing"
 	default:
-		if strings.HasPrefix(ps[0].Field, "spec.headers[") && strings.HasSuffix(ps[0].Field, "valueSecret") {
+		if strings.HasPrefix(ps[0].Field, "spec.auth.") || strings.HasPrefix(ps[0].Field, "spec.tls.") ||
+			strings.HasPrefix(ps[0].Field, "spec.headers[") && strings.HasSuffix(ps[0].Field, "valueSecret") {
 			reason = "SecretMissing"
 		}
 	}

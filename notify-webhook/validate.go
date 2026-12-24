@@ -89,7 +89,10 @@ func (c *config) validate(e *entity) []validationProblem {
 			}
 		}
 	}
-	secrets := []struct{ field, name string }{{"spec.urlSecret", h.URLSecret}, {"spec.signingSecret", h.SigningSecret}, {"spec.tokenSecret", h.TokenSecret}}
+	secrets := []struct{ field, name string }{{"spec.urlSecret", h.URLSecret}, {"spec.signingSecret", h.SigningSecret}}
+	for _, f := range h.namedSecrets() {
+		secrets = append(secrets, struct{ field, name string }{f[0], f[1]})
+	}
 	for i, hd := range h.Headers {
 		secrets = append(secrets, struct{ field, name string }{fmt.Sprintf("spec.headers[%d].valueSecret", i), hd.ValueSecret})
 	}
@@ -119,7 +122,7 @@ func (s *server) validateSubscription(ctx context.Context, e *subEntity) []valid
 		return []validationProblem{{Severity: "error", Message: err.Error()}}
 	}
 	var out []validationProblem
-	for _, p := range s.typeProblems(ctx, sub) {
+	for _, p := range append(s.typeProblems(ctx, sub), s.headerProblems(ctx, sub)...) {
 		out = append(out, validationProblem{Severity: "warning", Field: p.field, Message: p.message})
 	}
 	if s.exporter != nil && s.exporter.refused.Load() {

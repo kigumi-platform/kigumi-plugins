@@ -42,7 +42,7 @@ const (
 // connects only to public addresses, unless the request's context allows
 // private ones (see allowPrivate), checking the address it connects to,
 // so a name that resolves elsewhere later cannot reach inside.
-func newClient(config func() *config) *http.Client {
+func newClient(config func() *config) (*http.Client, *http.Transport) {
 	t := http.DefaultTransport.(*http.Transport).Clone() // honours HTTPS_PROXY
 	proxies := proxyAddrs()
 	d := &net.Dialer{Timeout: 10 * time.Second}
@@ -75,7 +75,7 @@ func newClient(config func() *config) *http.Client {
 	}
 	// logs.Transport gives each delivery a client span when the plugin
 	// traces; it sends no traceparent here, as the endpoint is not core.
-	return &http.Client{Transport: logs.Transport(t), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Transport: logs.Transport(t), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, t
 }
 
 type privateKey struct{}
@@ -125,7 +125,7 @@ func checkPlainURL(s string) error {
 	u, _ := url.Parse(s)
 	switch {
 	case u.RawQuery != "" || u.ForceQuery:
-		return errors.New("a query in the URL: everyone who may read the entity sees it; put the whole URL in urlSecret, or a token in tokenSecret")
+		return errors.New("a query in the URL: everyone who may read the entity sees it; put the whole URL in urlSecret, or a token in auth")
 	case secretURLRE.MatchString(strings.ToLower(s)):
 		return fmt.Errorf("a %s webhook URL is its credential: put it in urlSecret", u.Hostname())
 	}
@@ -133,14 +133,14 @@ func checkPlainURL(s string) error {
 }
 
 // checkURL allows https anywhere and http only to this host, without
-// credentials or a fragment: a token belongs in tokenSecret or urlSecret.
+// credentials or a fragment: a token belongs in auth or urlSecret.
 func checkURL(s string) error {
 	u, err := url.Parse(s)
 	switch {
 	case err != nil || u.Host == "":
 		return errors.New("not an http or https URL")
 	case u.User != nil:
-		return errors.New("credentials in the URL: use tokenSecret, or urlSecret for the whole URL")
+		return errors.New("credentials in the URL: use auth, or urlSecret for the whole URL")
 	case u.Fragment != "":
 		return errors.New("a fragment is never sent")
 	case u.Scheme == "https":
@@ -341,6 +341,9 @@ type request struct {
 	id          string
 	contentType string
 	body        func(now time.Time) ([]byte, error)
+	// headers are a subscription's own, set before the Webhook's: a name
+	// both set is the Webhook owner's.
+	headers []header
 }
 
 // post makes req to h's endpoint.
@@ -390,12 +393,11 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 		}
 		req.Header.Set("webhook-signature", sign(keys, rq.id, now.Unix(), body))
 	}
-	if h.TokenSecret != "" {
-		tok, err := c.secret(h, h.TokenSecret)
-		if err != nil {
-			return later(0, retryLater, "tokenSecret: "+err.Error()).because("SecretMissing", "Secret "+h.TokenSecret+" (tokenSecret) cannot be read; it is tried again")
-		}
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
+	if r := s.authorize(ctx, c, h, req); r != nil {
+		return *r
+	}
+	for _, hd := range rq.headers {
+		req.Header.Set(hd.Name, hd.Value)
 	}
 	for _, hd := range h.Headers {
 		v := hd.Value
@@ -412,17 +414,25 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 		req.Header.Set(hd.Name, v)
 	}
 
+	client, err := s.clientFor(c, h)
+	if err != nil {
+		var se *secretError
+		if errors.As(err, &se) {
+			return later(0, retryLater, se.Error()).because("SecretMissing", "A TLS secret of the Webhook cannot be read; it is tried again")
+		}
+		return result{message: err.Error()}.because("Rejected", "The Webhook's TLS secrets can't be used; not sent")
+	}
 	x := newExchange(h, target, req, body)
 	start := time.Now()
-	res := s.do(req, target, x, now)
+	res := s.do(client, req, target, x, now)
 	x.Seconds = time.Since(start).Seconds()
 	res.exchange = x
 	return res
 }
 
 // do makes req and reads its answer into x.
-func (s *server) do(req *http.Request, target string, x *exchange, now time.Time) result {
-	resp, err := s.client.Do(req)
+func (s *server) do(client *http.Client, req *http.Request, target string, x *exchange, now time.Time) result {
+	resp, err := client.Do(req)
 	if err != nil {
 		// The URL may hold a token: say what failed, not where.
 		var ue *url.Error

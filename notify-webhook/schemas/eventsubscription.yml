@@ -81,3 +81,24 @@ properties:
       what it keeps.
     type: boolean
     default: false
+  headers:
+    description: >
+      More headers sent with this subscription's events, such as one the
+      receiver routes on: values only, as anyone who may read the entity
+      sees them. Secrets and auth belong in the Webhook, which its owner
+      holds; a header the Webhook sets itself is sent with the Webhook's
+      value. Not Content-Type, Content-Length, Host, User-Agent,
+      Authorization, webhook-* or ce-*.
+    type: array
+    maxItems: 10
+    items:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
+          not:
+            pattern: "^(?i)(content-type|content-length|host|user-agent|authorization|webhook-.*|ce-.*)$"
+        value: { type: string, maxLength: 1024, pattern: "^[^\\r\\n]*$" }

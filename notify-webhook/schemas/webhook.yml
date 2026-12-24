@@ -55,17 +55,85 @@ properties:
       raw text of at least 16 bytes, one a line to sign with each while
       rotating. Without it, requests are not signed.
     $ref: "#/$defs/secret"
-  tokenSecret:
-    description: The name of a secret holding a token sent as Authorization Bearer.
-    $ref: "#/$defs/secret"
+  auth:
+    description: >
+      How the endpoint knows the request is kigumi's, besides the
+      signature: a type and its block. bearer sends a token as
+      Authorization (scheme Bearer, or another such as Token); basic sends
+      HTTP Basic from a secret holding user:password; oauth2 gets a token
+      with the client credentials grant, keeps it until it expires, and
+      sends it as Bearer. Secrets are the owner's.
+    type: object
+    additionalProperties: false
+    required: [type]
+    properties:
+      type: { enum: [bearer, basic, oauth2] }
+      bearer:
+        type: object
+        additionalProperties: false
+        required: [secret]
+        properties:
+          secret: { $ref: "#/$defs/secret" }
+          scheme:
+            description: The word before the token. Bearer when not set.
+            type: string
+            pattern: "^[A-Za-z][A-Za-z0-9!#$%&'*+.^_`|~-]{0,31}$"
+      basic:
+        type: object
+        additionalProperties: false
+        required: [secret]
+        properties:
+          secret:
+            description: The name of a secret holding user:password.
+            $ref: "#/$defs/secret"
+      oauth2:
+        type: object
+        additionalProperties: false
+        required: [tokenUrl, clientId, clientSecret]
+        properties:
+          tokenUrl:
+            description: The token endpoint. It must be in notify-webhook's allowedUrls too.
+            type: string
+            pattern: "^https?://[^?#]*$"
+          clientId: { type: string, minLength: 1, maxLength: 256 }
+          clientSecret:
+            description: The name of a secret holding the client secret, sent as HTTP Basic to the token endpoint.
+            $ref: "#/$defs/secret"
+          scopes:
+            type: array
+            maxItems: 20
+            items: { type: string, pattern: "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,128}$" }
+          audience:
+            description: Sent as audience, for token endpoints that want one, such as Auth0's.
+            type: string
+            maxLength: 256
+    oneOf:
+      - { properties: { type: { const: bearer } }, required: [bearer], not: { anyOf: [{ required: [basic] }, { required: [oauth2] }] } }
+      - { properties: { type: { const: basic } }, required: [basic], not: { anyOf: [{ required: [bearer] }, { required: [oauth2] }] } }
+      - { properties: { type: { const: oauth2 } }, required: [oauth2], not: { anyOf: [{ required: [bearer] }, { required: [basic] }] } }
+  tls:
+    description: >
+      TLS to the endpoint: certificate authorities to trust besides the
+      system's, such as a private CA, and a client certificate to present
+      (mTLS). Each a secret of the owner's holding PEM.
+    type: object
+    additionalProperties: false
+    dependentRequired:
+      clientCertSecret: [clientKeySecret]
+      clientKeySecret: [clientCertSecret]
+    properties:
+      caSecret: { $ref: "#/$defs/secret" }
+      clientCertSecret: { $ref: "#/$defs/secret" }
+      clientKeySecret: { $ref: "#/$defs/secret" }
   headers:
     description: >
       More headers sent with every request, such as one the receiver routes
       on, or an API key it wants. A value is written here only when anyone
       who may read the entity may see it; else valueSecret names a secret
       holding it. Not Content-Type, Content-Length, Host, User-Agent,
-      Authorization (tokenSecret sends that), webhook-* or ce-*: kigumi sets
-      those.
+      Authorization (auth sends that), webhook-* or ce-*: kigumi sets
+      those. Host stays kigumi's so allowedUrls holds: write the host the
+      endpoint wants in the URL.
     type: array
     maxItems: 10
     items:

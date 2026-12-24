@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ type subscription struct {
 	Entities *entitymatch.Match
 	Include  string
 	Suspend  bool
+	Headers  []header // values only: a subscription names no secret
 }
 
 // subEntity is the part of an EventSubscription entity read here; ref
@@ -59,6 +61,7 @@ type subEntity struct {
 		Entities       *entitymatch.Match `json:"entities"`
 		Include        string             `json:"include"`
 		Suspend        bool               `json:"suspend"`
+		Headers        []header           `json:"headers"`
 	} `json:"spec"`
 }
 
@@ -71,7 +74,7 @@ func (e *subEntity) ref() string {
 func readSubscription(e *subEntity) (*subscription, error) {
 	sp := e.Spec
 	sub := &subscription{Ref: e.ref(), Owner: sp.Owner, Webhook: strings.ToLower(sp.Webhook), Account: strings.ToLower(sp.ServiceAccount),
-		Types: sp.Types, Entities: sp.Entities, Include: cmpOr(sp.Include, includeHint), Suspend: sp.Suspend}
+		Types: sp.Types, Entities: sp.Entities, Include: cmpOr(sp.Include, includeHint), Suspend: sp.Suspend, Headers: sp.Headers}
 	switch {
 	case !groupRefRE.MatchString(sp.Owner):
 		return nil, fmt.Errorf("spec.owner %q is not a group", sp.Owner)
@@ -87,6 +90,26 @@ func readSubscription(e *subEntity) (*subscription, error) {
 	for i, t := range sp.Types {
 		if len(t) > 128 || !typeRE.MatchString(t) {
 			return nil, fmt.Errorf("spec.types[%d] %q: an event type, such as catalog.entity.changed.v1, or a prefix ending in .*", i, t)
+		}
+	}
+	if len(sp.Headers) > maxHeaders {
+		return nil, fmt.Errorf("spec.headers: at most %d", maxHeaders)
+	}
+	seen := map[string]bool{}
+	for i, hd := range sp.Headers {
+		switch k := http.CanonicalHeaderKey(hd.Name); {
+		case !headerNameRE.MatchString(hd.Name):
+			return nil, fmt.Errorf("spec.headers[%d].name %q is not a header name", i, hd.Name)
+		case reservedHeaderRE.MatchString(hd.Name):
+			return nil, fmt.Errorf("spec.headers[%d].name %s is kigumi's to set", i, hd.Name)
+		case seen[k]:
+			return nil, fmt.Errorf("spec.headers[%d].name %s is there twice", i, hd.Name)
+		case hd.ValueSecret != "":
+			return nil, fmt.Errorf("spec.headers[%d]: a subscription's headers are values only; a secret goes in the Webhook, which its owner holds", i)
+		case len(hd.Value) > maxHeaderValue || strings.ContainsAny(hd.Value, "\r\n"):
+			return nil, fmt.Errorf("spec.headers[%d].value: one line, at most %d characters", i, maxHeaderValue)
+		default:
+			seen[k] = true
 		}
 	}
 	if sp.Entities != nil {
@@ -178,6 +201,23 @@ func (s *server) check(ctx context.Context, e *subEntity) []problem {
 	if s.exporter != nil && s.exporter.refused.Load() {
 		out = append(out, problem{"", "ExportNotAllowed", "kigumi.yml doesn't let " + s.name + " export events (plugins[].exportEvents), so nothing is sent"})
 	}
+	return append(out, s.headerProblems(ctx, sub)...) // last: sent all the same
+}
+
+// headerProblems names sub's headers its Webhook sets itself, which are
+// sent with the Webhook's value.
+func (s *server) headerProblems(ctx context.Context, sub *subscription) []problem {
+	hooks, _ := s.hooks.Load(ctx)
+	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Ref == sub.Webhook })
+	if i < 0 {
+		return nil
+	}
+	var out []problem
+	for j, hd := range sub.Headers {
+		if slices.ContainsFunc(hooks[i].Headers, func(w header) bool { return strings.EqualFold(w.Name, hd.Name) }) {
+			out = append(out, problem{fmt.Sprintf("spec.headers[%d].name", j), "HeaderTaken", "Webhook " + sub.Webhook + " sets " + hd.Name + " itself, so the Webhook's value is sent"})
+		}
+	}
 	return out
 }
 
@@ -232,7 +272,12 @@ func (s *server) reportSubscription(ctx context.Context, e *subEntity) {
 		return
 	}
 	ps := s.check(ctx, e)
-	if len(ps) > 0 {
+	if len(ps) > 0 && ps[0].reason == "HeaderTaken" && !e.Spec.Suspend {
+		// Sent all the same, with the Webhook owner's value.
+		s.status.Report(e.ref(), catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "HeaderTaken", Message: clip(ps[0].message, 500), Severity: catalog.SeverityWarning})
+		return
+	}
+	if len(ps) > 0 && ps[0].reason != "HeaderTaken" {
 		s.status.Report(e.ref(), catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: ps[0].reason, Message: clip(ps[0].message, 500)})
 		return
 	}

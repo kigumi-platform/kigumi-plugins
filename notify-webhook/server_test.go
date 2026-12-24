@@ -120,7 +120,7 @@ func newRig(t *testing.T) *rig {
 	g.secret("dev-url", g.hook.srv.URL+"/ok/secret-path\n")
 	u := g.hook.srv.URL
 	g.hooks = []map[string]any{
-		hook("ops", "group:default/dev", map[string]any{"url": u + "/ok/secret-path", "signingSecret": "dev-signing", "tokenSecret": "dev-token"}),
+		hook("ops", "group:default/dev", map[string]any{"url": u + "/ok/secret-path", "signingSecret": "dev-signing", "auth": map[string]any{"type": "bearer", "bearer": map[string]any{"secret": "dev-token"}}}),
 		hook("busy", "group:default/dev", map[string]any{"url": u + "/busy"}),
 		hook("limit", "group:default/dev", map[string]any{"url": u + "/limit"}),
 		hook("gone", "group:default/dev", map[string]any{"url": u + "/gone"}),
@@ -221,7 +221,7 @@ func TestBrokenWebhook(t *testing.T) {
 		hook("creds", "group:default/dev", map[string]any{"url": "https://u:p@hooks.example.com/x"}),
 		hook("query", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x?token=abc"}),
 		hook("slack", "group:default/dev", map[string]any{"url": "https://hooks.slack.com/services/T0/B0/xyz"}),
-		hook("escape", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "tokenSecret": "../etc/passwd"}))
+		hook("escape", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "auth": map[string]any{"type": "bearer", "bearer": map[string]any{"secret": "../etc/passwd"}}}))
 	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
 	if n := strings.Count(rec.Body.String(), `"name"`); n != 8 {
 		t.Errorf("%d destinations: %s", n, rec.Body)
@@ -559,7 +559,7 @@ func TestValidate(t *testing.T) {
 	ents := []map[string]any{
 		hook("fine", "group:default/dev", map[string]any{"url": u + "/x", "signingSecret": "dev-signing"}),
 		hook("outside", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x"}),
-		hook("nosecret", "group:default/dev", map[string]any{"url": u + "/x", "signingSecret": "missing", "tokenSecret": "dev-token"}),
+		hook("nosecret", "group:default/dev", map[string]any{"url": u + "/x", "signingSecret": "missing", "auth": map[string]any{"type": "bearer", "bearer": map[string]any{"secret": "dev-token"}}}),
 		hook("slack", "group:default/dev", map[string]any{"url": "https://hooks.slack.com/services/T0/B0/xyz"}),
 	}
 	body, _ := json.Marshal(map[string]any{"mode": "check", "entities": ents})
@@ -724,10 +724,10 @@ func served(t *testing.T, series string) float64 {
 func TestTeamSecrets(t *testing.T) {
 	g := newRig(t)
 	var e entity
-	raw, _ := json.Marshal(hook("thief", "group:default/sre", map[string]any{"url": g.hook.srv.URL + "/ok/x", "tokenSecret": "dev-token"}))
+	raw, _ := json.Marshal(hook("thief", "group:default/sre", map[string]any{"url": g.hook.srv.URL + "/ok/x", "auth": map[string]any{"type": "bearer", "bearer": map[string]any{"secret": "dev-token"}}}))
 	json.Unmarshal(raw, &e)
 	ps := g.s.config().validate(&e)
-	if len(ps) != 1 || ps[0].Field != "spec.tokenSecret" || !strings.Contains(ps[0].Message, "default/sre") {
+	if len(ps) != 1 || ps[0].Field != "spec.auth.bearer.secret" || !strings.Contains(ps[0].Message, "default/sre") {
 		t.Fatalf("sre names dev's secret: %+v", ps)
 	}
 	h, _ := readWebhook(&e)
