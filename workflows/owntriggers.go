@@ -33,7 +33,7 @@ func (s *server) ownTriggers(e *entity, suspended bool) []trigger {
 	ts, _ := catalogspec.ParseTriggers(spec)
 	var out []trigger
 	for _, t := range ts {
-		v := trigger{ID: repoTriggerPrefix + t.Name, Type: "repository", Title: t.Name, Description: describeTrigger(t), Suspended: suspended}
+		v := trigger{ID: repoTriggerPrefix + t.Name, Type: "repository", Title: t.Name, Description: describeTrigger(t), On: triggerOn(t), Suspended: suspended}
 		if t.WorkflowRun != nil {
 			v.Type = "workflowRun"
 		}
@@ -41,6 +41,23 @@ func (s *server) ownTriggers(e *entity, suspended bool) []trigger {
 			v.Type = "event"
 		}
 		out = append(out, v)
+	}
+	return out
+}
+
+// triggerKinds are the kinds of change a Workflow's own trigger starts runs
+// on, as its page names them; one repository trigger can take several.
+var triggerKinds = []string{"push", "pullRequest", "tag", "image", eventWorkflowRun, "event"}
+
+// triggerOn is which of triggerKinds t takes.
+func triggerOn(t catalogspec.Trigger) []string {
+	r := t.Repository
+	takes := []bool{r.Push != nil, r.PullRequest != nil, r.Tag != nil, r.Image != nil, t.WorkflowRun != nil, t.Event != nil}
+	var out []string
+	for i, k := range triggerKinds {
+		if takes[i] {
+			out = append(out, k)
+		}
 	}
 	return out
 }

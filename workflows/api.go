@@ -58,6 +58,7 @@ type entity struct {
 type trigger struct {
 	ID          string   `json:"id"`
 	Type        string   `json:"type"`
+	On          []string `json:"on,omitempty"` // the kinds of change a trigger of the Workflow\'s own takes
 	Title       string   `json:"title,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Crons       []string `json:"crons,omitempty"`

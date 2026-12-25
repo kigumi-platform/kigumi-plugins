@@ -1138,6 +1138,9 @@ func TestDescribeTrigger(t *testing.T) {
 		if got := describeTrigger(tr); got != want {
 			t.Errorf("%s: %q, want %q", spec, got, want)
 		}
+		if len(triggerOn(tr)) != 1 {
+			t.Errorf("%s: on %v", spec, triggerOn(tr))
+		}
 	}
 }
 
@@ -1190,5 +1193,26 @@ func TestActivityHidesUnreadable(t *testing.T) {
 	}
 	if rec := tw.call("GET", apiPath+"/default/build/triggers/activity?result=bogus", ""); rec.Code != 400 {
 		t.Errorf("bad result: %d", rec.Code)
+	}
+}
+
+// Each kind of trigger is in the API and has a label on the tab, and a
+// trigger that takes several kinds of change has them all.
+func TestTriggerKinds(t *testing.T) {
+	doc, _ := os.ReadFile("openapi.yml")
+	if line := "enum: [" + strings.Join(triggerKinds, ", ") + "] }"; !strings.Contains(string(doc), line) {
+		t.Errorf("openapi.yml has no %q", line)
+	}
+	js, _ := os.ReadFile("web/triggers.js")
+	_, labels, _ := strings.Cut(string(js), "const triggerLabels = {")
+	labels, _, _ = strings.Cut(labels, "};")
+	for _, k := range append([]string{"cron"}, triggerKinds...) {
+		if !strings.Contains(labels, " "+k+": \"") {
+			t.Errorf("%s has no label", k)
+		}
+	}
+	both := parseTrigger(t, `{"name": "a", "serviceAccount": "ci", "repository": {"ref": "acme", "push": {}, "tag": {}}}`)
+	if got := triggerOn(*both); !slices.Equal(got, []string{"push", "tag"}) {
+		t.Errorf("on %v", got)
 	}
 }

@@ -869,6 +869,10 @@ components:
       properties:
         id: { type: string }
         type: { type: string, examples: [cron] }
+        on:
+          type: array
+          description: For a trigger of the Workflow's own (spec.triggers), the kinds of change that start its runs.
+          items: { type: string, enum: [push, pullRequest, tag, image, workflowRun, event] }
         title: { type: string }
         description: { type: string }
         crons: { type: array, items: { type: string } }

@@ -258,11 +258,17 @@ async function lastDecisions(call, path) {
   return last;
 }
 
+// triggerLabels are the kinds of trigger, by the engine's type or what a
+// Workflow's own takes.
+const triggerLabels = {
+  cron: "Cron", push: "Push", pullRequest: "Pull request", tag: "Tag", image: "Image push", workflowRun: "Workflow run", event: "Event",
+};
+
 // triggersTable is the one table of the tab: a row per trigger, a
 // Workflow's own with an Activity button that opens its decisions in
 // place: a word, as an arrow beside a trigger reads as starting it.
 function triggersTable(call, path, triggers, held, last) {
-  const cols = ["Trigger", "On", "State", "Last decision", ""];
+  const cols = ["Trigger", "Type", "On", "State", "Last decision", ""];
   const body = el("tbody");
   for (const t of triggers) {
     const own = (t.id ?? "").startsWith("kigumi:");
@@ -296,6 +302,7 @@ function triggersTable(call, path, triggers, held, last) {
     body.append(
       el("tr", {},
         el("td", {}, el("strong", {}, name)),
+        el("td", {}, (t.on?.length ? t.on : [t.type]).map((k) => triggerLabels[k] ?? k).join(", ")),
         el("td", {}, ...on),
         el("td", {}, state),
         el("td", {}, ...lastCell),
