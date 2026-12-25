@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -79,7 +80,7 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
-	g := &rig{t: t, dir: t.TempDir(), now: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC), audited: len(contracts.AuditEvents())}
+	g := &rig{t: t, dir: t.TempDir(), now: time.Now().UTC().Truncate(time.Second), audited: len(contracts.AuditEvents())}
 	g.core = httptest.NewServer(contracts.Core(http.HandlerFunc(g.fakeCore)))
 	t.Cleanup(g.core.Close)
 	g.start(`{}`)
@@ -438,6 +439,39 @@ func TestRateLimit(t *testing.T) {
 	}
 	if rec := g.send("ci-ops", "application/json", g.cdevent("taskrun.finished.0.2.0", "o", map[string]any{}, map[string]any{"kigumiEntity": billing})); rec.Code != http.StatusAccepted {
 		t.Errorf("another sender: %d", rec.Code)
+	}
+}
+
+// Events core hasn't taken outlive the day the log keeps, as when the
+// plugin was stopped for longer with some still to publish.
+func TestUnpublishedKept(t *testing.T) {
+	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now()
+	clock := func() time.Time { return now }
+	open := func() *eventLog {
+		t.Helper()
+		l, err := openEventLog(path, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := open()
+	if err := l.append([]event{{ID: "a", Time: now}, {ID: "b", Time: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.markPublished(1); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(3 * 24 * time.Hour)
+	l = open()
+	if evs := l.unpublished(10); len(l.events) != 1 || len(evs) != 1 || evs[0].ID != "b" {
+		t.Fatalf("kept %+v, to publish %+v", l.events, evs)
+	}
+	if err := l.markPublished(2); err != nil {
+		t.Fatal(err)
+	}
+	if l = open(); len(l.events) != 0 {
+		t.Errorf("published and old, still kept: %+v", l.events)
 	}
 }
 

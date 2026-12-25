@@ -215,11 +215,12 @@ func (l *eventLog) index(seq uint64) int {
 	return i
 }
 
-// prune drops events older than keepFor; it reports whether it did.
+// prune drops events older than keepFor that core took; it reports whether
+// it did. One core hasn't taken is kept however old, to be published yet.
 func (l *eventLog) prune() bool {
 	cut := l.now().Add(-keepFor)
 	i := 0
-	for i < len(l.events) && l.events[i].Time.Before(cut) {
+	for i < len(l.events) && l.events[i].seq <= l.published && l.events[i].Time.Before(cut) {
 		l.gone = l.events[i].seq
 		i++
 	}
