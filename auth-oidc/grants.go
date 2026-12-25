@@ -295,7 +295,7 @@ const retryAfterFailure = 5 * time.Minute
 
 // followProvider brings the sign-in of handle up to date with the provider,
 // when identityRefresh says what the plugin knows of its user is too old:
-// their name, email and groups now. ok is false when the provider no longer
+// their name, email, zone and groups now. ok is false when the provider no longer
 // vouches for the user; the sign-in is then dropped, which ends the session.
 // When the provider cannot be asked, the sign-in stands as it is.
 func (s *server) followProvider(ctx context.Context, handle string, si signin) (signin, bool) {
@@ -313,8 +313,8 @@ func (s *server) followProvider(ctx context.Context, handle string, si signin) (
 		s.askLater(si.User)
 		slog.WarnContext(ctx, "cannot ask the provider who a signed-in user is now; the session keeps what it had", "user", si.User, "err", err)
 	case refreshed:
-		if si.Name != who.Name || si.Email != who.Email || !slices.Equal(si.Groups, who.Groups) || !slices.Equal(si.IdPGroups, who.IdPGroups) {
-			si.Name, si.Email, si.Groups, si.IdPGroups = who.Name, who.Email, who.Groups, who.IdPGroups
+		if si.Name != who.Name || si.Email != who.Email || si.Timezone != who.Timezone || !slices.Equal(si.Groups, who.Groups) || !slices.Equal(si.IdPGroups, who.IdPGroups) {
+			si.Name, si.Email, si.Timezone, si.Groups, si.IdPGroups = who.Name, who.Email, who.Timezone, who.Groups, who.IdPGroups
 			s.signins.update(handle, si)
 		}
 	}

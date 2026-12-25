@@ -110,7 +110,10 @@ func (s *server) permissions() *authz.Client {
 // handleRelease serves DELETE /api<mount>/subjects/<user>: it releases the
 // user name for another provider account, and forgets the refresh token of
 // the account that had it. The caller needs the plugin's .manage
-// permission; without a permission plugin nobody may.
+// permission; without a permission plugin nobody may. In a browser session
+// they must have signed in recently: a released name goes to whoever signs
+// in with it next, which is what a stolen session would be used for. An API
+// token was made with a recent sign-in, so it needs no other.
 func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, user string) {
 	if r.Method != http.MethodDelete {
 		w.Header().Set("Allow", http.MethodDelete)
@@ -135,6 +138,11 @@ func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, user stri
 		writeAPIError(w, http.StatusForbidden, "forbidden", "you need "+s.managePermission()+" to release user names")
 		return
 	}
+	who := claimsOf(raw)
+	if who.AuthTime != 0 && !who.RecentSignIn {
+		writeAPIError(w, http.StatusForbidden, "recent_sign_in_required", "sign in again to release a user name: it needs a recent sign-in")
+		return
+	}
 	if !usernameRE.MatchString(user) {
 		writeAPIError(w, http.StatusBadRequest, "bad_request", "not a user name")
 		return
@@ -150,27 +158,33 @@ func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, user stri
 		return
 	}
 	s.grants.remove(user)
-	slog.InfoContext(r.Context(), "user name released for another account at the provider", "user", user, "by", identitySubject(raw))
+	slog.InfoContext(r.Context(), "user name released for another account at the provider", "user", user, "by", who.Sub)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// identitySubject is the sub of an X-Kigumi-Identity token, for logs. It is
-// read without checking the signature: core checked it when it allowed the
-// call.
-func identitySubject(token string) string {
+// callerClaims are the claims of an X-Kigumi-Identity token the plugin reads.
+type callerClaims struct {
+	Sub string `json:"sub"`
+	// AuthTime is when the user last proved who they are: core sets it for
+	// every browser session, and for nothing else.
+	AuthTime     int64 `json:"auth_time"`
+	RecentSignIn bool  `json:"recentSignIn"`
+}
+
+// claimsOf reads an X-Kigumi-Identity token without checking the signature:
+// call it only once core has, by allowing the call.
+func claimsOf(token string) callerClaims {
+	var c callerClaims
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return ""
+		return c
 	}
 	b, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return ""
-	}
-	var c struct {
-		Sub string `json:"sub"`
+		return c
 	}
 	_ = json.Unmarshal(b, &c)
-	return c.Sub
+	return c
 }
 
 // writeAPIError answers an API error as kigumi does.

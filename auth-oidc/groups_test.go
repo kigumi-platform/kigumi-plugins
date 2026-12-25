@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -101,6 +102,33 @@ func TestSessionFollowsProvider(t *testing.T) {
 		env.lookup(sub)
 		if got := env.check(sub, h); !strings.Contains(got, `"idpGroups":["ops"]`) {
 			t.Errorf("after a lookup: %s", got)
+		}
+	})
+	t.Run("zone alone", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		h := env.handle(map[string]any{"zoneinfo": "Europe/Berlin"})
+		env.idp.setRefreshClaim("zoneinfo", "Asia/Tokyo")
+		env.advance(time.Hour)
+		if got := env.check(sub, h); !strings.Contains(got, `"timezone":"Asia/Tokyo"`) {
+			t.Errorf("after a move: %s", got)
+		}
+	})
+	t.Run("sign-ins file deleted", func(t *testing.T) {
+		env := newTestEnv(t, nil)
+		h := env.handle(nil)
+		if got := env.check(sub, h); got != carol {
+			t.Fatalf("before: %s", got)
+		}
+		if err := os.Remove(env.s.signins.path); err != nil {
+			t.Fatal(err)
+		}
+		// A sign-in made after it does not bring the others back.
+		h2 := env.handle(nil)
+		if got := env.check(sub, h); got != nobody {
+			t.Errorf("still signed in: %s", got)
+		}
+		if got := env.check(sub, h2); got != carol {
+			t.Errorf("signed in after: %s", got)
 		}
 	})
 	t.Run("revoked", func(t *testing.T) {

@@ -20,7 +20,8 @@ paths:
         name. The user's sessions, API tokens and catalog entries stay: end
         or revoke them first when the name goes to another person. Needs the
         plugin's `.manage` permission; without a permission plugin nobody
-        may.
+        may. A browser session needs a recent sign-in as well
+        (`auth.sessions.recentSignIn`); an API token does not.
       parameters:
         - name: user
           in: path
@@ -41,7 +42,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: The caller may not release user names.
+          description: The caller may not release user names (forbidden), or must sign in again first (recent_sign_in_required).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

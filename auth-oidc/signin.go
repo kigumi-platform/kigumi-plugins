@@ -58,7 +58,7 @@ type signin struct {
 
 // signinStore keeps sign-ins in memory and in <data dir>/signins.json
 // (mode 0600), rewritten atomically on every change, so a plugin restart
-// keeps them.
+// keeps them. Deleting the file drops them all, also while the plugin runs.
 type signinStore struct {
 	path string
 	now  func() time.Time
@@ -90,11 +90,24 @@ func openSignins(dir string, now func() time.Time) (*signinStore, error) {
 	return st, nil
 }
 
+// dropDeletedLocked forgets every sign-in when the file is gone: an
+// administrator deleted it to sign everyone out. st.mu must be held.
+func (st *signinStore) dropDeletedLocked() {
+	if len(st.m) == 0 {
+		return
+	}
+	if _, err := os.Stat(st.path); errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("the sign-ins file was deleted; everyone who signed in here is signed out", "path", st.path, "signins", len(st.m))
+		st.m = map[string]signin{}
+	}
+}
+
 // create stores s and returns its new handle.
 func (st *signinStore) create(s signin) (string, error) {
 	handle := randomToken(32)
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.dropDeletedLocked()
 	st.m[handle] = s
 	if err := st.saveLocked(); err != nil {
 		delete(st.m, handle)
@@ -107,6 +120,7 @@ func (st *signinStore) create(s signin) (string, error) {
 func (st *signinStore) get(handle string) (signin, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.dropDeletedLocked()
 	s, ok := st.m[handle]
 	if !ok || !st.now().Before(s.Expires) {
 		return signin{}, false
@@ -118,6 +132,7 @@ func (st *signinStore) get(handle string) (signin, bool) {
 func (st *signinStore) update(handle string, s signin) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.dropDeletedLocked()
 	if _, ok := st.m[handle]; !ok {
 		return
 	}
@@ -131,6 +146,7 @@ func (st *signinStore) update(handle string, s signin) {
 func (st *signinStore) remove(handle string) (signin, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.dropDeletedLocked()
 	s, ok := st.m[handle]
 	if !ok {
 		return signin{}, false
@@ -147,6 +163,7 @@ func (st *signinStore) remove(handle string) (signin, bool) {
 func (st *signinStore) removeMatching(sub, sid string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.dropDeletedLocked()
 	var out []string
 	for h, s := range st.m {
 		if (sid == "" || s.SID == sid) && (sub == "" || s.Subject == sub) {

@@ -131,6 +131,8 @@ The next account that signs in as `carol` takes the name.
 
 Releasing needs the permission `auth-oidc.usernames.manage`. It starts with the plugin's name in `kigumi.yml`. With no permission plugin, nobody can release names.
 
+From a browser session it also needs a [recent sign-in](../../kigumi/docs/configuration/sign-in.md#asking-for-a-recent-sign-in). An API token doesn't, because making the token already did.
+
 **Back up `subjects.json`** in the data directory. It holds which account has which name. If it is lost, each name goes to the next account that signs in with it.
 
 The plugin also gives the `sub` to kigumi, as a copy. [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi/idp-subject.<plugin name>`.
@@ -223,7 +225,7 @@ With [catalog-source-signins](../catalog-source-signins/README.md) it becomes `s
 
 ## Security
 
-- **Protect the data directory.** `signins.json` holds ID tokens, which the plugin needs to sign people out at the provider. To sign everyone out, stop kigumi, delete the file and start kigumi again. Deleting it while the plugin runs does nothing.
+- **Protect the data directory.** `signins.json` holds ID tokens, which the plugin needs to sign people out at the provider. To sign everyone out, delete the file. It works while kigumi runs, within a minute.
 - **ID tokens are fully checked:** signature, issuer, audience, expiry and nonce. `none` and HMAC algorithms are refused.
 - **A sign-in finishes only in the browser that started it,** and only once.
 - **Tokens, codes, cookies and the client secret are never logged.**

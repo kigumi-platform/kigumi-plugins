@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +16,13 @@ import (
 // it without checking a signature.
 func fakeIdentity(sub string) string {
 	b, _ := json.Marshal(map[string]string{"sub": sub})
+	return "e30." + base64.RawURLEncoding.EncodeToString(b) + ".sig"
+}
+
+// sessionIdentity is fakeIdentity for a browser session, whose user proved
+// who they are recently or not.
+func sessionIdentity(sub string, recent bool) string {
+	b, _ := json.Marshal(map[string]any{"sub": sub, "auth_time": 1700000000, "recentSignIn": recent})
 	return "e30." + base64.RawURLEncoding.EncodeToString(b) + ".sig"
 }
 
@@ -66,6 +74,15 @@ func TestOneAccountPerUserName(t *testing.T) {
 	}
 	if rec := env.release("nobody", "user:default/admin"); rec.Code != 404 {
 		t.Errorf("unknown name: %d", rec.Code)
+	}
+	asSession := func(user string, recent bool) *httptest.ResponseRecorder {
+		return env.do("DELETE", "/api/oidc/subjects/"+user, map[string]string{"X-Kigumi-Identity": sessionIdentity("user:default/admin", recent)})
+	}
+	if rec := asSession("carol", false); rec.Code != 403 || !strings.Contains(rec.Body.String(), "recent_sign_in_required") {
+		t.Errorf("a session without a recent sign-in: %d %s", rec.Code, rec.Body)
+	}
+	if rec := asSession("nobody", true); rec.Code != 404 {
+		t.Errorf("a session with one: %d %s", rec.Code, rec.Body)
 	}
 	if rec := env.release("carol", "user:default/admin"); rec.Code != 204 {
 		t.Fatalf("release: %d %s", rec.Code, rec.Body)

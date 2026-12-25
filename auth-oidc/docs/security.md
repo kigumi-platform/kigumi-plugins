@@ -56,7 +56,7 @@ Discovery and keys are fetched when first needed, not at start. So the plugin st
 
 kigumi keeps the session and its cookie, so its `auth.sessions` rules apply: idle timeout, maximum age and sessions per user.
 
-Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. The plugin reads `signins.json` only when it starts. If you delete the file while kigumi is stopped, everyone is signed out within a minute of the next start.
+Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. If you delete `signins.json`, everyone who signed in here is signed out within a minute. That works while kigumi runs too.
 
 **The plugin accepts no bearer tokens.** API clients need another plugin, such as auth-token or auth-basic.
 

@@ -160,7 +160,7 @@ func newFakeCore(t *testing.T) *fakeCore {
 				json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "capability_not_found", "message": "none"}})
 				return
 			}
-			sub := identitySubject(r.Header.Get("X-Kigumi-Identity"))
+			sub := claimsOf(r.Header.Get("X-Kigumi-Identity")).Sub
 			var res []map[string]bool
 			checks, _ := body["checks"].([]any)
 			for _, c := range checks {
