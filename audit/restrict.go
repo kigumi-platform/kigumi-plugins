@@ -58,6 +58,19 @@ type restriction struct {
 	Lifted     *time.Time `json:"lifted,omitempty"`
 	LiftedBy   string     `json:"liftedBy,omitempty"`
 	LiftReason string     `json:"liftReason,omitempty"`
+	// Replaces is the lost restriction this one was placed again for.
+	Replaces string `json:"replaces,omitempty"`
+}
+
+// lostRestriction is one the trail records and the store lost: what its
+// event tells of it. It names nobody.
+type lostRestriction struct {
+	ID        string    `json:"id"`
+	Pseudonym string    `json:"pseudonym"`
+	Cutoff    time.Time `json:"cutoff"`
+	Reason    string    `json:"reason"`
+	Created   time.Time `json:"created"`
+	CreatedBy string    `json:"createdBy"`
 }
 
 // masked is an active restriction as reads apply it.
@@ -100,12 +113,12 @@ func (s *store) subjectKey(ctx context.Context) ([]byte, error) {
 	return key, err
 }
 
-const restrictionColumns = `id, subject, pseudonym, cutoff, reason, created, created_by, lifted, lifted_by, lift_reason`
+const restrictionColumns = `id, subject, pseudonym, cutoff, reason, created, created_by, lifted, lifted_by, lift_reason, replaces`
 
 func scanRestriction(sc interface{ Scan(...any) error }) (restriction, error) {
 	var x restriction
 	var cutoff, created, lifted int64
-	err := sc.Scan(&x.ID, &x.Subject, &x.Pseudonym, &cutoff, &x.Reason, &created, &x.CreatedBy, &lifted, &x.LiftedBy, &x.LiftReason)
+	err := sc.Scan(&x.ID, &x.Subject, &x.Pseudonym, &cutoff, &x.Reason, &created, &x.CreatedBy, &lifted, &x.LiftedBy, &x.LiftReason, &x.Replaces)
 	x.Cutoff, x.Created, x.Lifted = time.Unix(0, cutoff).UTC(), time.Unix(0, created).UTC(), timeOf(lifted)
 	return x, err
 }
@@ -381,7 +394,12 @@ func (s *server) handleRestrictions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be read")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	lost, err := s.lostRestrictions(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be checked against the audit trail")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "lost": lost})
 }
 
 // handleRestrictionPreview serves GET /api<mount>/restrictions/preview:
@@ -451,10 +469,11 @@ func checkReason(reason string) error {
 
 func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *caller) {
 	var req struct {
-		Subject string `json:"subject"`
-		Reason  string `json:"reason"`
-		Cutoff  string `json:"cutoff"`
-		Confirm string `json:"confirm"`
+		Subject  string `json:"subject"`
+		Reason   string `json:"reason"`
+		Cutoff   string `json:"cutoff"`
+		Confirm  string `json:"confirm"`
+		Replaces string `json:"replaces"`
 	}
 	if err := readBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "the request is not a restriction as the API describes it: "+err.Error())
@@ -482,25 +501,44 @@ func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	}
 	ctx := r.Context()
+	if req.Replaces != "" {
+		lost, err := s.lostRestrictions(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be checked against the audit trail")
+			return
+		}
+		i := slices.IndexFunc(lost, func(l lostRestriction) bool { return l.ID == req.Replaces })
+		if i < 0 {
+			writeError(w, http.StatusConflict, "not_lost", "no lost restriction has the id in replaces; it may have been placed again already")
+			return
+		}
+		if req.Cutoff == "" { // as it was: the person showed after it before, too
+			cutoff = lost[i].Cutoff
+		}
+	}
 	key, err := s.store.subjectKey(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "store_error", "the pseudonym cannot be made")
 		return
 	}
 	x := restriction{ID: newRestrictionID(), Subject: req.Subject, Pseudonym: pseudonymOf(key, req.Subject), Cutoff: cutoff,
-		Reason: req.Reason, Created: s.now().UTC().Truncate(time.Second), CreatedBy: c.sub}
+		Reason: req.Reason, Created: s.now().UTC().Truncate(time.Second), CreatedBy: c.sub, Replaces: req.Replaces}
 	did, about, err := s.store.subjectCounts(ctx, x.Subject, cutoff)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "store_error", "the events cannot be counted")
 		return
+	}
+	data := map[string]any{"id": x.ID, "pseudonym": x.Pseudonym, "cutoff": cutoff.Format(time.RFC3339),
+		"reason": x.Reason, "events": did + about}
+	if x.Replaces != "" {
+		data["replaces"] = x.Replaces
 	}
 	err = s.store.addRestriction(ctx, x, func() error {
 		// Recorded first, naming the person only by the pseudonym: a
 		// restriction the trail does not hold is not made.
 		return s.audit.Record(ctx, r, audit.Event{Type: s.typeRestrict(), Outcome: audit.Success,
 			Resource: &audit.Resource{Type: "audit-restriction", ID: x.ID},
-			Data: map[string]any{"id": x.ID, "pseudonym": x.Pseudonym, "cutoff": cutoff.Format(time.RFC3339),
-				"reason": x.Reason, "events": did + about}})
+			Data:     data})
 	})
 	switch {
 	case errors.Is(err, errActiveRestriction):
@@ -581,44 +619,65 @@ func newRestrictionID() string {
 // before the restriction: it is recorded before it is kept.
 const restrictionGrace = time.Minute
 
-// lostRestrictions are the ids of restrictions the trail records, in an
-// event of type typ older than before, that the store does not keep.
-func (s *store) lostRestrictions(ctx context.Context, typ string, before time.Time) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT json_extract(raw, '$.data.id') FROM events
-		WHERE type = ? AND outcome = 'success' AND time < ? AND json_extract(raw, '$.data.id') NOT IN (SELECT id FROM restrictions)
-		ORDER BY 1`, typ, before.UnixNano())
+// lostRestrictions are the restrictions the trail records, in an event of
+// type placed older than before, that the store does not keep, newest
+// first. One that was lifted, or placed again as another that replaces it,
+// is not lost.
+func (s *store) lostRestrictions(ctx context.Context, placed, lifted string, before time.Time) ([]lostRestriction, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH trail AS (
+			SELECT type, time, actor, json_extract(raw, '$.data.id') AS id, json_extract(raw, '$.data.replaces') AS replaces,
+				json_extract(raw, '$.data.pseudonym') AS pseudonym, json_extract(raw, '$.data.cutoff') AS cutoff, json_extract(raw, '$.data.reason') AS reason
+			FROM events WHERE type IN (?1, ?2) AND outcome = 'success')
+		SELECT id, COALESCE(pseudonym, ''), COALESCE(cutoff, ''), COALESCE(reason, ''), MIN(time), actor FROM trail
+		WHERE type = ?1 AND time < ?3 AND id IS NOT NULL
+			AND id NOT IN (SELECT id FROM restrictions)
+			AND id NOT IN (SELECT replaces FROM restrictions)
+			AND id NOT IN (SELECT id FROM trail WHERE type = ?2 AND id IS NOT NULL)
+			AND id NOT IN (SELECT replaces FROM trail WHERE replaces IS NOT NULL)
+		GROUP BY id ORDER BY MIN(time) DESC, id`, placed, lifted, before.UnixNano())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	out := []lostRestriction{}
 	for rows.Next() {
-		var id sql.NullString
-		if err := rows.Scan(&id); err != nil {
+		var x lostRestriction
+		var cutoff string
+		var at int64
+		if err := rows.Scan(&x.ID, &x.Pseudonym, &cutoff, &x.Reason, &at, &x.CreatedBy); err != nil {
 			return nil, err
 		}
-		if id.Valid {
-			ids = append(ids, id.String)
+		x.Created = time.Unix(0, at).UTC()
+		if x.Cutoff, err = time.Parse(time.RFC3339, cutoff); err != nil {
+			x.Cutoff = x.Created // the latest it can have been
 		}
+		out = append(out, x)
 	}
-	return ids, rows.Err()
+	return out, rows.Err()
+}
+
+// lostRestrictions are the restrictions the store lost as of now.
+func (s *server) lostRestrictions(ctx context.Context) ([]lostRestriction, error) {
+	return s.store.lostRestrictions(ctx, s.typeRestrict(), s.typeLift(), s.now().Add(-restrictionGrace))
 }
 
 // checkRestrictions sets RestrictionsKept: a restriction the trail records
 // but the store lost, as when audit.db was lost and filled again, can no
-// longer mask its person, who is named only by a pseudonym in the trail.
+// longer mask its person, who is named only by a pseudonym in the trail. It
+// is true again once each is placed again (replaces) or the store restored.
 func (s *server) checkRestrictions(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
-	lost, err := s.store.lostRestrictions(ctx, s.typeRestrict(), s.now().Add(-restrictionGrace))
+	lost, err := s.lostRestrictions(ctx)
 	switch {
 	case err != nil:
 		slog.ErrorContext(ctx, "restrictions not checked against the trail", "err", err)
 	case len(lost) > 0:
 		s.health.SetStatus(condRestrictions, health.False, "Lost", fmt.Sprintf(
 			"%d restrictions the audit trail records are not in the store, such as %s: their people's events show unmasked. "+
-				"Restore audit.db from a backup, or place them again", len(lost), lost[0]))
+				"Restore audit.db from a backup, or place them again under Restrictions on the Audit page", len(lost), lost[0].ID))
 	default:
 		s.health.SetStatus(condRestrictions, health.True, "AllKept", "")
 	}
@@ -644,8 +703,8 @@ func (s *store) addRestriction(ctx context.Context, x restriction, record func()
 	case all >= maxRestrictions:
 		return errTooManyRestrictions
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO restrictions (`+restrictionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', '')`,
-		x.ID, x.Subject, x.Pseudonym, x.Cutoff.UnixNano(), x.Reason, x.Created.UnixNano(), x.CreatedBy); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO restrictions (`+restrictionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', '', ?)`,
+		x.ID, x.Subject, x.Pseudonym, x.Cutoff.UnixNano(), x.Reason, x.Created.UnixNano(), x.CreatedBy, x.Replaces); err != nil {
 		return err
 	}
 	if err := record(); err != nil {

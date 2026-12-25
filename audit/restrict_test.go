@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -316,5 +317,87 @@ func TestRestrictionsLost(t *testing.T) {
 	if cond, _ := wd.s.health.Get(condRestrictions); cond.Status != health.False || cond.Reason != "Lost" ||
 		!strings.Contains(cond.Message, "restriction-gone") {
 		t.Errorf("lost: %+v", cond)
+	}
+}
+
+// A lost restriction is listed with what the trail tells of it, and is no
+// longer lost once another is placed for it, or when it had been lifted:
+// at once, and after the store was filled from the trail again.
+func TestRestrictionPlacedAgain(t *testing.T) {
+	wd, c := restrictWorld(t)
+	old := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	cutoff := old.Add(-time.Hour)
+	place := func(data map[string]any) {
+		wd.send(c.batch(c.write(ev{typ: wd.s.typeRestrict(), actor: alice, data: data, at: old})))
+	}
+	place(map[string]any{"id": "restriction-gone", "pseudonym": "pseudo:0123456789abcdef", "cutoff": cutoff.Format(time.RFC3339), "reason": "DSR-42"})
+	place(map[string]any{"id": "restriction-lifted"})
+	wd.send(c.batch(c.write(ev{typ: wd.s.typeLift(), actor: alice, data: map[string]any{"id": "restriction-lifted"}, at: old.Add(time.Minute)})))
+	lost := func() []lostRestriction {
+		t.Helper()
+		var page struct {
+			Lost []lostRestriction `json:"lost"`
+		}
+		rec := wd.call("GET", "/api/audit/restrictions", alice, "")
+		if json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != 200 || page.Lost == nil {
+			t.Fatalf("list: %d %s", rec.Code, rec.Body)
+		}
+		return page.Lost
+	}
+	want := lostRestriction{ID: "restriction-gone", Pseudonym: "pseudo:0123456789abcdef", Cutoff: cutoff, Reason: "DSR-42", Created: old, CreatedBy: alice}
+	if got := lost(); len(got) != 1 || got[0] != want {
+		t.Fatalf("lost %+v, want %+v", got, want)
+	}
+	again := func(id string) string {
+		return `{"subject":"` + bob + `","reason":"DSR-42","confirm":"` + bob + `","replaces":"` + id + `"}`
+	}
+	if rec := wd.call("POST", "/api/audit/restrictions", alice, again("restriction-lifted")); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_lost") {
+		t.Errorf("one not lost: %d %s", rec.Code, rec.Body)
+	}
+	x := restrict(t, wd, again("restriction-gone"))
+	if x.Replaces != "restriction-gone" || !x.Cutoff.Equal(cutoff) {
+		t.Errorf("placed %+v, want the lost one's cutoff", x)
+	}
+	if got := recorded(wd.s.typeRestrict()); !strings.Contains(got[len(got)-1], `"replaces":"restriction-gone"`) {
+		t.Errorf("recorded %s", got[len(got)-1])
+	}
+	if got := lost(); len(got) != 0 {
+		t.Errorf("still lost: %+v", got)
+	}
+	wd.s.checkRestrictions(context.Background())
+	if cond, _ := wd.s.health.Get(condRestrictions); cond.Status != health.True {
+		t.Errorf("condition: %+v", cond)
+	}
+	// Lost once more, the trail alone says which was replaced.
+	if _, err := wd.s.store.db.Exec(`DELETE FROM restrictions`); err != nil {
+		t.Fatal(err)
+	}
+	place(map[string]any{"id": x.ID, "replaces": "restriction-gone"})
+	if got := lost(); len(got) != 1 || got[0].ID != x.ID {
+		t.Errorf("lost again: %+v", got)
+	}
+}
+
+// A store made before restrictions could replace lost ones keeps them.
+func TestRestrictionsMigrate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`ALTER TABLE restrictions DROP COLUMN replaces;
+		INSERT INTO restrictions (id, subject, pseudonym, cutoff, reason, created, created_by) VALUES ('restriction-1', 'user:default/bob', 'pseudo:1', 1, 'DSR-1', 1, 'user:default/alice')`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for range 2 { // and opening it again changes nothing
+		if st, err = openStore(path); err != nil {
+			t.Fatal(err)
+		}
+		items, err := st.restrictions(t.Context())
+		if err != nil || len(items) != 1 || items[0].ID != "restriction-1" || items[0].Replaces != "" {
+			t.Errorf("kept %+v %v", items, err)
+		}
+		st.Close()
 	}
 }

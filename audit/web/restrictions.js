@@ -10,7 +10,9 @@ const listBody = document.getElementById("audit-restrictions-body");
 const placeDialog = document.getElementById("audit-restrict");
 const liftDialog = document.getElementById("audit-restrict-lift");
 const preview = document.getElementById("audit-restrict-preview");
+const placeAgain = document.getElementById("audit-restrict-again");
 let lifting = null;
+let replacing = null; // the lost restriction being placed again
 
 async function call(path, init) {
   const r = await fetch(api + path, {
@@ -63,13 +65,9 @@ async function draw() {
   const head = el("div", null, { class: "k-title" });
   head.append(el("h3", `Active (${active.length})`));
   const b = el("button", "Restrict a person", { type: "button" });
-  b.addEventListener("click", () => {
-    placeDialog.querySelector("form").reset();
-    placeDialog.querySelector(".k-error").hidden = true;
-    preview.textContent = "";
-    placeDialog.showModal();
-  });
+  b.addEventListener("click", () => openPlace(null));
   head.append(b);
+  if (page.lost.length) out.push(...lostSection(page.lost));
   out.push(head, active.length ? restrictionsTable(active, true) : el("p", "No restrictions.", { class: "k-muted" }));
   if (lifted.length) {
     const more = el("details");
@@ -77,6 +75,50 @@ async function draw() {
     out.push(more);
   }
   listBody.replaceChildren(...out);
+}
+
+// lostSection lists the restrictions the store lost, which hide nobody
+// until each is placed again.
+function lostSection(items) {
+  const t = el("table");
+  const head = el("tr");
+  for (const h of ["Reason", "Up to", "Restricted", ""]) head.append(el("th", h));
+  const thead = el("thead");
+  thead.append(head);
+  const tbody = el("tbody");
+  for (const x of items) {
+    const tr = el("tr");
+    const why = el("td", x.reason);
+    why.append(el("div", x.pseudonym, { class: "k-meta" }));
+    const by = el("td", when(x.created));
+    by.append(el("div", x.createdBy, { class: "k-meta" }));
+    const act = el("td");
+    const b = el("button", "Place again", { type: "button", class: "secondary k-small" });
+    b.addEventListener("click", () => openPlace(x));
+    act.append(b);
+    tr.append(why, el("td", when(x.cutoff)), by, act);
+    tbody.append(tr);
+  }
+  t.append(thead, tbody);
+  return [
+    el("h3", `Lost (${items.length})`),
+    el("p", "These people's events show unmasked. The audit store lost their restrictions. Restore it from a backup, or place each one again. The audit log doesn't name the person, so use the reason to find who it was.", { class: "k-error" }),
+    t,
+  ];
+}
+
+function openPlace(lost) {
+  replacing = lost;
+  const form = placeDialog.querySelector("form");
+  form.reset();
+  placeDialog.querySelector(".k-error").hidden = true;
+  preview.textContent = "";
+  placeAgain.hidden = !lost;
+  if (lost) {
+    placeAgain.textContent = `Replaces the lost restriction "${lost.reason}". Leave the date empty to keep its cutoff, ${when(lost.cutoff)}.`;
+    form.elements.reason.value = lost.reason;
+  }
+  placeDialog.showModal();
 }
 
 function openLift(x) {
@@ -102,6 +144,7 @@ async function showPreview() {
   }
   const q = new URLSearchParams({ subject });
   if (f.cutoff.value) q.set("cutoff", cutoffOf(f.cutoff.value));
+  else if (replacing) q.set("cutoff", replacing.cutoff);
   try {
     const p = await call(`/restrictions/preview?${q}`);
     preview.textContent = `Hides ${p.did} events ${subject} did and ${p.about} done to them or what they owned; they will show as ${p.pseudonym}.`;
@@ -138,6 +181,7 @@ function submitted(dialog, send) {
 submitted(placeDialog, (f) => {
   const body = { subject: f.subject.value.trim(), reason: f.reason.value, confirm: f.confirm.value.trim() };
   if (f.cutoff.value) body.cutoff = cutoffOf(f.cutoff.value);
+  if (replacing) body.replaces = replacing.id;
   return call("/restrictions", { method: "POST", body: JSON.stringify(body) });
 });
 

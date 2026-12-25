@@ -18,7 +18,7 @@ Plugins that aren't listed here keep nothing.
 
 | Plugin | File | Holds | Back up | If lost |
 |---|---|---|---|---|
-| `audit` | `audit.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes: `sqlite3 audit.db ".backup x.db"` | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until you place them again. `RestrictionsKept` turns false |
+| `audit` | `audit.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes: `sqlite3 audit.db ".backup x.db"` | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until you place them again on the Audit page. `RestrictionsKept` turns false |
 | `auth-basic` | `users.json` | Users and their password hashes | Yes | Nobody can sign in with a password |
 | `auth-basic` | `session.key` | Ties each session to the password it signed in with | Key | Everyone signed in with a password signs in again |
 | `auth-guest` | `guest.key` | Signs guest sessions | No | Guest sessions end |

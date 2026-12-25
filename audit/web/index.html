@@ -117,6 +117,7 @@
   <form class="k-form">
     <header><h2>Restrict a person's events</h2></header>
     <p>They appear as a pseudonym in their own events and in events about them, up to the cutoff, here, in searches and in exports. Nothing is deleted. You can't restrict your own events.</p>
+    <p id="audit-restrict-again" class="k-meta" hidden></p>
     <label>Person <kigumi-picker source="{{.Name}}/actor"><input name="subject" required placeholder="user:default/bob" autocomplete="off"></kigumi-picker></label>
     <label>Reason <input name="reason" required maxlength="500" placeholder="DSR-2026-042: erasure request"></label>
     <label>Up to (empty: now) <input type="date" name="cutoff"></label>

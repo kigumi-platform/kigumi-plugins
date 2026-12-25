@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS restrictions (
 	created_by  TEXT NOT NULL,
 	lifted      INTEGER NOT NULL DEFAULT 0,
 	lifted_by   TEXT NOT NULL DEFAULT '',
-	lift_reason TEXT NOT NULL DEFAULT ''
+	lift_reason TEXT NOT NULL DEFAULT '',
+	replaces    TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -115,21 +116,8 @@ CREATE INDEX IF NOT EXISTS events_correlation ON events (correlation) WHERE corr
 
 // migrate adds the columns a store made before lacks.
 func migrate(db *sql.DB) error {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info('events')`)
+	have, err := columnNames(db, "events")
 	if err != nil {
-		return err
-	}
-	have := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
-		}
-		have[name] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, c := range added {
@@ -144,8 +132,31 @@ func migrate(db *sql.DB) error {
 			}
 		}
 	}
-	_, err = db.Exec(addedIndexes)
+	if _, err := db.Exec(addedIndexes); err != nil {
+		return err
+	}
+	if have, err = columnNames(db, "restrictions"); err != nil || have["replaces"] {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE restrictions ADD COLUMN replaces TEXT NOT NULL DEFAULT ''`)
 	return err
+}
+
+func columnNames(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		have[name] = true
+	}
+	return have, rows.Err()
 }
 
 type store struct {

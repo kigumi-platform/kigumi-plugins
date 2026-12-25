@@ -314,6 +314,7 @@ func (s *server) manifest() map[string]any {
 					"cutoff":    str("It covers the person's events up to this time."),
 					"reason":    str("Why, as its placer wrote it, such as the request's ticket."),
 					"events":    map[string]any{"type": "integer", "description": "How many events of the store it covered when placed."},
+					"replaces":  str("The id of the lost restriction it was placed again for."),
 				}}},
 			{"type": s.typeLift(), "class": "config_change", "severity": "high", "activity": "update", "resource": "audit-restriction",
 				"description": "Someone lifted a restriction: the person's events show again.",

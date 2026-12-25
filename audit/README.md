@@ -209,7 +209,7 @@ sqlite3 audit.db ".backup x.db"
 ```
 
 - **Events are also in kigumi's log,** so you can fill the store again. Stop kigumi, delete the cursor `<audit.dir>/<instance>/sinks/audit.json`, and start kigumi. While it runs, it writes the cursor again. The legal holds come back with the next batch.
-- **Restrictions are only here,** and so is the key their pseudonyms are made with. Without a backup, a lost store shows restricted people again. The health condition `RestrictionsKept` then turns false. Restore a backup, or place the restrictions again. Placing them hides the people again, but the condition stays false until the old restriction events leave the store.
+- **Restrictions are only here,** and so is the key their pseudonyms are made with. Without a backup, a lost store shows restricted people again. The health condition `RestrictionsKept` then turns false. Restore a backup, or place them again: **Restrictions** lists each lost one with **Place again**. The log doesn't name the person, so the reason must tell you who it was. Once all are placed again, the condition turns true within a minute.
 
 See [Backup](../guides/backup.md) for all plugins.
 

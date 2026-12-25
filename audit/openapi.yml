@@ -266,9 +266,16 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [items]
+                required: [items, lost]
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Restriction" } }
+                  lost:
+                    type: array
+                    description: >
+                      Restrictions the audit trail records and the store
+                      lost, newest first: they hide nobody now. Restore the
+                      store, or place each again with replaces.
+                    items: { $ref: "#/components/schemas/LostRestriction" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
@@ -296,6 +303,7 @@ paths:
                 reason: { type: string, maxLength: 500, description: "Why, such as the request's ticket." }
                 cutoff: { type: string, description: "RFC 3339, or a date, the end of which it is." }
                 confirm: { type: string, description: The subject again. }
+                replaces: { type: string, description: "The id of a lost restriction (see lost in the list) this one is placed again for. Its cutoff is the default then. 409 not_lost when it is not lost." }
       responses:
         "201":
           description: The restriction.
@@ -439,6 +447,18 @@ components:
         lifted: { type: string, format: date-time }
         liftedBy: { type: string }
         liftReason: { type: string }
+        replaces: { type: string, description: The lost restriction this one was placed again for. }
+    LostRestriction:
+      type: object
+      additionalProperties: false
+      required: [id, pseudonym, cutoff, reason, created, createdBy]
+      properties:
+        id: { type: string }
+        pseudonym: { type: string, description: "The person's pseudonym then. The store's key for pseudonyms was lost with it, so they get another now." }
+        cutoff: { type: string, format: date-time }
+        reason: { type: string, description: "Why it was placed, such as the request's ticket, which tells who it was for." }
+        created: { type: string, format: date-time }
+        createdBy: { type: string }
     RetentionRule:
       type: object
       additionalProperties: false
