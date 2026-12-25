@@ -11,7 +11,7 @@ import (
 
 // Query-string form of a match, for the catalog's list and the pickers:
 // the singular name of each list field (kind, type, lifecycle, tier,
-// namespace, name, tag, owner, system, environment), where a comma
+// namespace, name, tag, owner, system, environment, within), where a comma
 // separates values of which any may hold and the parameter may be
 // repeated to add more; label=key=pattern, annotation=key=pattern and
 // field=path=pattern, repeated for each pair; relation=type:target,

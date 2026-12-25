@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -95,11 +96,7 @@ func TestPickerList(t *testing.T) {
 	}
 	// Every parameter the selector's query form has is declared, with
 	// multiple where a comma separates values.
-	full := entitymatch.Match{Kinds: []string{"a"}, Types: []string{"a"}, Lifecycles: []string{"a"}, Tiers: []string{"production"},
-		Namespaces: []string{"a"}, Names: []string{"a"}, Tags: []string{"a"}, Labels: map[string]string{"a": "b"},
-		Annotations: map[string]string{"a": "b"}, Owners: []string{"a"}, Systems: []string{"a"}, Environments: []string{"a"},
-		Relations: []entitymatch.RelationMatch{{Type: "a", Targets: []string{"b"}}}, Fields: map[string]string{"spec.a": "b"},
-		Problems: "none", GroupDepth: 1}
+	full := fullSelector(t)
 	for name := range full.Params() {
 		if _, ok := declared[name]; !ok {
 			t.Errorf("the picker does not declare %s, which the selector's query form has", name)
@@ -108,7 +105,7 @@ func TestPickerList(t *testing.T) {
 	if len(declared) != len(full.Params()) {
 		t.Errorf("declared %v, the selector's query form has %v", declared, full.Params())
 	}
-	for _, name := range []string{"kind", "owner", "tag", "relation"} {
+	for _, name := range []string{"kind", "owner", "tag", "within", "relation"} {
 		if !declared[name] {
 			t.Errorf("%s should be multiple", name)
 		}
@@ -131,6 +128,8 @@ func TestPickerList(t *testing.T) {
 			v = "hasMember:user:default/a"
 		case "tier":
 			v = "production"
+		case "within":
+			v = "domain:a"
 		case "problems":
 			v = "none"
 		case "group-depth":
@@ -410,6 +409,67 @@ func TestPickerErrors(t *testing.T) {
 	f.status = 503
 	if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?q=a"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("permissions down: %d", rec.Code)
+	}
+}
+
+// fullSelector is a selector with every field set, so that a field added to
+// it reaches the tests that need them all.
+func fullSelector(t *testing.T) entitymatch.Match {
+	t.Helper()
+	var m entitymatch.Match
+	v := reflect.ValueOf(&m).Elem()
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Interface().(type) {
+		case []string:
+			f.Set(reflect.ValueOf([]string{"a"}))
+		case map[string]string:
+			f.Set(reflect.ValueOf(map[string]string{"a": "b"}))
+		case []entitymatch.RelationMatch:
+			f.Set(reflect.ValueOf([]entitymatch.RelationMatch{{Type: "a", Targets: []string{"b"}}}))
+		case int:
+			f.SetInt(1)
+		case string:
+			f.SetString("a")
+		case []entitymatch.Match: // not has no query form
+		default:
+			t.Fatalf("a selector field of a new type: %s", v.Type().Field(i).Name)
+		}
+	}
+	return m
+}
+
+// within narrows the picker to what is inside a ref, but offers nothing
+// inside one the user may not read.
+func TestPickerWithin(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: shop}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: cart}
+spec: {system: shop}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: outside}
+`, "")
+	for _, within := range []string{"domain:commerce", "system:shop"} {
+		if code, items := suggest(t, s, "?kind=component&within="+within, "a.b.c"); code != 200 || values(items) != "component:default/cart" {
+			t.Errorf("within %s: %d %q", within, code, values(items))
+		}
+	}
+	if code, _ := suggest(t, s, "?within=commerce", "a.b.c"); code != 400 {
+		t.Errorf("within a ref without its kind: %d", code)
+	}
+	f.deny = denyRefs("system:default/shop")
+	if code, items := suggest(t, s, "?kind=component&within=system:shop", "a.b.c"); code != 200 || len(items) != 0 {
+		t.Errorf("within a system they may not read: %d %q", code, values(items))
 	}
 }
 

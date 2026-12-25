@@ -54,6 +54,7 @@ var entityPickerParams = []struct {
 	{"owner", "Owner refs, such as group:default/team-a, or me or my-groups", true},
 	{"system", "Refs of the systems the entity is directly part of", true},
 	{"environment", "Refs of the environments the entity is in", true},
+	{"within", "Refs, with their kind, of what the entity is inside at any depth, such as domain:commerce", true},
 	{"label", "A label as key=pattern; repeat for more, all must match", false},
 	{"annotation", "An annotation as key=pattern; repeat for more, all must match", false},
 	{"field", "A metadata or spec field as path=pattern, such as spec.region=eu-*; repeat for more", false},
