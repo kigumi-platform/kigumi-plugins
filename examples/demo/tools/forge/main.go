@@ -426,10 +426,21 @@ func (f *forge) openPull(w http.ResponseWriter, req *http.Request) {
 		r.order = append(r.order, in.Source)
 	}
 	r.branches[in.Source], r.files[head], r.when[head] = head, in.Files, time.Now().UTC()
-	p := &pull{Number: len(r.pulls) + 1, Title: in.Title, State: "open", Draft: in.Draft, Source: in.Source, Target: in.Target,
-		Author: in.Author, Files: in.Files, SHA: head, UpdatedAt: time.Now().UTC()}
-	r.pulls = append(r.pulls, p)
-	body := map[string]any{"action": "opened", "number": p.Number, "pull_request": f.pullJSON(in.Repo, p),
+	// As GitHub does: a push to the branch of an open pull request updates it.
+	action := "opened"
+	var p *pull
+	for _, open := range r.pulls {
+		if open.State == "open" && open.Source == in.Source && open.Target == in.Target {
+			p, action = open, "synchronize"
+			p.Files, p.SHA, p.UpdatedAt = in.Files, head, time.Now().UTC()
+		}
+	}
+	if p == nil {
+		p = &pull{Number: len(r.pulls) + 1, Title: in.Title, State: "open", Draft: in.Draft, Source: in.Source, Target: in.Target,
+			Author: in.Author, Files: in.Files, SHA: head, UpdatedAt: time.Now().UTC()}
+		r.pulls = append(r.pulls, p)
+	}
+	body := map[string]any{"action": action, "number": p.Number, "pull_request": f.pullJSON(in.Repo, p),
 		"repository": f.repoJSON(in.Repo, r), "sender": map[string]any{"login": in.Author, "id": 2}}
 	f.mu.Unlock()
 	f.sendGit(w, "pull_request", body, map[string]any{"number": p.Number, "sha": head})

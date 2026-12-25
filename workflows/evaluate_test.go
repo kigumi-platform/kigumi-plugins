@@ -132,7 +132,9 @@ type trigWorld struct {
 	startCodes   []int // the engine's answers to starts, in turn; then 201
 	starts       []map[string]any
 	startedAs    []string
-	runStatus    map[string]string // by run id; running when not set
+	runStatus    map[string]string // by run id; newStatus when not set
+	newStatus    string            // running when not set
+	seenThrough  []string          // the entity of each run read or acted on
 	runList      []map[string]any  // the engine's newest runs, newest first
 	engineDown   bool
 	pageMost     int    // the most delivery events of a page that isn't too large; 0 is any
@@ -296,6 +298,19 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`{"error": {"code": "conflict", "message": "can't"}}`))
 			return
 		}
+		// As workflow.v1 says: the entity is in the body, stop is for a run
+		// that runs, cancel for a queued one.
+		var b struct{ Entity, Action string }
+		json.NewDecoder(r.Body).Decode(&b)
+		if b.Entity == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if want := map[string]string{"running": "stop", "queued": "cancel"}[cmp.Or(tw.runStatus[run], tw.newStatus, "running")]; b.Action != want {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		tw.seenThrough = append(tw.seenThrough, b.Entity)
 		tw.cancelled = append(tw.cancelled, run)
 		w.Write([]byte(`{}`))
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/"):
@@ -304,6 +319,11 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound) // the id asked for, not the run's
 			return
 		}
+		if r.URL.Query().Get("entity") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		tw.seenThrough = append(tw.seenThrough, r.URL.Query().Get("entity"))
 		fmt.Fprintf(w, `{"id": %q, "status": %q}`, run, cmp.Or(tw.runStatus[run], "running"))
 	case r.URL.Path == "/_kigumi/cap/scm.v1/repositories/default/acme/statuses":
 		var b map[string]any
@@ -704,6 +724,37 @@ func TestTriggerCancelPrevious(t *testing.T) {
 		if len(tw.starts) != c.starts || len(tw.cancelled) != c.cancelled {
 			t.Errorf("%s %d: %d started, cancelled %v", c.policy, c.cancelCode, len(tw.starts), tw.cancelled)
 		}
+	}
+}
+
+// A run its engine still has in its queue is cancelled, not stopped.
+func TestTriggerCancelPreviousQueued(t *testing.T) {
+	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"concurrency": {"policy": "cancelPrevious"}, "with":`, 1))
+	tw.newStatus = "queued"
+	tw.ev.setCursor(tw.ev.scm, "0")
+	tw.push(eventPush, mainPush)
+	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
+	tw.ev.catchUp(context.Background())
+	if len(tw.starts) != 2 || len(tw.cancelled) != 1 {
+		t.Errorf("%d started, cancelled %v", len(tw.starts), tw.cancelled)
+	}
+}
+
+// A run for no entity is read and stopped through its Workflow, so its end
+// is seen and its key is freed.
+func TestTriggerRunWithoutEntity(t *testing.T) {
+	ctx := context.Background()
+	tw := newTrigWorld(t, buildOnMain)
+	a := activeRun{ID: "dag~1", Engine: "workflow-dagu", Workflow: "workflow:default/build", Account: "serviceaccount:default/ci", Key: "k", Started: tw.s.now()}
+	if !tw.ev.stopRun(ctx, a, "tok") {
+		t.Error("not stopped")
+	}
+	tw.runStatus["dag~1"] = "succeeded"
+	if status, code := tw.ev.runStatus(ctx, a, "tok"); status != "succeeded" || code != http.StatusOK {
+		t.Errorf("status %q, %d", status, code)
+	}
+	if want := []string{"workflow:default/build", "workflow:default/build"}; !slices.Equal(tw.seenThrough, want) {
+		t.Errorf("seen through %v, want %v", tw.seenThrough, want)
 	}
 }
 

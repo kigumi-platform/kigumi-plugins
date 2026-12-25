@@ -292,7 +292,7 @@ func (e *evaluator) place(ctx context.Context, key string, q queuedRun, token st
 	if prev != nil && q.Policy == policyCancel {
 		p := *prev
 		e.mu.Unlock()
-		if e.cancelRun(ctx, p, token) {
+		if e.stopRun(ctx, p, token) {
 			q.Decision.Message = "Stopped run " + p.ID + ", which an older change started"
 			e.mu.Lock()
 			prev = nil
@@ -548,19 +548,27 @@ func refParts(ref string) (string, string) {
 	return ns, name
 }
 
-// cancelRun stops a run as the account, reporting whether it did.
-func (e *evaluator) cancelRun(ctx context.Context, a activeRun, token string) bool {
-	b, _ := json.Marshal(map[string]any{"action": workflowruns.ActionCancel})
+// through is the ref a run is seen through at its engine: the entity it is
+// for, or the Workflow when it is for none.
+func (a activeRun) through() string { return cmp.Or(a.Entity, a.Workflow) }
+
+// stopRun ends a run as the account, reporting whether it did: stop for one
+// that runs, cancel for one its engine still has in its queue.
+func (e *evaluator) stopRun(ctx context.Context, a activeRun, token string) bool {
 	path := "/_kigumi/cap/workflow.v1@" + a.Engine + "/runs/" + url.PathEscape(a.ID) + "/actions"
-	if a.Entity != "" {
-		path += "?" + url.Values{"entity": {a.Entity}}.Encode()
+	for _, action := range []string{workflowruns.ActionStop, workflowruns.ActionCancel} {
+		b, _ := json.Marshal(map[string]any{"entity": a.through(), "action": action})
+		code, body, err := e.s.coreCall(ctx, http.MethodPost, token, path, b)
+		if err == nil && code >= 200 && code <= 299 {
+			return true
+		}
+		slog.InfoContext(ctx, "cannot stop a trigger's older run", "run", a.ID, "action", action, "status", code, "err", err, "answer", errorMessage(body))
+		// 409 is a state the action isn't for, 422 an action the engine lacks.
+		if err != nil || code != http.StatusConflict && code != http.StatusUnprocessableEntity {
+			return false
+		}
 	}
-	code, body, err := e.s.coreCall(ctx, http.MethodPost, token, path, b)
-	if err != nil || code < 200 || code > 299 {
-		slog.InfoContext(ctx, "cannot stop a trigger's older run; the newer waits", "run", a.ID, "status", code, "err", err, "answer", errorMessage(body))
-		return false
-	}
-	return true
+	return false
 }
 
 // sweep reads each run being followed, as its account; one that ended
@@ -601,10 +609,7 @@ func (e *evaluator) sweep(ctx context.Context) {
 
 // runStatus is a run's status as its engine answers it, "" when it cannot.
 func (e *evaluator) runStatus(ctx context.Context, a activeRun, token string) (string, int) {
-	path := "/_kigumi/cap/workflow.v1@" + a.Engine + "/runs/" + url.PathEscape(a.ID)
-	if a.Entity != "" {
-		path += "?" + url.Values{"entity": {a.Entity}}.Encode()
-	}
+	path := "/_kigumi/cap/workflow.v1@" + a.Engine + "/runs/" + url.PathEscape(a.ID) + "?" + url.Values{"entity": {a.through()}}.Encode()
 	code, body, err := e.s.coreCall(ctx, http.MethodGet, token, path, nil)
 	if err != nil || code != http.StatusOK {
 		return "", code

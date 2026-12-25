@@ -2728,17 +2728,42 @@ func triggers(alice, bob *user) {
 		if d := decided("build-service", func(d decision) bool { return d.Sha == prSHA && d.Trigger == "check-pull-requests" }); d == nil || d.Result != "started" {
 			failed(fmt.Sprintf("a pull request: %+v, want its check started", d))
 		}
-		reported := false
-		for deadline := time.Now().Add(30 * time.Second); !reported && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-			if resp, err := forge.Get("https://127.0.0.1:8097/-/statuses"); err == nil {
+		// got waits for one of the commits to have the status.
+		got := func(status string, shas ...any) bool {
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+				resp, err := forge.Get("https://127.0.0.1:8097/-/statuses")
+				if err != nil {
+					continue
+				}
 				var sts []string
 				json.NewDecoder(resp.Body).Decode(&sts)
 				resp.Body.Close()
-				reported = slices.Contains(sts, "acme/platform@"+prSHA+" kigumi/build: success The run succeeded")
+				for _, sha := range shas {
+					if slices.Contains(sts, fmt.Sprintf("acme/platform@%v kigumi/build: %s", sha, status)) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if !got("success The run succeeded", prSHA) {
+			failed("the pull request's commit got no kigumi/build success from its run")
+		}
+		// Pushed to again and again, the check of a commit no longer the
+		// newest is stopped (concurrency: cancelPrevious).
+		var shas []any
+		for i := range 3 {
+			if out := send("pull", map[string]any{"source": "smoke-retry-" + run, "title": title, "files": []string{fmt.Sprintf("services/receipts/retry%d.go", i)}, "author": "carol"}); out != nil {
+				shas = append(shas, out["sha"])
 			}
 		}
-		if !reported {
-			failed("the pull request's commit got no kigumi/build success from its run")
+		if len(shas) == 3 {
+			if !got("error The run was stopped", shas[:2]...) {
+				failed("a newer commit of the pull request didn't stop the older one's check")
+			}
+			if !got("success The run succeeded", shas[2]) {
+				failed("the pull request's newest commit got no kigumi/build success")
+			}
 		}
 	}
 
