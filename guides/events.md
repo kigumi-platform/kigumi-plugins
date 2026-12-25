@@ -89,11 +89,32 @@ spec:
             - {src: {dependencyName: deploy, contextKey: id}, dest: id}
             - {src: {dependencyName: deploy, dataKey: body.app}, dest: service}
             - {src: {dependencyName: deploy, dataKey: body.environment}, dest: env}
+      atLeastOnce: true                            # without it, Argo Events never tries again
       retryStrategy: {steps: 5, duration: 10s, factor: 2}
       policy: {status: {allow: [200, 202, 204]}}   # retry any other answer
 ```
 
-The IncomingWebhook checks the token with `verify: {type: token, token: {secret: argo-hook, header: X-Argo-Token}}`, and maps `body.id`, `body.service` and `body.env`.
+The IncomingWebhook checks the token and maps what the Sensor sent:
+
+```yaml
+apiVersion: events.kigumi/v1
+kind: IncomingWebhook
+metadata: {name: argo}
+spec:
+  owner: dev
+  serviceAccount: dev-ci
+  verify:
+    type: token
+    token: {secret: argo-hook, header: X-Argo-Token}
+  mappings:
+    - type: service.deployed
+      id: body.id
+      entity: "'component:default/' + body.service"
+      fields:
+        environment: body.env
+```
+
+The `id` is Argo Events' own, so a request it sends twice is one event.
 
 ## Start a workflow
 

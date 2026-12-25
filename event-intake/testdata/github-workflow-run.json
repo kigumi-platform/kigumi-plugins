@@ -1,0 +1,14 @@
+{
+  "action": "completed",
+  "repository": {
+    "name": "octo-repo",
+    "full_name": "octo-org/octo-repo"
+  },
+  "workflow_run": {
+    "id": 289782451,
+    "name": "CI",
+    "conclusion": "success",
+    "html_url": "https://github.com/octo-org/octo-repo/actions/runs/289782451",
+    "head_sha": "3484a3fb816e0859fd6e1cea078d76385ff50625"
+  }
+}

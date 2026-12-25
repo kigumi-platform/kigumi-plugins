@@ -5,6 +5,7 @@ go 1.27
 require (
 	cel.dev/cel-go v0.33.2
 	github.com/prometheus/client_golang v1.25.0
+	go.yaml.in/yaml/v3 v3.0.5
 	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
 	kigumi.sadman.xyz/kigumi/spec v0.0.0
 )
@@ -33,7 +34,6 @@ require (
 	go.opentelemetry.io/otel/sdk v1.46.0 // indirect
 	go.opentelemetry.io/otel/trace v1.46.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20240823005443-9b4947da3948 // indirect
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
