@@ -35,9 +35,9 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
 | `notify-webhook` | `events/` | Each event subscription's queue, deliveries and dead letters, and how far it has read kigumi's events | Yes | Waiting events and dead letters are gone; each subscription is sent a resync |
 | `registry` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Pushes taken and not yet published start no runs |
-| `registry` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
+| `registry` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |
-| `scm` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
+| `scm` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `workflows` | `scm-cursor-since`, `registry-cursor-since`, `cdevents-cursor-since` | Since when each plugin's events start runs | No | Set anew when its cursor is lost too |
 | `workflows` | `trigger-state.json` | The runs Workflow triggers follow, the runs, events and approvals that wait | Yes | What waited starts no runs; pull requests from forks have to be updated to ask again |
 | `workflows` | `scm-cursor` | How far the scm plugin's events were read | Yes | Changes heard while it was lost start no runs; it begins after the newest |

@@ -204,7 +204,7 @@ func (r *received) flush() {
 		return
 	}
 	for ref := range r.dirty {
-		if err := writeFileAtomic(r.path(ref), r.by[ref]); err != nil {
+		if err := writeJSONFile(r.path(ref), r.by[ref]); err != nil {
 			slog.Error("cannot keep an incoming webhook's records", "webhook", ref, "err", err)
 			continue
 		}
@@ -383,4 +383,18 @@ func (s *server) reportHooks(ctx context.Context, all []*hookEntity) {
 	for _, ref := range gone {
 		s.status.Clear(ref)
 	}
+}
+
+// writeJSONFile writes v to path through a temporary file, so a crash
+// leaves the old or the new.
+func writeJSONFile(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

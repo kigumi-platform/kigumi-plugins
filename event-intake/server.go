@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -43,10 +44,6 @@ const (
 	defaultEventsPerMinute = 600
 	maxConfigBytes         = 1 << 20
 	defaultMaxKeptBytes    = 256 << 20
-	// publishBatch and publishBytes are how many events, of about how many
-	// bytes, go to core at once: core takes 500, of 1 MiB.
-	publishBatch = 500
-	publishBytes = 512 << 10
 )
 
 // auditSend is cdevents.v1's audit type for events sent.
@@ -127,7 +124,7 @@ type server struct {
 	// tests.
 	verify func(ctx context.Context, token string) (identity.Identity, error)
 
-	log    *eventLog
+	log    *eventlog.Log
 	wake   chan struct{}
 	limits *limiter
 
@@ -149,6 +146,8 @@ type server struct {
 		hooks     *prometheus.CounterVec
 	}
 
+	bg sync.WaitGroup // what run started; it ends with run's ctx
+
 	mu  sync.Mutex
 	cfg *config // nil until configured
 }
@@ -168,7 +167,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.received = newReceived(filepath.Join(dataDir, "received"))
 	s.assume = serviceaccount.NewAssumer(core, token, nil).Assume
 	var err error
-	if s.log, err = openEventLog(filepath.Join(dataDir, "events.jsonl"), func() time.Time { return s.now() }); err != nil {
+	if s.log, err = eventlog.Open(filepath.Join(dataDir, "events.jsonl"), keepFor, func() time.Time { return s.now() }); err != nil {
 		return nil, err
 	}
 	s.api = http.NewServeMux()
@@ -196,8 +195,8 @@ func (s *server) initMetrics() {
 	s.m.published = r.Counter("events_published_total", "Events core took from the plugin, by type.", "type")
 	s.m.skipped = r.Counter("events_skipped_total", "Events core refused, which are kept for listEvents but not published, by type.", "type")
 	s.m.hooks = r.Counter("webhook_requests_total", "Requests to incoming webhooks, by result: taken, filtered, refused, map_failed, forbidden or unavailable.", "result")
-	r.GaugeFunc("publish_backlog", "Events taken and not yet published to core.", func() float64 { return float64(s.log.backlog()) })
-	r.GaugeFunc("kept_bytes", "About how many bytes the events kept take, of maxKeptBytes.", func() float64 { return float64(s.log.kept()) })
+	r.GaugeFunc("publish_backlog", "Events taken and not yet published to core.", func() float64 { return float64(s.log.Backlog()) })
+	r.GaugeFunc("kept_bytes", "About how many bytes the events kept take, of maxKeptBytes.", func() float64 { return float64(s.log.Bytes()) })
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }
 
@@ -331,12 +330,12 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, c *config, from 
 	if err != nil {
 		var retry *errRetry
 		switch {
-		case errors.Is(err, errSenderFull):
+		case errors.Is(err, eventlog.ErrSenderFull):
 			slog.WarnContext(r.Context(), "a sender's events take a quarter of maxKeptBytes; refusing more", "sender", from.sub)
 			w.Header().Set("Retry-After", "600")
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "the events kept from "+from.sub+" in the last day take all the room they may; send fewer or smaller ones")
 			return
-		case errors.Is(err, errFull):
+		case errors.Is(err, eventlog.ErrFull):
 			slog.ErrorContext(r.Context(), "the events kept take all of maxKeptBytes; refusing more")
 			w.Header().Set("Retry-After", "600")
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "there is no room for more events now; try again later")
@@ -373,7 +372,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, c *config, from 
 
 // take checks, matches and keeps items, as from: kept before it answers,
 // so an accepted event is on disk. An error keeps none of them.
-func (s *server) take(ctx context.Context, c *config, from sender, items []item) ([]result, []event, error) {
+func (s *server) take(ctx context.Context, c *config, from sender, items []item) ([]result, []eventlog.Event, error) {
 	now := s.now().UTC()
 	results := make([]result, len(items))
 	types := make([]string, len(items))
@@ -419,7 +418,7 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 			}
 		}
 	}
-	var evs []event
+	var evs []eventlog.Event
 	var at []int // evs' places in items
 	for _, i := range asked {
 		res := &results[i]
@@ -428,22 +427,22 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 		}
 		e := items[i].ev
 		data, err := json.Marshal(e.data(from.sub, from.via))
-		if err != nil || len(data) > maxDataBytes {
-			res.Status, res.Message = statusInvalid, fmt.Sprintf("the event is over %d KiB; send a smaller subject.content", maxDataBytes>>10)
+		if err != nil || len(data) > eventlog.MaxData {
+			res.Status, res.Message = statusInvalid, fmt.Sprintf("the event is over %d KiB; send a smaller subject.content", eventlog.MaxData>>10)
 			continue
 		}
 		// The id is made from when it came too: one sent again after its
 		// first is forgotten is a new event, which subscribers take.
 		key := e.key(from.sub, from.via, res.Entity)
-		evs = append(evs, event{ID: "cde-" + digest(key, now.Format(time.RFC3339Nano)), Type: types[i], Source: s.name, Subject: res.Entity, Time: now, Data: data, key: key, by: from.sub})
+		evs = append(evs, eventlog.Event{ID: "cde-" + digest(key, now.Format(time.RFC3339Nano)), Type: types[i], Source: s.name, Subject: res.Entity, Time: now, Data: data, Key: key, By: from.sub})
 		at = append(at, i)
 	}
 	if len(evs) > 0 {
-		taken, err := s.log.append(evs, c.MaxKeptBytes)
+		taken, err := s.log.Append(evs, eventlog.Limits{Bytes: c.MaxKeptBytes, Each: c.MaxKeptBytes / 4})
 		if err != nil {
 			return nil, nil, err
 		}
-		var accepted []event
+		var accepted []eventlog.Event
 		for j, ok := range taken {
 			if ok {
 				accepted = append(accepted, evs[j])
@@ -452,10 +451,6 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 			}
 		}
 		evs = accepted
-		select {
-		case s.wake <- struct{}{}:
-		default:
-		}
 	}
 	for i := range results {
 		if results[i].Status == "" {
@@ -468,7 +463,7 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 
 // recordSend records a call's events in the audit trail, one event for
 // the call.
-func (s *server) recordSend(r *http.Request, results []result, accepted []event) {
+func (s *server) recordSend(r *http.Request, results []result, accepted []eventlog.Event) {
 	refused := map[string]int{}
 	dups := 0
 	for _, res := range results {
@@ -526,7 +521,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	evs, next, err := s.log.scan(r.URL.Query().Get("cursor"), limit, func(chunk []event) ([]bool, error) {
+	evs, next, err := s.log.List(r.URL.Query().Get("cursor"), limit, func(chunk []eventlog.Event) ([]bool, error) {
 		checks := make([]authz.Check, len(chunk))
 		for i, e := range chunk {
 			checks[i] = authz.Check{Permission: permissions.CDEventsEventRead, Resource: &authz.Resource{Type: "catalog-entity", Ref: e.Subject}}
@@ -534,18 +529,15 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		return s.authz.AllowedBatch(r.Context(), tok, checks)
 	})
 	switch {
-	case errors.Is(err, errGone):
+	case errors.Is(err, eventlog.ErrGone):
 		writeError(w, http.StatusGone, "gone", "the cursor is older than the day of events kept")
 		return
-	case errors.Is(err, errBadCursor):
+	case errors.Is(err, eventlog.ErrBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
 		return
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "permissions can't be checked now; try again")
 		return
-	}
-	if evs == nil {
-		evs = []event{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
 }
@@ -554,71 +546,25 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 
 // run starts the plugin's work: publishing what it took and sending audit.
 func (s *server) run(ctx context.Context) {
-	go s.audit.Run(ctx)
-	go s.publish(ctx)
-	go s.refused.run(ctx, s)
-	go s.received.run(ctx)
+	s.bg.Go(func() { s.audit.Run(ctx) })
+	s.bg.Go(func() { s.publish(ctx) })
+	s.bg.Go(func() { s.refused.run(ctx, s) })
+	s.bg.Go(func() { s.received.run(ctx) })
 }
 
-// publish sends taken events to core in order, and lets go of them only
-// once core took them: a plugin stopped between taking and publishing
-// publishes them when it starts again. Subscribers take each event once,
-// by its id, so one sent twice is one event.
+// publish sends taken events to core until ctx ends.
 func (s *server) publish(ctx context.Context) {
-	backoff := time.Second
-	most := publishBatch
-	for {
-		evs := s.log.unpublished(most, publishBytes)
-		if len(evs) == 0 {
+	s.log.Publish(ctx, s.events, eventlog.PublishOptions{
+		State: func(waits error) {
+			if waits != nil {
+				s.health.Set("Publishing", false, "CoreUnavailable", "events wait to be published: "+waits.Error())
+				return
+			}
 			s.health.Set("Publishing", true, "UpToDate", "")
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.wake:
-			case <-time.After(time.Minute):
-			}
-			continue
-		}
-		out := make([]events.Event, len(evs))
-		for i, e := range evs {
-			t := e.Time
-			out[i] = events.Event{ID: e.ID, Type: e.Type, Subject: e.Subject, Time: &t, Data: e.Data}
-		}
-		err := s.events.Send(ctx, out...)
-		var refused *events.RefusedError
-		switch {
-		case errors.As(err, &refused):
-			// One of them is wrong, by core: it takes all or none, so they
-			// go in halves until the one is alone. Holding that one back
-			// would hold back every event after.
-			if len(evs) > 1 {
-				most = len(evs) / 2
-				continue
-			}
-			slog.Error("core refused an event; it isn't published", "err", err, "event", evs[0].ID, "type", evs[0].Type)
-			s.m.skipped.WithLabelValues(evs[0].Type).Inc()
-			most = publishBatch
-		case err != nil:
-			s.health.Set("Publishing", false, "CoreUnavailable", "events wait to be published: "+err.Error())
-			wait := max(backoff, events.RetryAfter(err))
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-			backoff = min(backoff*2, time.Minute)
-			continue
-		default:
-			for _, e := range evs {
-				s.m.published.WithLabelValues(e.Type).Inc()
-			}
-			most = min(most*2, publishBatch)
-		}
-		backoff = time.Second
-		if err := s.log.markPublished(evs[len(evs)-1].seq); err != nil {
-			slog.Error("can't save how far events are published; some may be published again", "err", err)
-		}
-	}
+		},
+		Published: func(e eventlog.Event) { s.m.published.WithLabelValues(e.Type).Inc() },
+		Skipped:   func(e eventlog.Event) { s.m.skipped.WithLabelValues(e.Type).Inc() },
+	})
 }
 
 // ---- rate limits ----

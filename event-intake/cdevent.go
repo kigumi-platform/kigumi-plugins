@@ -19,12 +19,13 @@ import (
 
 const (
 	maxEvents = 100
-	// maxDataBytes is the most data core takes with an event.
-	maxDataBytes = 16 << 10
 	// The window an event's timestamp must be in: a day back, and a little
 	// ahead, for clocks. Duplicates are told for as long (keepFor).
-	maxAge    = 24 * time.Hour
-	maxAhead  = 5 * time.Minute
+	maxAge   = 24 * time.Hour
+	maxAhead = 5 * time.Minute
+	// keepFor is how long events are kept: none can be sent again once it
+	// is forgotten.
+	keepFor   = maxAge + maxAhead
 	typesBase = "cdevents."
 )
 

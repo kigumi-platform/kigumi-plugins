@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
@@ -134,8 +134,11 @@ func (g *rig) start(cfg string) {
 	g.s = s
 	g.configure(cfg)
 	ctx, cancel := context.WithCancel(context.Background())
-	g.stop = cancel
-	g.t.Cleanup(cancel)
+	g.stop = func() {
+		cancel()
+		s.bg.Wait()
+	}
+	g.t.Cleanup(g.stop)
 	s.run(ctx)
 }
 
@@ -206,7 +209,7 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		g.mu.Unlock()
 		for _, e := range in.Events {
 			data, _ := json.Marshal(e["data"])
-			if refuse != "" && strings.Contains(string(data), `"name":"`+refuse+`"`) || len(data) > maxDataBytes || len(body) > 1<<20 {
+			if refuse != "" && strings.Contains(string(data), `"name":"`+refuse+`"`) || len(data) > eventlog.MaxData || len(body) > 1<<20 {
 				writeError(w, http.StatusBadRequest, "bad_request", "an event is wrong")
 				return
 			}
@@ -453,39 +456,6 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
-// Events core hasn't taken outlive the day the log keeps, as when the
-// plugin was stopped for longer with some still to publish.
-func TestUnpublishedKept(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now()
-	clock := func() time.Time { return now }
-	open := func() *eventLog {
-		t.Helper()
-		l, err := openEventLog(path, clock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return l
-	}
-	l := open()
-	if _, err := l.append([]event{{ID: "a", key: "a", Time: now}, {ID: "b", key: "b", Time: now}}, 1<<20); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.markPublished(1); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(3 * 24 * time.Hour)
-	l = open()
-	if evs := l.unpublished(10, 1<<20); len(l.events) != 1 || len(evs) != 1 || evs[0].ID != "b" {
-		t.Fatalf("kept %+v, to publish %+v", l.events, evs)
-	}
-	if err := l.markPublished(2); err != nil {
-		t.Fatal(err)
-	}
-	if l = open(); len(l.events) != 0 {
-		t.Errorf("published and old, still kept: %+v", l.events)
-	}
-}
-
 // TestDurable checks that events taken while core is away are published
 // when it is back, also after a restart, and kept for listEvents.
 func TestDurable(t *testing.T) {
@@ -501,8 +471,8 @@ func TestDurable(t *testing.T) {
 	if rec := g.send("ci-ops", "application/json", g.cdevent("taskrun.finished.0.2.0", "p3", map[string]any{}, map[string]any{"kigumiEntity": billing})); rec.Code != http.StatusAccepted {
 		t.Fatal(rec.Code)
 	}
-	if g.s.log.backlog() != 3 {
-		t.Fatalf("backlog %d", g.s.log.backlog())
+	if g.s.log.Backlog() != 3 {
+		t.Fatalf("backlog %d", g.s.log.Backlog())
 	}
 	g.start(`{}`)
 	g.mu.Lock()

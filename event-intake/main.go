@@ -70,7 +70,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		slog.Warn("cannot send spans; going on without", "err", err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		shutdownTracing(ctx)
 	}()
@@ -147,9 +147,18 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return hs.Shutdown(shutdown)
+	err = hs.Shutdown(shutdown)
+	// What is being written is finished, within the time core gives.
+	ended := make(chan struct{})
+	go func() { s.bg.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-shutdown.Done():
+		slog.Warn("stopping before everything was written; what is left goes on at the next start")
+	}
+	return err
 }
 
 // writeManifest prints the manifest with --manifest, so tools such as

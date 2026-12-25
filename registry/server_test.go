@@ -39,6 +39,11 @@ type rig struct {
 	s    *server
 	dir  string
 	core *httptest.Server
+	data string // the data directory
+	stop context.CancelFunc
+	cfg  string
+
+	coreDown, partial bool // core takes no events; the catalog has not read every source
 
 	mu       sync.Mutex
 	events   []map[string]any
@@ -66,20 +71,39 @@ func newRig(t *testing.T) *rig {
 	g.core = httptest.NewServer(contracts.Core(http.HandlerFunc(g.fakeCore)))
 	t.Cleanup(g.core.Close)
 	g.dir = secretsDir(t, map[string]string{"harbor": "harbor-secret", "hub": "hub-secret"})
-	s, err := newServer(testToken, g.core.URL, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.s = s
-	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [
+	g.data = t.TempDir()
+	g.cfg = fmt.Sprintf(`{"secretsDir": %q, "registries": [
 		{"id": "harbor", "type": "harbor", "host": "harbor.example.com", "webhookSecret": "harbor"},
 		{"id": "hub", "type": "dockerhub", "webhookSecret": "hub"},
-		{"id": "quay", "type": "quay"}]}`, g.dir))
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	s.run(ctx)
+		{"id": "quay", "type": "quay"}]}`, g.dir)
+	g.start()
 	return g
 }
+
+// start starts the plugin on the rig's data directory, stopping the one
+// that runs.
+func (g *rig) start() {
+	g.t.Helper()
+	if g.stop != nil {
+		g.stop()
+	}
+	s, err := newServer(testToken, g.core.URL, g.data)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.s = s
+	g.configure(g.cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.stop = func() {
+		cancel()
+		s.bg.Wait()
+	}
+	g.t.Cleanup(g.stop)
+	s.run(ctx)
+}
+
+// set changes the fakes.
+func (g *rig) set(f func()) { g.mu.Lock(); defer g.mu.Unlock(); f() }
 
 func (g *rig) configure(cfg string) {
 	g.t.Helper()
@@ -113,6 +137,7 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		}
 		json.Unmarshal(body, &in)
 		ans := map[string]any{"identity": "", "repositories": []any{}, "entities": []any{}, "complete": true}
+		g.set(func() { ans["complete"] = !g.partial })
 		if in.URL == harborURL || in.URL == "oci://quay.io/acme/api" || in.URL == "oci://docker.io/acme/api" {
 			ans["identity"] = strings.TrimPrefix(in.URL, "oci://")
 			ans["repositories"] = []any{g.repository(in.URL)}
@@ -124,6 +149,11 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		}
 		json.Unmarshal(body, &in)
 		g.mu.Lock()
+		if g.coreDown {
+			g.mu.Unlock()
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		g.events = append(g.events, in.Events...)
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
@@ -201,7 +231,7 @@ func (g *rig) waitEvents(n int) []map[string]any {
 func (g *rig) settle() {
 	g.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for g.s.spool.depth() > 0 {
+	for g.s.spool.Depth() > 0 {
 		if time.Now().After(deadline) {
 			g.t.Fatal("spool never emptied")
 		}

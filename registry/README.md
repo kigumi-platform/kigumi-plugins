@@ -217,6 +217,7 @@ Without it, every push is dropped as `no_repository`.
 | `entityTab.match` | | The entities that get it. |
 | `secretsDir` | none | The directory of the secrets registries name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a registry names a secret. |
 | `maxBodyBytes` | `1048576` | The largest webhook taken, in bytes, from 64 KiB to 10 MiB. A larger one is answered `413`. |
+| `maxKeptBytes` | `268435456` | About how many bytes the last day's events can take, from 16 MiB to 16 GiB. They are kept in memory, and take up to about twice that on disk. Past it, the oldest published ones are dropped early. |
 | `spool` | | Webhooks taken and not yet made into events, kept on disk. |
 | `spool.maxItems` | `10000` | How many it keeps, from 100 to 1000000. Past it, registries are answered `503` with `Retry-After`. |
 | `registries` | none | The registries, up to 50. |
@@ -240,9 +241,8 @@ Without it, every push is dropped as `no_repository`.
 
 The plugin keeps, in its data directory:
 
-- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the registry is answered, so a restart loses none.
-- `seen.json`: deliveries and pushes of the last day, to tell one sent again.
-- `events.jsonl`: the events of the last day, for `listEvents`.
+- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the registry is answered, so a restart loses none. Each registry's are worked on apart, so a slow one holds up no other, and a repository's stay in order.
+- `events.jsonl`: the events of the last day, for `listEvents` and to tell a webhook sent again, and older ones core has yet to take. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
 
 See [the backup guide](../guides/backup.md).
 
@@ -253,10 +253,13 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `registry_webhooks_total` | counter | `registry`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `bad_request`, `unavailable`, or why one was refused: `bad_secret`, `bad_address` or `no_secret` |
-| `registry_events_total` | counter | `registry` | Push events published |
+| `registry_events_total` | counter | `registry` | Push events core took |
+| `registry_events_skipped_total` | counter | `type` | Events core refused, by type. They are kept for `listEvents` but not published; the log has why |
 | `registry_pushes_dropped_total` | counter | `registry`, `reason` | Pushes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
 | `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `read`), `failed` or `unreachable` |
 | `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
+| `registry_publish_backlog` | gauge | | Events made and not yet published to core. A backlog that grows means core can't take them |
+| `registry_kept_bytes` | gauge | | About how many bytes the events kept take, of `maxKeptBytes` |
 
 ## Development
 

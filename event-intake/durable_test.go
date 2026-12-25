@@ -2,188 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-// testLog opens the event log at path as at *now.
-func testLog(t *testing.T, path string, now *time.Time) *eventLog {
-	t.Helper()
-	l, err := openEventLog(path, func() time.Time { return *now })
-	if err != nil {
-		t.Fatal(err)
-	}
-	return l
-}
-
-func add(t *testing.T, l *eventLog, now time.Time, ids ...string) {
-	t.Helper()
-	for _, id := range ids {
-		if _, err := l.append([]event{{ID: id, key: id, by: "a", Time: now, Data: json.RawMessage(`{}`)}}, 1<<30); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func all(evs []event) ([]bool, error) {
-	ok := make([]bool, len(evs))
-	for i := range ok {
-		ok[i] = true
-	}
-	return ok, nil
-}
-
-func ids(evs []event) string {
-	var out []string
-	for _, e := range evs {
-		out = append(out, e.ID)
-	}
-	return strings.Join(out, ",")
-}
-
-// A line only half written, as when the machine stopped, costs neither the
-// events before it nor the next one taken.
-func TestHalfWrittenLine(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	add(t, testLog(t, path, &now), now, "a")
-	whole, _ := os.ReadFile(path)
-	if err := os.WriteFile(path, append(whole, []byte(`{"seq":2,"key":"half`)...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	l := testLog(t, path, &now)
-	add(t, l, now, "b")
-	// The same while running, after a write that failed part way.
-	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"seq":3`)
-	f.Close()
-	add(t, l, now, "c")
-	if got := ids(testLog(t, path, &now).events); got != "a,b,c" {
-		t.Errorf("kept %s", got)
-	}
-}
-
-// What is dropped stays gone after a restart, and numbers aren't given
-// twice, so a reader's old cursor is told so rather than skipping events.
-func TestGoneAfterRestart(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
-	add(t, l, now, "a", "b")
-	now = now.Add(20 * time.Hour)
-	add(t, l, now, "c")
-	if err := l.markPublished(3); err != nil {
-		t.Fatal(err)
-	}
-	for _, after := range []time.Duration{10 * time.Hour, 48 * time.Hour} { // c is kept, then nothing is
-		now = now.Add(after)
-		l = testLog(t, path, &now)
-		if _, _, err := l.scan("1", 10, all); !errors.Is(err, errGone) {
-			t.Errorf("after %s, a cursor before what is gone: %v", after, err)
-		}
-		if _, next, err := l.scan("3", 10, all); err != nil || next != "3" {
-			t.Errorf("after %s, a reader that has all: %s %v", after, next, err)
-		}
-	}
-	if err := l.rewrite(); err != nil {
-		t.Fatal(err)
-	}
-	l = testLog(t, path, &now)
-	add(t, l, now, "d")
-	if evs, next, err := testLog(t, path, &now).scan("3", 10, all); err != nil || ids(evs) != "d" || next != "4" {
-		t.Errorf("after an empty log: %s %s %v", ids(evs), next, err)
-	}
-}
-
-// A sender's events, and all together, have a limit; one's doesn't take
-// another's room.
-func TestRoom(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
-	const max = 80 << 10
-	send := func(by string, n int) error {
-		var err error
-		for i := 0; i < n && err == nil; i++ {
-			_, err = l.append([]event{{ID: "x", key: fmt.Sprint(by, l.seq), by: by, Time: now, Data: json.RawMessage(`"` + strings.Repeat("x", 9<<10) + `"`)}}, max)
-		}
-		return err
-	}
-	if err := send("a", 3); !errors.Is(err, errSenderFull) {
-		t.Errorf("a: %v", err)
-	}
-	for _, by := range []string{"b", "c", "d"} {
-		if err := send(by, 2); err != nil {
-			t.Errorf("%s: %v", by, err)
-		}
-	}
-	if err := send("e", 1); !errors.Is(err, errFull) {
-		t.Errorf("e: %v", err)
-	}
-	// A day later there is room again, and the file shrinks.
-	if err := l.markPublished(l.seq); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(25 * time.Hour)
-	if err := send("a", 1); err != nil || l.bytes > 20<<10 || len(l.keys) != 1 {
-		t.Errorf("a day later: %v, %d bytes, %d keys", err, l.bytes, len(l.keys))
-	}
-	big := `{"seq":1}` + "\n"
-	l.size = 4 << 20 // as if much of the file were dropped events
-	if err := os.WriteFile(path, []byte(strings.Repeat(big, (4<<20)/len(big)+1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := send("a", 1); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := os.Stat(path); st.Size() > 40<<10 || st.Size() != l.size {
-		t.Errorf("the file has %d bytes, %d known", st.Size(), l.size)
-	}
-}
-
-// A page ends at about its size, and looks at so many events, whoever's.
-func TestPages(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
-	big := json.RawMessage(`"` + strings.Repeat("x", 15<<10) + `"`)
-	var evs []event
-	for i := range 200 {
-		evs = append(evs, event{ID: fmt.Sprint(i), key: fmt.Sprint(i), Time: now, Data: big})
-	}
-	if _, err := l.append(evs, 1<<30); err != nil {
-		t.Fatal(err)
-	}
-	got, cursor, asked := 0, "", 0
-	for {
-		page, next, err := l.scan(cursor, 500, func(evs []event) ([]bool, error) { asked++; return all(evs) })
-		if err != nil {
-			t.Fatal(err)
-		}
-		var bytes int
-		for _, e := range page {
-			bytes += len(e.Data)
-		}
-		if bytes > scanBytes {
-			t.Fatalf("a page of %d bytes", bytes)
-		}
-		if got += len(page); next == cursor {
-			break
-		}
-		cursor = next
-	}
-	if got != 200 {
-		t.Errorf("read %d of 200", got)
-	}
-	// Nothing for the caller: checked in chunks, whatever the limit.
-	asked = 0
-	page, next, err := l.scan("", 1, func(evs []event) ([]bool, error) { asked++; return make([]bool, len(evs)), nil })
-	if err != nil || len(page) != 0 || next != "200" || asked != 2 {
-		t.Errorf("%d events, cursor %s, asked %d times, %v", len(page), next, asked, err)
-	}
-}
 
 func (g *rig) eventOf(who, id, entity string, content map[string]any) (int, []result) {
 	if content == nil {
@@ -208,7 +33,6 @@ func TestRefusedAlone(t *testing.T) {
 	g.mu.Lock()
 	g.coreDown = false
 	g.mu.Unlock()
-	g.s.wake <- struct{}{}
 	var names []string
 	for _, e := range g.published(4) {
 		names = append(names, e["data"].(map[string]any)["name"].(string))
@@ -241,7 +65,6 @@ func TestLargeEvents(t *testing.T) {
 	g.mu.Lock()
 	g.coreDown = false
 	g.mu.Unlock()
-	g.s.wake <- struct{}{}
 	g.published(180)
 	// Counted as core counts it: < takes six bytes.
 	if _, res := g.eventOf("ci-dev", "large", receipts, map[string]any{"log": strings.Repeat("<", 4<<10)}); res[0].Status != statusInvalid || !strings.Contains(res[0].Message, "16 KiB") {

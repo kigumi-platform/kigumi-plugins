@@ -3,8 +3,10 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,12 +29,14 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/spool"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -43,7 +47,14 @@ const (
 	defaultMaxBodyBytes = 10 << 20
 	maxMaxBodyBytes     = 25 << 20
 	defaultSpoolMax     = 10000
-	maxConfigBytes      = 1 << 20
+	// maxEventBytes is the most an event takes; one with files past it
+	// goes without them, so any reader can read a page of events.
+	maxEventBytes       = 1 << 20
+	defaultMaxKeptBytes = 256 << 20
+	// keepFor is how long the plugin keeps the events it made, for telling
+	// a webhook sent again and for subscribers that missed some.
+	keepFor        = 24 * time.Hour
+	maxConfigBytes = 1 << 20
 	// confirmTimeout bounds asking the host about a forwarded change,
 	// before the forwarder is answered.
 	confirmTimeout = 10 * time.Second
@@ -72,12 +83,18 @@ const (
 	auditRefuse  = "scm.webhook.refuse"
 )
 
+// keptHeaders are the headers kept with a delivery, never the signature
+// or a token.
+var keptHeaders = []string{"X-Github-Event", "X-Github-Delivery", "X-Gitlab-Event", "X-Gitlab-Event-Uuid", "X-Gitea-Event", "X-Gitea-Delivery",
+	"X-Event-Key", "X-Request-Uuid", "X-Request-Id", "Content-Type"}
+
 // config is the operator's: the git hosts and where their secrets are.
 type config struct {
 	SecretsDir   string
 	Hosts        map[string]*host
 	MaxBodyBytes int64
 	SpoolMax     int
+	MaxKeptBytes int64
 	// tab is the entities with the Pull requests and Branches tabs; tabs
 	// the extensions answer for a catalog without and with not.
 	tab, entity *entitymatch.Match
@@ -94,6 +111,7 @@ func parseConfig(raw []byte) (*config, error) {
 		SecretsDir   string       `json:"secretsDir"`
 		Hosts        []hostConfig `json:"hosts"`
 		MaxBodyBytes int64        `json:"maxBodyBytes"`
+		MaxKeptBytes int64        `json:"maxKeptBytes"`
 		Spool        struct {
 			MaxItems int `json:"maxItems"`
 		} `json:"spool"`
@@ -105,7 +123,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
-	c := &config{SecretsDir: in.SecretsDir, Hosts: map[string]*host{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems, tab: defaultTab(), entity: defaultEntityTab()}
+	c := &config{SecretsDir: in.SecretsDir, Hosts: map[string]*host{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems, MaxKeptBytes: in.MaxKeptBytes, tab: defaultTab(), entity: defaultEntityTab()}
 	for _, t := range []struct {
 		key  string
 		in   *tabConfig
@@ -130,6 +148,12 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	if c.MaxBodyBytes < 1<<16 || c.MaxBodyBytes > maxMaxBodyBytes {
 		return nil, fmt.Errorf("maxBodyBytes is %d to %d", 1<<16, maxMaxBodyBytes)
+	}
+	if c.MaxKeptBytes == 0 {
+		c.MaxKeptBytes = defaultMaxKeptBytes
+	}
+	if c.MaxKeptBytes < 16<<20 || c.MaxKeptBytes > 16<<30 {
+		return nil, errors.New("maxKeptBytes is 16777216 to 17179869184")
 	}
 	if c.SpoolMax == 0 {
 		c.SpoolMax = defaultSpoolMax
@@ -167,10 +191,8 @@ type server struct {
 	audit   *audit.Recorder
 
 	dataDir string
-	spool   *spool
-	seen    *seen
-	log     *eventLog
-	wake    chan struct{}
+	spool   *spool.Spool
+	log     *eventlog.Log
 	markers atomic.Pointer[[]string]
 	refused *refusals
 	answers answers
@@ -180,16 +202,18 @@ type server struct {
 		webhooks *prometheus.CounterVec
 		events   *prometheus.CounterVec
 		dropped  *prometheus.CounterVec
-		spool    prometheus.Gauge
+		skipped  *prometheus.CounterVec
 		enrich   *prometheus.HistogramVec
 	}
+
+	bg sync.WaitGroup // what run started; it ends with run's ctx
 
 	mu  sync.Mutex
 	cfg *config // nil until configured
 }
 
 func newServer(token, core, dataDir string) (*server, error) {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, dataDir: dataDir, wake: make(chan struct{}, 1)}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, dataDir: dataDir}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
 	s.authz = &authz.Client{Core: core, Token: token}
@@ -197,13 +221,10 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.audit = audit.New(core, token)
 	s.refused = &refusals{counts: map[refusalKey]int{}}
 	var err error
-	if s.spool, err = openSpool(filepath.Join(dataDir, "spool"), defaultSpoolMax); err != nil {
+	if s.spool, err = spool.Open(filepath.Join(dataDir, "spool"), defaultSpoolMax); err != nil {
 		return nil, err
 	}
-	if s.seen, err = openSeen(filepath.Join(dataDir, "seen.json"), s.now); err != nil {
-		return nil, err
-	}
-	if s.log, err = openEventLog(filepath.Join(dataDir, "events.jsonl"), s.now); err != nil {
+	if s.log, err = eventlog.Open(filepath.Join(dataDir, "events.jsonl"), keepFor, func() time.Time { return s.now() }); err != nil {
 		return nil, err
 	}
 	defaults := speccatalog.DefaultSkipMarkers
@@ -227,6 +248,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("/", s.serveUI)
 	s.health.ReadyWhen(health.Configured, "Spool")
 	s.health.Set("Spool", true, "Taking", "")
+	s.health.Set("Publishing", true, "UpToDate", "")
 	return s, nil
 }
 
@@ -234,9 +256,12 @@ func (s *server) initMetrics() {
 	r := metrics.New(defaultPluginName)
 	s.m.reg = r
 	s.m.webhooks = r.Counter("webhooks_total", "Webhooks taken or refused, by host, source (direct or forwarded) and result: accepted, duplicate, ignored or a reason refused, such as bad_signature.", "host", "source", "result")
-	s.m.events = r.Counter("events_total", "Events published, by host and type.", "host", "type")
+	s.m.events = r.Counter("events_total", "Events core took, by host and type.", "host", "type")
 	s.m.dropped = r.Counter("changes_dropped_total", "Changes heard of that made no event, by host and reason: no_repository, archived, unreadable or too_old.", "host", "reason")
-	s.m.spool = r.Gauge("spool_depth", "Webhooks taken and not yet made into events.").WithLabelValues()
+	s.m.skipped = r.Counter("events_skipped_total", "Events core refused, which are kept for listEvents but not published, by type.", "type")
+	r.GaugeFunc("spool_depth", "Webhooks taken and not yet made into events.", func() float64 { return float64(s.spool.Depth()) })
+	r.GaugeFunc("publish_backlog", "Events made and not yet published to core.", func() float64 { return float64(s.log.Backlog()) })
+	r.GaugeFunc("kept_bytes", "About how many bytes the events kept take, of maxKeptBytes.", func() float64 { return float64(s.log.Bytes()) })
 	s.m.enrich = r.Histogram("enrich_duration_seconds", "How long asking a host for the files a change touched took, by host and result: ok or failed.",
 		[]float64{.1, .25, .5, 1, 2.5, 5, 10, 30, 60, 120}, "host", "result")
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
@@ -278,9 +303,7 @@ func (s *server) applyConfig(raw []byte) error {
 	s.mu.Lock()
 	s.cfg = c
 	s.mu.Unlock()
-	s.spool.mu.Lock()
-	s.spool.max = c.SpoolMax
-	s.spool.mu.Unlock()
+	s.spool.SetMax(c.SpoolMax)
 	s.configured.Store(true)
 	return nil
 }
@@ -440,10 +463,8 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 		return
 	}
 	id := h.deliveryID(r.Header, body)
-	key := ""
 	if id != "" {
-		key = "delivery:" + h.ID + ":" + id
-		if s.seen.has(key) {
+		if s.spool.Has(h.ID, spool.SafeID(id)) || s.log.HasOrigin(originOf(h.ID, spool.SafeID(id))) {
 			s.m.webhooks.WithLabelValues(h.ID, source, "duplicate").Inc()
 			if source == "forwarded" {
 				s.recordForward(r, h, audit.Success, "", map[string]any{"duplicate": true})
@@ -454,14 +475,14 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 	} else {
 		id = newID()
 	}
-	d := &delivery{ID: safeID(id), Host: h.ID, Source: source, Received: s.now().UTC(), Header: map[string][]string{}, Body: body, Confirmed: confirmed}
+	d := &spool.Item{ID: spool.SafeID(id), Lane: h.ID, Source: source, Received: s.now().UTC(), Header: map[string][]string{}, Body: body, Confirmed: confirmed}
 	for _, k := range keptHeaders {
 		if v := r.Header.Values(k); len(v) > 0 {
 			d.Header[k] = v
 		}
 	}
-	if err := s.spool.put(d); err != nil {
-		if !errors.Is(err, errSpoolFull) {
+	if err := s.spool.Put(d); err != nil {
+		if !errors.Is(err, spool.ErrFull) {
 			slog.ErrorContext(r.Context(), "cannot keep a webhook", "host", h.ID, "err", err)
 		}
 		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
@@ -470,29 +491,11 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "scm cannot take more webhooks now; try again")
 		return
 	}
-	if key != "" {
-		s.seen.add(key)
-	}
 	s.m.webhooks.WithLabelValues(h.ID, source, "accepted").Inc()
-	s.m.spool.Set(float64(s.spool.depth()))
 	if source == "forwarded" {
 		s.recordForward(r, h, audit.Success, "", map[string]any{"event": d.ID})
 	}
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"received": id})
-}
-
-// safeID makes a delivery id fit a file name.
-func safeID(id string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			return r
-		}
-		return '_'
-	}, id)
 }
 
 // ---- events ----
@@ -521,31 +524,16 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you need scm.event.read to read repository changes")
 		return
 	}
-	evs, next, err := s.log.list(r.URL.Query().Get("cursor"), limit)
+	evs, next, err := s.log.List(r.URL.Query().Get("cursor"), limit, nil)
 	switch {
-	case errors.Is(err, errGone):
+	case errors.Is(err, eventlog.ErrGone):
 		writeError(w, http.StatusGone, "gone", "the cursor is older than the day of events kept")
 		return
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
 		return
 	}
-	if evs == nil {
-		evs = []event{} // none yet is an empty list, not null
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
-}
-
-// MarshalJSON writes an event as scm.v1's Event.
-func (e event) MarshalJSON() ([]byte, error) {
-	type plain struct {
-		ID      string    `json:"id"`
-		Type    string    `json:"type"`
-		Time    time.Time `json:"time"`
-		Subject string    `json:"subject,omitempty"`
-		Data    change    `json:"data"`
-	}
-	return json.Marshal(plain{e.ID, e.Type, e.Time, e.Subject, e.Data})
 }
 
 // ---- processing ----
@@ -554,66 +542,58 @@ func (e event) MarshalJSON() ([]byte, error) {
 // deliveries into events, reading Workflows' skip markers and recording
 // refused webhooks each minute.
 func (s *server) run(ctx context.Context) {
-	go s.events.Run(ctx)
-	go s.audit.Run(ctx)
-	go s.work(ctx)
-	go s.readMarkers(ctx)
-	go s.refused.run(ctx, s)
+	s.bg.Go(func() { s.audit.Run(ctx) })
+	s.bg.Go(func() { s.work(ctx) })
+	s.bg.Go(func() { s.readMarkers(ctx) })
+	s.bg.Go(func() { s.refused.run(ctx, s) })
 }
 
-// work makes deliveries into events, oldest first, one at a time.
+// work makes deliveries into events, each host's oldest first, and
+// publishes those.
 func (s *server) work(ctx context.Context) {
-	backoff := time.Second
-	for {
-		s.m.spool.Set(float64(s.spool.depth()))
-		d, err := s.spool.next()
-		if err != nil {
-			slog.Error("spool", "err", err)
-			select {
-			case <-ctx.Done():
+	s.bg.Go(func() {
+		s.spool.Work(ctx, s.repositoryOf, s.process, func() { s.health.Set("Spool", true, "Taking", "") })
+	})
+	s.log.Publish(ctx, s.events, eventlog.PublishOptions{
+		State: func(waits error) {
+			if waits != nil {
+				s.health.Set("Publishing", false, "CoreUnavailable", "events wait to be published: "+waits.Error())
 				return
-			case <-time.After(time.Second):
 			}
-			continue
-		}
-		if d == nil {
-			s.health.Set("Spool", true, "Taking", "")
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.wake:
-			case <-time.After(time.Minute):
-			}
-			continue
-		}
-		if err := s.process(ctx, d); err != nil {
-			// The catalog or core cannot be reached: try again, the
-			// delivery kept.
-			slog.Warn("cannot make a webhook into an event yet; trying again", "host", d.Host, "delivery", d.ID, "err", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			backoff = min(backoff*2, time.Minute)
-			continue
-		}
-		backoff = time.Second
-		s.spool.done(d)
+			s.health.Set("Publishing", true, "UpToDate", "")
+		},
+		Published: func(e eventlog.Event) { s.m.events.WithLabelValues(e.By, e.Type).Inc() },
+		Skipped:   func(e eventlog.Event) { s.m.skipped.WithLabelValues(e.Type).Inc() },
+		Shorten:   withoutFiles,
+	})
+}
+
+// repositoryOf is the repository d is of: its changes are made into events
+// in order.
+func (s *server) repositoryOf(d *spool.Item) string {
+	c := s.config()
+	if c == nil || c.Hosts[d.Lane] == nil {
+		return ""
 	}
+	h := c.Hosts[d.Lane]
+	parsed, err := parse(h, d.Header, d.Body)
+	if err != nil {
+		return ""
+	}
+	return parsed.change.URL
 }
 
 // process makes one delivery into an event, or drops it with a reason.
 // It answers an error only for what may pass, to try again.
-func (s *server) process(ctx context.Context, d *delivery) error {
+func (s *server) process(ctx context.Context, d *spool.Item) error {
 	c := s.config()
 	if c == nil {
 		return errors.New("not configured yet")
 	}
-	h := c.Hosts[d.Host]
+	h := c.Hosts[d.Lane]
 	drop := func(reason string, args ...any) error {
-		s.m.dropped.WithLabelValues(d.Host, reason).Inc()
-		slog.Info("change makes no event", append([]any{"host", d.Host, "delivery", d.ID, "reason", reason}, args...)...)
+		s.m.dropped.WithLabelValues(d.Lane, reason).Inc()
+		slog.Info("change makes no event", append([]any{"host", d.Lane, "delivery", d.ID, "reason", reason}, args...)...)
 		return nil
 	}
 	if h == nil {
@@ -633,8 +613,8 @@ func (s *server) process(ctx context.Context, d *delivery) error {
 	ch.DeliveryID = d.ID
 	// The same change heard twice under different delivery ids, such as
 	// straight and forwarded, is one change.
-	changeKey := strings.Join([]string{"change", h.ID, p.kind, p.repoPath, ch.Ref, ch.After, prActionOf(ch)}, ":")
-	if s.seen.has(changeKey) {
+	changeKey := strings.Join([]string{"change", h.ID, p.kind, p.repoPath, ch.Ref, ch.Before, ch.After, prActionOf(ch)}, ":")
+	if s.log.HasKey(changeKey) {
 		return drop("duplicate")
 	}
 	lookup, err := s.catalog.LookupRepository(ctx, ch.URL, nil, "")
@@ -662,7 +642,7 @@ func (s *server) process(ctx context.Context, d *delivery) error {
 	}
 	switch {
 	case len(ch.Repositories) == 0 && !lookup.Complete && s.now().Sub(d.Received) < retryFor:
-		return errors.New("the catalog has not read every source yet")
+		return &spool.Later{Err: errors.New("the catalog has not read every source yet")}
 	case len(ch.Repositories) == 0 && len(lookup.Repositories) > 0:
 		return drop("archived")
 	case len(ch.Repositories) == 0:
@@ -673,6 +653,9 @@ func (s *server) process(ctx context.Context, d *delivery) error {
 		start := s.now()
 		err := h.enrich(ectx, c.SecretsDir, p)
 		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err() // stopping, not the host's failure: asked again
+		}
 		result := "ok"
 		if err != nil {
 			result = "failed"
@@ -687,19 +670,47 @@ func (s *server) process(ctx context.Context, d *delivery) error {
 		ch.Skip = &skip{Markers: m}
 	}
 	p.message = ""
-	if _, err := s.seen.add(changeKey); err != nil {
+	data, err := json.Marshal(ch)
+	if err != nil {
+		return drop("unreadable", "err", err)
+	}
+	if len(data) > maxEventBytes {
+		data = withoutFiles(eventlog.Event{Data: data})
+	}
+	// Kept, it is published, also after a restart; not kept, the delivery
+	// is tried again.
+	taken, err := s.log.Append([]eventlog.Event{{ID: d.ID, Type: eventTypes[p.kind], Time: s.now().UTC(), Subject: lookup.Identity, Data: data,
+		Key: changeKey, Origin: originOf(h.ID, d.ID), By: h.ID}}, eventlog.Limits{Bytes: c.MaxKeptBytes, DropOldest: true})
+	if err != nil {
 		return err
 	}
-	e, err := s.log.append(event{ID: d.ID, Type: eventTypes[p.kind], Time: s.now().UTC(), Subject: lookup.Identity, Data: *ch})
-	if err != nil {
-		slog.Error("cannot keep an event for listEvents", "err", err)
+	if !taken[0] {
+		return drop("duplicate")
 	}
-	t := e.Time
-	s.events.Publish(events.Event{Type: e.Type, Subject: e.Subject, Data: e.Data, ID: e.ID, Time: &t})
-	s.m.events.WithLabelValues(h.ID, e.Type).Inc()
 	// Pages read the Repository's pull requests and branches again.
 	s.answers.drop(ch.Repositories)
 	return nil
+}
+
+// originOf names a delivery in the event log.
+func originOf(host, id string) string { return host + ":" + id }
+
+// withoutFiles is an event's change without its files, for one that lists
+// more than core takes: subscribers read them all with listEvents.
+func withoutFiles(e eventlog.Event) json.RawMessage {
+	var c change
+	if json.Unmarshal(e.Data, &c) != nil {
+		return e.Data
+	}
+	if n := len(c.Files); n > 0 && c.FilesTotal == nil {
+		c.FilesTotal = &n
+	}
+	c.Files, c.FilesComplete = nil, false
+	b, err := json.Marshal(c)
+	if err != nil {
+		return e.Data
+	}
+	return b
 }
 
 func prActionOf(c *change) string {
@@ -831,6 +842,8 @@ func (s *server) manifest() map[string]any {
 				"secretsDir": str("The directory of the secrets hosts name (webhookSecret, read.token.file, status.token.file), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},
+				"maxKeptBytes": map[string]any{"type": "integer", "minimum": 16 << 20, "maximum": 16 << 30, "default": defaultMaxKeptBytes,
+					"description": "About how many bytes of events are kept for the last day; past it the oldest published ones are dropped early"},
 				"spool": map[string]any{"type": "object", "additionalProperties": false, "description": "Webhooks taken and not yet made into events, kept on disk",
 					"properties": map[string]any{"maxItems": map[string]any{"type": "integer", "minimum": 100, "maximum": 1000000, "default": defaultSpoolMax,
 						"description": "How many it keeps; past it, hosts are answered 503 with Retry-After"}}},
@@ -875,4 +888,10 @@ func writeJSONTo(w io.Writer, v any) error {
 
 func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+func newID() string {
+	b := make([]byte, 12)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }

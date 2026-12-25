@@ -143,6 +143,7 @@ Without it, every webhook is dropped as `no_repository`.
 | `entityTab.match` | components, APIs, resources and systems | The entities that get the tab, an entity selector. It shows on those whose `spec.repositories` names a Repository of a configured host that the person holds `scm.pullrequest.read` on. |
 | `secretsDir` | none | The directory of the secrets hosts name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a host names a secret. |
 | `maxBodyBytes` | `10485760` | The largest webhook taken, in bytes, from 64 KiB to 25 MiB. A larger one is answered `413`. |
+| `maxKeptBytes` | `268435456` | About how many bytes the last day's events can take, from 16 MiB to 16 GiB. They are kept in memory, and take up to about twice that on disk. Past it, the oldest published ones are dropped early. |
 | `spool` | | Webhooks taken and not yet made into events, kept on disk. |
 | `spool.maxItems` | `10000` | How many it keeps, from 100 to 1000000. Past it, hosts are answered `503` with `Retry-After`. |
 | `hosts` | none | The git hosts, up to 50. |
@@ -167,9 +168,8 @@ Without it, every webhook is dropped as `no_repository`.
 
 The plugin keeps, in its data directory:
 
-- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the host is answered, so a restart loses none.
-- `seen.json`: deliveries and changes of the last day, to tell one sent again.
-- `events.jsonl`: the events of the last day, for `listEvents`.
+- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the host is answered, so a restart loses none. Each host's are worked on apart, so a slow one holds up no other, and a repository's stay in order.
+- `events.jsonl`: the events of the last day, for `listEvents` and to tell a webhook sent again, and older ones core has yet to take. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts. A change with more files than core takes in one event (16 KiB) is published without them, `filesComplete` false; `listEvents` has them all, up to 1 MiB.
 
 See [the backup guide](../guides/backup.md).
 
@@ -180,9 +180,12 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `scm_webhooks_total` | counter | `host`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `unavailable`, `not_confirmed`, or why one was refused: `bad_signature`, `bad_address`, `no_secret` or `stale` |
-| `scm_events_total` | counter | `host`, `type` | Events published |
+| `scm_events_total` | counter | `host`, `type` | Events core took |
+| `scm_events_skipped_total` | counter | `type` | Events core refused, by type. They are kept for `listEvents` but not published; the log has why |
 | `scm_changes_dropped_total` | counter | `host`, `reason` | Changes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
 | `scm_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
+| `scm_publish_backlog` | gauge | | Events made and not yet published to core. A backlog that grows means core can't take them |
+| `scm_kept_bytes` | gauge | | About how many bytes the events kept take, of `maxKeptBytes` |
 | `scm_enrich_duration_seconds` | histogram | `host`, `result` (`ok`, `failed`) | How long asking a host for the files a change touched took |
 
 ## Development

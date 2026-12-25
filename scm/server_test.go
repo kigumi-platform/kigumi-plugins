@@ -47,7 +47,12 @@ type rig struct {
 	s    *server
 	dir  string // secretsDir
 	core *httptest.Server
-	gh   *httptest.Server
+	data string // the data directory
+	stop context.CancelFunc
+	cfg  string
+
+	coreDown, partial bool // core takes no events; the catalog has not read every source
+	gh                *httptest.Server
 
 	mu       sync.Mutex
 	events   []map[string]any
@@ -78,18 +83,37 @@ func newRig(t *testing.T) *rig {
 	g.core = httptest.NewServer(contracts.Core(http.HandlerFunc(g.fakeCore)))
 	t.Cleanup(g.core.Close)
 	g.dir = secretsDir(t, map[string]string{"gh-hook": "hook-secret", "gh-api": "api-token", "gh-status": "status-token"})
-	s, err := newServer(testToken, g.core.URL, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.s = s
-	g.configure(fmt.Sprintf(`{"secretsDir": %q, "hosts": [{"id": "gh", "type": "github",
-		"webhookSecret": "gh-hook", "read": {"source": "token", "token": {"file": "gh-api"}}, "status": {"source": "token", "token": {"file": "gh-status"}}}]}`, g.dir))
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	s.run(ctx)
+	g.data = t.TempDir()
+	g.cfg = fmt.Sprintf(`{"secretsDir": %q, "hosts": [{"id": "gh", "type": "github",
+		"webhookSecret": "gh-hook", "read": {"source": "token", "token": {"file": "gh-api"}}, "status": {"source": "token", "token": {"file": "gh-status"}}}]}`, g.dir)
+	g.start()
 	return g
 }
+
+// start starts the plugin on the rig's data directory, stopping the one
+// that runs.
+func (g *rig) start() {
+	g.t.Helper()
+	if g.stop != nil {
+		g.stop()
+	}
+	s, err := newServer(testToken, g.core.URL, g.data)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.s = s
+	g.configure(g.cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.stop = func() {
+		cancel()
+		s.bg.Wait()
+	}
+	g.t.Cleanup(g.stop)
+	s.run(ctx)
+}
+
+// set changes the fakes.
+func (g *rig) set(f func()) { g.mu.Lock(); defer g.mu.Unlock(); f() }
 
 // configure applies cfg, with the fake GitHub standing for github.com's
 // API.
@@ -128,6 +152,7 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		}
 		json.Unmarshal(body, &in)
 		ans := map[string]any{"identity": "", "repositories": []any{}, "entities": []any{}, "complete": true}
+		g.set(func() { ans["complete"] = !g.partial })
 		if in.URL == repoURL || in.URL == pushURL {
 			ans["identity"] = strings.TrimPrefix(in.URL, "https://")
 			ans["repositories"] = []any{g.repository()}
@@ -156,6 +181,11 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		}
 		json.Unmarshal(body, &in)
 		g.mu.Lock()
+		if g.coreDown {
+			g.mu.Unlock()
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		g.events = append(g.events, in.Events...)
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
@@ -269,7 +299,7 @@ func (g *rig) waitEvents(n int) []map[string]any {
 func (g *rig) settle() {
 	g.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for g.s.spool.depth() > 0 {
+	for g.s.spool.Depth() > 0 {
 		if time.Now().After(deadline) {
 			g.t.Fatal("spool never emptied")
 		}
@@ -363,7 +393,7 @@ func TestWebhookPush(t *testing.T) {
 		t.Errorf("bad cursor: %d", rec.Code)
 	}
 	// A day on, the event is gone, and a cursor before it.
-	g.s.log.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	g.s.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
 	if rec := g.do("GET", "/_kigumi/cap/scm.v1/events?cursor=0", "alice", nil, ""); rec.Code != http.StatusGone {
 		t.Errorf("old cursor: %d %s", rec.Code, rec.Body)
 	}
@@ -404,20 +434,10 @@ func TestWebhookRefused(t *testing.T) {
 // A full spool asks the host to try again.
 func TestSpoolFull(t *testing.T) {
 	g := newRig(t)
-	g.s.spool.mu.Lock()
-	g.s.spool.max = 0
-	g.s.spool.mu.Unlock()
+	g.s.spool.SetMax(0)
 	rec := g.hook("github-push.json", "push", "d-1", nil)
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("%d %v", rec.Code, rec.Header())
-	}
-	// A delivery taken survives a restart: the spool is a directory.
-	dir := t.TempDir()
-	sp, _ := openSpool(dir, 10)
-	sp.put(&delivery{ID: "a", Received: time.Now()})
-	sp2, _ := openSpool(dir, 10)
-	if d, err := sp2.next(); err != nil || d == nil || d.ID != "a" || sp2.depth() != 1 {
-		t.Errorf("reopened: %v %v", d, err)
 	}
 }
 
