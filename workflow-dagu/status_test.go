@@ -187,10 +187,13 @@ func TestSuspendStatus(t *testing.T) {
 	}
 	wd.s.reportWorkflows(context.Background())
 	deadline = time.Now().Add(5 * time.Second)
-	for got(0)["workflow/default/backup Suspend"] != "" && time.Now().Before(deadline) {
+	gone := func(st map[string]string) bool { // the two are reported apart
+		return st["workflow/default/backup Suspend"] == "" && st["workflow/default/backup Ready"] == "False NotFound"
+	}
+	for !gone(got(0)) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if st := got(0); st["workflow/default/backup Suspend"] != "" || st["workflow/default/backup Ready"] != "False NotFound" {
+	if st := got(0); !gone(st) {
 		t.Errorf("DAG gone: %v", st)
 	}
 }
