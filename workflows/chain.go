@@ -116,9 +116,32 @@ func (e *evaluator) followRun(ctx context.Context, c runChange) {
 	for _, ct := range e.chainTriggers(ctx) {
 		up := workflowRefOf(ct.t.WorkflowRun.Workflow)
 		if slices.Contains(ups, up) {
-			e.consider(ctx, ct.w, ct.t, chainCause{Workflow: up, Run: c.run, Entity: c.entity})
+			e.follow(ctx, ct.w, ct.t, chainCause{Workflow: up, Run: c.run, Entity: c.entity})
 		}
 	}
+}
+
+// follow has the trigger look at a run it follows, or puts the run in the
+// trigger's queue while its engine or the catalog can't be reached.
+func (e *evaluator) follow(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, cause chainCause) {
+	k := triggerKey(w.ref, t.Name)
+	e.mu.Lock()
+	_, done := e.state.Chained[k+"#"+cause.Run]
+	if e.state.ChainSince[k].IsZero() {
+		e.state.ChainSince[k] = e.s.now().UTC()
+		e.saveState()
+	}
+	e.mu.Unlock()
+	if done {
+		return
+	}
+	data, err := json.Marshal(cause)
+	if err != nil {
+		return // strings only
+	}
+	e.decide(ctx, scmEvent{ID: cause.Run, Type: eventWorkflowRun, Time: e.s.now().UTC(), Data: data}, w, t, func(ctx context.Context) {
+		e.consider(ctx, w, t, cause)
+	})
 }
 
 // consider reads the followed run as the trigger's account and, once it
@@ -127,10 +150,6 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 	k := triggerKey(w.ref, t.Name)
 	e.mu.Lock()
 	_, done := e.state.Chained[k+"#"+cause.Run]
-	if e.state.ChainSince[k].IsZero() {
-		e.state.ChainSince[k] = e.s.now().UTC()
-		e.saveState()
-	}
 	e.mu.Unlock()
 	if done {
 		return
@@ -162,8 +181,8 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 	}
 	cause.Status = status
 	defer func() {
-		if ctx.Err() != nil {
-			return // stopping: looked at again at the next start
+		if a := attemptOf(ctx); ctx.Err() != nil || a != nil && a.again {
+			return // looked at again, after the stop or the wait
 		}
 		e.mu.Lock()
 		e.state.Chained[k+"#"+cause.Run] = e.s.now().UTC()
@@ -284,7 +303,7 @@ func (e *evaluator) catchUpChains(ctx context.Context) {
 			if r.FinishedAt.IsZero() || !r.FinishedAt.After(since) {
 				continue
 			}
-			e.consider(ctx, ct.w, ct.t, chainCause{Workflow: cause.Workflow, Run: r.ID, Engine: cause.Engine})
+			e.follow(ctx, ct.w, ct.t, chainCause{Workflow: cause.Workflow, Run: r.ID, Engine: cause.Engine})
 			if r.FinishedAt.After(newest) {
 				newest = r.FinishedAt
 			}

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,6 +101,11 @@ func (e *evaluator) decide(ctx context.Context, ev scmEvent, w triggerWorkflow, 
 	e.mu.Lock()
 	n := len(e.state.Waiting[k])
 	known := slices.ContainsFunc(e.state.Waiting[k], func(x waitingEvent) bool { return x.Event.ID == ev.ID })
+	if ev.Type == eventWorkflowRun {
+		// The same run again, but changed since: the one that waits may
+		// have been looked at before it ended.
+		known = false
+	}
 	if n > 0 && n < maxWaiting && !known {
 		e.state.Waiting[k] = append(e.state.Waiting[k], wait)
 		e.saveState()
@@ -131,7 +137,7 @@ func (e *evaluator) decide(ctx context.Context, ev scmEvent, w triggerWorkflow, 
 // Workflow's readers learn the kind only.
 func (e *evaluator) waitingDecision(x waitingEvent, reason, msg string) decision {
 	e.s.triggerDecisions.WithLabelValues(reason).Inc()
-	kind := cmp.Or(deliveryKind(x.Event.Type), eventKind(x.Event.Type))
+	kind := cmp.Or(deliveryKind(x.Event.Type), eventKind(x.Event.Type), x.Event.Type)
 	d := decision{Time: e.s.now().UTC(), Workflow: x.Workflow, Trigger: x.Trigger, Event: x.Event.ID, Type: kind, Reason: reason, Message: msg}
 	if deliveryKind(x.Event.Type) != "" {
 		d.Subject = strings.ToLower(x.Event.Subject)
@@ -216,6 +222,13 @@ func (e *evaluator) retryTrigger(ctx context.Context, k string, wfs []triggerWor
 // redecide has one trigger decide about an event, as evaluate does, from
 // the trigger as it is now.
 func (e *evaluator) redecide(ctx context.Context, ev scmEvent, w triggerWorkflow, t catalogspec.Trigger) {
+	if ev.Type == eventWorkflowRun {
+		var cause chainCause
+		if json.Unmarshal(ev.Data, &cause) == nil && t.WorkflowRun != nil && workflowRefOf(t.WorkflowRun.Workflow) == cause.Workflow {
+			e.consider(ctx, w, t, cause)
+		}
+		return
+	}
 	if deliveryKind(ev.Type) != "" {
 		if dl, ok := readDelivery(ctx, ev); ok && t.Event != nil && slices.Contains(t.Event.Types, deliveryKind(ev.Type)) && mayTake(w, t, strings.ToLower(ev.Subject)) {
 			e.considerDelivery(ctx, ev, dl, w, t)

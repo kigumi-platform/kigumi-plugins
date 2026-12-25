@@ -308,7 +308,7 @@ spec:
 
 Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, changes from before it started start nothing; one made after does, even if the plugin reads it only later, such as once the catalog has every source. After a gap longer than the scm plugin keeps, the plugin starts over from then.
 
-When the engine, the catalog or core can't be reached, the change waits and is tried again for about two minutes; then the decision is `StartFailed`. A trigger's later changes wait behind it, so they are decided in order, while other triggers go on. What waits is kept in `trigger-state.json`, so a restart, also in the middle of a start, loses none.
+When the engine, the catalog or core can't be reached, the change, or the end of a run a `workflowRun` trigger follows, waits and is tried again for about two minutes; then the decision is `StartFailed`. A trigger's later changes wait behind it, so they are decided in order, while other triggers go on. What waits is kept in `trigger-state.json`, so a restart, also in the middle of a start, loses none.
 
 A run that waited, for its `debounce`, an earlier run or its engine, is checked again before it starts: its trigger, service account and owner, suspending, pausing and what the account can see. At most 200 changes and 200 runs wait for a trigger.
 

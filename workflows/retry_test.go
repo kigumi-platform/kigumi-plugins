@@ -237,3 +237,26 @@ func (f failFor) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }
+
+// A followed run that ended while the engine was away starts the next one
+// once it is back, also after a restart, and once.
+func TestChainWaitsForEngine(t *testing.T) {
+	const chained = `{"name": "after-build", "serviceAccount": "ci", "concurrency": {"policy": "allow"}, "workflowRun": {"workflow": "build", "statuses": ["succeeded"]}, "with": {"BRANCH": "{trigger.run}"}}`
+	tw := newTrigWorld(t, chained)
+	ctx := context.Background()
+	tw.ev.workflows.Load(ctx)
+	tw.engineDown = true
+	for _, run := range []string{"up-1", "up-2", "up-1"} { // the first heard of twice
+		tw.runStatus[run] = "succeeded"
+		tw.ev.followRun(ctx, runChange{run: run, workflows: []string{"workflow:default/build"}})
+	}
+	if len(tw.starts) != 0 || len(tw.decisions()) != 0 {
+		t.Fatalf("%d started, %v", len(tw.starts), tw.reasons())
+	}
+	tw.engineDown = false
+	tw.reopen()
+	tw.settle()
+	if tw.causes() != "up-1 up-2" {
+		t.Errorf("started %q, %v", tw.causes(), tw.reasons())
+	}
+}
