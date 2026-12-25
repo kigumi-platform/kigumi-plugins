@@ -65,6 +65,7 @@ type exchange struct {
 }
 
 type hookRecords struct {
+	Owner   string    `json:"owner"`   // whose the incoming webhook was
 	Taken   []request `json:"taken"`   // newest first
 	Refused []request `json:"refused"` // newest first
 	Seq     uint64    `json:"seq"`     // the last request's
@@ -102,10 +103,22 @@ func (r *received) load(ref string) *hookRecords {
 	return h
 }
 
-func (r *received) add(ref string, rec request) {
+// owned answers ref's records if they are owner's. An incoming webhook of
+// the same name that another team has now starts with none: what was sent
+// to the one before isn't theirs to see. Callers hold r.mu.
+func (r *received) owned(ref, owner string) *hookRecords {
+	h := r.load(ref)
+	if h.Owner != owner {
+		h = &hookRecords{Owner: owner, Seq: h.Seq}
+		r.by[ref], r.dirty[ref] = h, true
+	}
+	return h
+}
+
+func (r *received) add(ref, owner string, rec request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := r.load(ref)
+	h := r.owned(ref, owner)
 	h.Seq++
 	rec.Seq = h.Seq
 	if rec.Result == resultRefused {
@@ -125,18 +138,22 @@ func keep(recs []request, n int) []request {
 	return recs
 }
 
-// list answers ref's records, taken and refused together, newest first.
-func (r *received) list(ref string) []request {
+// list answers ref's records, taken and refused together, newest first, if
+// they are owner's.
+func (r *received) list(ref, owner string) []request {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h := r.load(ref)
+	if h.Owner != owner {
+		return nil
+	}
 	out := append(slices.Clone(h.Taken), h.Refused...)
 	slices.SortFunc(out, func(a, b request) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(b.Seq, a.Seq)) })
 	return out
 }
 
-func (r *received) get(ref, id string) (request, bool) {
-	for _, rec := range r.list(ref) {
+func (r *received) get(ref, owner, id string) (request, bool) {
+	for _, rec := range r.list(ref, owner) {
 		if rec.ID == id {
 			return rec, true
 		}
@@ -144,14 +161,34 @@ func (r *received) get(ref, id string) (request, bool) {
 	return request{}, false
 }
 
-// forget drops a removed incoming webhook's records.
-func (r *received) forget(ref string) {
+// only drops the records of incoming webhooks not in owners (ref → owner),
+// also those removed while the plugin was stopped.
+func (r *received) only(owners map[string]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.by, ref)
-	delete(r.dirty, ref)
-	if err := os.Remove(r.path(ref)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("cannot remove a removed incoming webhook's records", "webhook", ref, "err", err)
+	files := map[string]bool{}
+	for ref, owner := range owners {
+		files[r.path(ref)] = true
+		if owner != "" {
+			if _, err := os.Stat(r.path(ref)); err == nil || r.by[ref] != nil {
+				r.owned(ref, owner)
+			}
+		}
+	}
+	for ref := range r.by {
+		if _, ok := owners[ref]; !ok {
+			delete(r.by, ref)
+			delete(r.dirty, ref)
+		}
+	}
+	kept, _ := filepath.Glob(filepath.Join(r.dir, "*.json"))
+	for _, f := range kept {
+		if files[f] {
+			continue
+		}
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("cannot remove a removed incoming webhook's records", "err", err)
+		}
 	}
 }
 
@@ -319,9 +356,10 @@ func (s *server) reportHooks(ctx context.Context, all []*hookEntity) {
 	if c == nil {
 		return
 	}
-	seen := map[string]bool{}
+	seen, owners := map[string]bool{}, map[string]string{}
 	for _, e := range all {
 		ref := e.ref()
+		owners[ref] = e.owner()
 		seen[ref] = true
 		if s.status == nil {
 			continue
@@ -341,8 +379,8 @@ func (s *server) reportHooks(ctx context.Context, all []*hookEntity) {
 	}
 	s.known = seen
 	s.mu.Unlock()
+	s.received.only(owners)
 	for _, ref := range gone {
-		s.received.forget(ref)
 		s.status.Clear(ref)
 	}
 }

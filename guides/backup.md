@@ -28,9 +28,8 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `signins.json` | Users seen signing in | Cache | Users come back as they sign in |
 | `docs-source-git` | `repos/` | Clones of the repositories | Cache | Cloned again at start |
-| `event-intake` | `events.jsonl`, `events.jsonl.published` | The day of delivery events taken, and how far core has them | Yes, while it runs | Events taken and not yet published are lost; `listEvents` starts empty |
+| `event-intake` | `events.jsonl`, `events.jsonl.published` | The day of delivery events taken, and how far core has them | Yes, while it runs | Events taken and not yet published are lost; `listEvents` starts empty; an event sent again may be taken twice |
 | `event-intake` | `received/` | Each IncomingWebhook's latest requests, with credentials left out | No | The Received tabs start empty |
-| `event-intake` | `seen.json` | The events' sources and ids of the last day | No | An event sent again may be taken twice |
 | `notifications` | `inboxes.json`, `preferences.json`, `silences.json`, `deliveries.json`, `platform-health.json` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
 | `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
@@ -39,6 +38,8 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `registry` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
 | `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |
 | `scm` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
+| `workflows` | `scm-cursor-since`, `registry-cursor-since`, `cdevents-cursor-since` | Since when each plugin's events start runs | No | Set anew when its cursor is lost too |
+| `workflows` | `trigger-state.json` | The runs Workflow triggers follow, the runs, events and approvals that wait | Yes | What waited starts no runs; pull requests from forks have to be updated to ask again |
 | `workflows` | `scm-cursor` | How far the scm plugin's events were read | Yes | Changes heard while it was lost start no runs; it begins after the newest |
 | `workflows` | `registry-cursor` | How far the registry plugin's events were read | Yes | Pushes heard while it was lost start no runs; it begins after the newest |
 | `workflows` | `cdevents-cursor` | How far the delivery events tools send were read | Yes | Events heard while it was lost start no runs; it begins after the newest |

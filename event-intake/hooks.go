@@ -77,6 +77,10 @@ func (e *hookEntity) ref() string {
 	return hookKind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
+// owner is whose the incoming webhook is, as records are kept by; "" when
+// the catalog keeps it from the reader.
+func (e *hookEntity) owner() string { return strings.ToLower(e.Spec.Owner) }
+
 type verify struct {
 	Type             string `json:"type"`
 	StandardWebhooks *struct {
@@ -144,7 +148,7 @@ var (
 // checked here too.
 func readHook(e *hookEntity) (*hook, error) {
 	sp := e.Spec
-	h := &hook{Ref: e.ref(), Owner: strings.ToLower(sp.Owner), Account: strings.ToLower(sp.ServiceAccount), Verify: sp.Verify}
+	h := &hook{Ref: e.ref(), Owner: e.owner(), Account: strings.ToLower(sp.ServiceAccount), Verify: sp.Verify}
 	switch {
 	case !groupRefRE.MatchString(h.Owner):
 		return nil, fmt.Errorf("spec.owner %q is not a group", sp.Owner)
@@ -353,18 +357,20 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("namespace") + "/" + r.PathValue("name")
 	hooks, complete := s.hooks.Load(r.Context())
 	h := hooks[key]
-	// What came and what it came to, for the Received tab. A refused
-	// request keeps its headers only: its body is a stranger's.
+	// What came and what it came to, for the Received tab. Until a request
+	// is checked as the tool's it is a stranger's, whatever its answer: it
+	// counts as refused, and keeps its headers only.
 	cw := &capture{ResponseWriter: w}
 	w = cw
 	rec := request{ID: newRequestID(), At: s.now().UTC(), Address: addr}
 	var body []byte
 	var ev *cdevent
+	checked := false
 	if h != nil {
 		defer func() {
 			rec.outcome(cw)
 			x := &exchange{Headers: shownHeaders(r.Header, &h.Verify)}
-			if rec.Result != resultRefused {
+			if checked {
 				x.Body, x.Truncated = shownBody(body)
 			}
 			if ev != nil {
@@ -372,7 +378,7 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 				x.Event, _ = json.Marshal(ev.raw)
 			}
 			rec.Exchange = x
-			s.received.add(h.Ref, rec)
+			s.received.add(h.Ref, h.Owner, rec)
 			s.reportReceiving(h.Ref, rec)
 		}()
 	}
@@ -380,14 +386,24 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 		s.refused.add(ref, addr, reason)
 		s.m.hooks.WithLabelValues("refused").Inc()
 		rec.Result, rec.Message = resultRefused, reason
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "the request isn't from a sender this incoming webhook takes")
-	}
-	if h == nil {
 		if !complete {
 			w.Header().Set("Retry-After", "30")
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "event-intake hasn't read every incoming webhook yet; try again")
 			return
 		}
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "the request isn't from a sender this incoming webhook takes")
+	}
+	// Until a request is checked, each answer is the same whether the
+	// incoming webhook exists or not, so a stranger can't tell which do:
+	// the body is read first for any path, and what is wrong with a secret
+	// is on the incoming webhook's page, not in the answer.
+	var err error
+	if body, err = readLimited(w, r, c.MaxBodyBytes); err != nil {
+		s.m.hooks.WithLabelValues("refused").Inc()
+		rec.Result, rec.Message = resultRefused, "bad_body"
+		return
+	}
+	if h == nil {
 		refuse("", "no_webhook")
 		return
 	}
@@ -395,31 +411,21 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 		refuse(h.Ref, "bad_address")
 		return
 	}
-	var err error
-	body, err = readLimited(w, r, c.MaxBodyBytes)
-	if err != nil {
-		return
-	}
 	secret, err := teamsecret.Read(c.SecretsDir, h.Owner, h.Verify.secretName())
-	if err != nil {
-		slog.WarnContext(r.Context(), "an incoming webhook's secret can't be read", "webhook", h.Ref, "err", err)
-		s.m.hooks.WithLabelValues("unavailable").Inc()
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the incoming webhook can't check requests now; try again")
+	if err == nil {
+		err = checkRequest(&h.Verify, secret, r.Header, body, s.now())
+	}
+	var rf *errRefused
+	switch {
+	case errors.As(err, &rf):
+		refuse(h.Ref, rf.reason)
+		return
+	case err != nil:
+		slog.WarnContext(r.Context(), "an incoming webhook's secret can't be used", "webhook", h.Ref, "err", err)
+		refuse(h.Ref, "secret_unavailable")
 		return
 	}
-	if err := checkRequest(&h.Verify, secret, r.Header, body, s.now()); err != nil {
-		var rf *errRefused
-		if errors.As(err, &rf) {
-			refuse(h.Ref, rf.reason)
-			return
-		}
-		slog.WarnContext(r.Context(), "an incoming webhook's secret isn't usable", "webhook", h.Ref, "err", err)
-		s.m.hooks.WithLabelValues("unavailable").Inc()
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the incoming webhook can't check requests now; try again")
-		return
-	}
+	checked = true
 	ev, err = mapRequest(r.Context(), h, r.Header, body, s.now())
 	switch {
 	case errors.Is(err, errFiltered):

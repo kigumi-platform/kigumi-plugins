@@ -28,6 +28,8 @@ const REFUSALS = {
   no_token: "No token",
   too_old: "Signed more than 5 minutes ago",
   bad_address: "From an address it doesn't allow",
+  bad_body: "Too large, or cut off on the way",
+  secret_unavailable: "The secret to check it with is missing or not usable",
 };
 
 function el(tag, text, attrs = {}) {

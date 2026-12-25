@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,11 +18,12 @@ import (
 // one becomes kigumi's event.
 
 const (
-	maxEvents       = 100
-	maxContentBytes = 32 << 10
-	// The window an event's timestamp must be in: a day back, as long as
-	// duplicates are told by id, and a little ahead, for clocks.
-	maxAge    = keepFor
+	maxEvents = 100
+	// maxDataBytes is the most data core takes with an event.
+	maxDataBytes = 16 << 10
+	// The window an event's timestamp must be in: a day back, and a little
+	// ahead, for clocks. Duplicates are told for as long (keepFor).
+	maxAge    = 24 * time.Hour
 	maxAhead  = 5 * time.Minute
 	typesBase = "cdevents."
 )
@@ -224,17 +227,15 @@ func (e *cdevent) check(now time.Time) (typ, status, msg string) {
 		return "", statusInvalid, "context.id: 1 to 256 characters"
 	case c.Source == "" || len(c.Source) > 1024:
 		return "", statusInvalid, "context.source: 1 to 1024 characters"
-	case !specVersionRE.MatchString(c.SpecVersion):
+	case len(c.SpecVersion) > 32 || !specVersionRE.MatchString(c.SpecVersion):
 		return "", statusUnsupported, fmt.Sprintf("context.specversion %q: 0.3, 0.4 or 0.5 are taken", clip(c.SpecVersion, 32))
 	case sb.ID == "" || len(sb.ID) > 512 || len(sb.Source) > 1024 || len(sb.Type) > 64:
 		return "", statusInvalid, "subject: an id of 1 to 512 characters, source up to 1024 and type up to 64"
-	case len(sb.Content) > maxContentBytes:
-		return "", statusInvalid, fmt.Sprintf("subject.content: at most %d KiB", maxContentBytes>>10)
 	case len(sb.Content) > 0 && bytes.TrimSpace(sb.Content)[0] != '{':
 		return "", statusInvalid, "subject.content: an object"
 	}
 	m := cdTypeRE.FindStringSubmatch(c.Type)
-	if m == nil {
+	if m == nil || len(c.Type) > 256 {
 		return "", statusUnsupported, fmt.Sprintf("context.type %q: a dev.cdevents type, such as dev.cdevents.pipelinerun.finished.0.2.0", clip(c.Type, 256))
 	}
 	short := m[1] + "." + m[2]
@@ -260,11 +261,15 @@ func (e *cdevent) data(sentBy, via string) eventData {
 	d.Subject.ID, d.Subject.Source, d.Subject.Type, d.Subject.Content = e.Subject.ID, e.Subject.Source, cmpOr(e.Subject.Type, "unknown"), e.Subject.Content
 	var content map[string]any
 	_ = json.Unmarshal(e.Subject.Content, &content)
+	// A reference, such as {id, source}, is told by its id, but a
+	// repository by its source, which is its URL.
 	str := func(n int, keys ...string) string {
 		for _, k := range keys {
 			v := content[k]
-			if o, ok := v.(map[string]any); ok { // such as {id, source}
-				v = cmpOrAny(o["source"], o["id"])
+			if o, ok := v.(map[string]any); ok {
+				if v = cmpOrAny(o["id"], o["source"]); k == "repository" {
+					v = cmpOrAny(o["source"], o["id"])
+				}
 			}
 			if s, ok := v.(string); ok && s != "" {
 				return clip(s, n)
@@ -295,8 +300,20 @@ func (e *cdevent) customEntity() string {
 	return e.entity
 }
 
-// key is what a duplicate is told by: the tool's source and the event's id.
-func (e *cdevent) key() string { return "event:" + e.Context.Source + "\x00" + e.Context.ID }
+// key is what a duplicate is told by: the tool's source and the event's id
+// and type, from one sender about one entity. The source and id are the
+// sender's to choose, so they alone would let one team's tool pass its
+// event off as another's, whose own would then be the duplicate.
+func (e *cdevent) key(sentBy, via, entity string) string {
+	return digest(sentBy, via, entity, e.Context.Type, e.Context.Source, e.Context.ID)
+}
+
+// digest is parts as one short string, different for different parts.
+func digest(parts ...string) string {
+	b, _ := json.Marshal(parts)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
 
 func clip(s string, n int) string {
 	if len(s) <= n {

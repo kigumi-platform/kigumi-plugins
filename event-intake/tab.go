@@ -66,7 +66,7 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 // handlePresence says whether the tab has something for the user: they
 // hold <plugin>.delivery.read on the incoming webhook.
 func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
-	ref, ok := s.hookFor(w, r, s.permRead())
+	ref, _, ok := s.hookFor(w, r, s.permRead())
 	if !ok {
 		return
 	}
@@ -74,43 +74,49 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 // hookFor reads the incoming webhook the entity parameter names, as the
-// user, and whether they hold perm on it: "" when they don't. It writes
-// why not when ok is false.
-func (s *server) hookFor(w http.ResponseWriter, r *http.Request, perm string) (ref string, ok bool) {
+// user, with its owner, and whether they hold perm on it: "" when they
+// don't. It writes why not when ok is false.
+func (s *server) hookFor(w http.ResponseWriter, r *http.Request, perm string) (ref, owner string, ok bool) {
 	who := r.Header.Get(identity.Header)
 	if who == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to see what an incoming webhook received")
-		return "", false
+		return "", "", false
 	}
 	ref = strings.ToLower(r.URL.Query().Get("entity"))
 	if !refRE.MatchString(ref) || !strings.HasPrefix(ref, hookKind+":") {
 		writeError(w, http.StatusBadRequest, "bad_entity", "entity is "+hookKind+":namespace/name")
-		return "", false
+		return "", "", false
 	}
-	_, err := s.catalog.ReadAs(r.Context(), ref, who)
+	raw, err := s.catalog.ReadAs(r.Context(), ref, who)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such incoming webhook")
-		return "", false
+		return "", "", false
 	case err != nil:
 		writeError(w, http.StatusBadGateway, "catalog_unavailable", "the catalog is unavailable right now")
-		return "", false
+		return "", "", false
 	}
 	allowed, err := s.authz.Allowed(r.Context(), who, authz.Check{Permission: perm, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "permission_unavailable", "permissions can't be checked right now")
-		return "", false
+		return "", "", false
 	}
 	if !allowed {
-		return "", true
+		return "", "", true
 	}
-	return ref, true
+	// As the plugin reads it, which may read an owner this user can't.
+	if hooks, _ := s.hooks.Load(r.Context()); hooks[strings.TrimPrefix(ref, hookKind+":")] != nil {
+		return ref, hooks[strings.TrimPrefix(ref, hookKind+":")].Owner, true
+	}
+	var e hookEntity
+	_ = json.Unmarshal(raw, &e)
+	return ref, e.owner(), true
 }
 
 // handleReceived answers a page of an incoming webhook's records, newest
 // first: offset cursors, with the total.
 func (s *server) handleReceived(w http.ResponseWriter, r *http.Request) {
-	ref, ok := s.hookFor(w, r, s.permRead())
+	ref, owner, ok := s.hookFor(w, r, s.permRead())
 	if !ok {
 		return
 	}
@@ -141,7 +147,7 @@ func (s *server) handleReceived(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "permission_unavailable", "permissions can't be checked right now")
 		return
 	}
-	recs := s.received.list(ref)
+	recs := s.received.list(ref, owner)
 	page := []map[string]any{}
 	refused := 0
 	for _, rec := range recs {
@@ -170,7 +176,7 @@ func (s *server) handleReceived(w http.ResponseWriter, r *http.Request) {
 // masked, the body, and the CDEvent made of it. Each look is audited
 // before it is answered.
 func (s *server) handleRequest(w http.ResponseWriter, r *http.Request) {
-	ref, ok := s.hookFor(w, r, s.permPayload())
+	ref, owner, ok := s.hookFor(w, r, s.permPayload())
 	if !ok {
 		return
 	}
@@ -178,7 +184,7 @@ func (s *server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to see what was sent to this incoming webhook ("+s.permPayload()+")")
 		return
 	}
-	rec, found := s.received.get(ref, r.PathValue("id"))
+	rec, found := s.received.get(ref, owner, r.PathValue("id"))
 	if !found || rec.Exchange == nil {
 		writeError(w, http.StatusNotFound, "not_found", "no request kept for "+r.PathValue("id")+": only the latest 50 are")
 		return

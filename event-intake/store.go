@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,63 +16,21 @@ import (
 	"time"
 )
 
-// keepFor is how long the plugin keeps what it took: event ids seen, for
-// telling one sent again, and events, for subscribers that missed some.
-const keepFor = 24 * time.Hour
-
-// seen remembers events by source and id for keepFor, so the same event
-// sent twice, such as by a tool trying again, is one event. It is saved to
-// a file as it changes.
-//
-// More than one replica: seen and the log are the plugin's state on disk,
-// behind these small types, so they can move to the shared store the
-// multi-instance plan puts in core (Redis-protocol for seen, PostgreSQL for
-// the log) without the intake changing.
-type seen struct {
-	path string
-	now  func() time.Time
-
-	mu   sync.Mutex
-	keys map[string]time.Time
-}
-
-func openSeen(path string, now func() time.Time) (*seen, error) {
-	s := &seen{path: path, now: now, keys: map[string]time.Time{}}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &s.keys); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return s, nil
-}
-
-func (s *seen) has(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.keys[key]
-	return ok && s.now().Sub(t) <= keepFor
-}
-
-// add records keys, dropping those older than keepFor, and saves them.
-func (s *seen) add(keys ...string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	for k, t := range s.keys {
-		if now.Sub(t) > keepFor {
-			delete(s.keys, k)
-		}
-	}
-	for _, k := range keys {
-		s.keys[k] = now
-	}
-	return writeFileAtomic(s.path, s.keys)
-}
+const (
+	// keepFor is how long the plugin keeps what it took, for telling one
+	// sent again and for subscribers that missed some: the day an event's
+	// timestamp may lie back, and the little it may lie ahead, so none can
+	// be sent again once it is forgotten.
+	keepFor = maxAge + maxAhead
+	// overhead is about what an event takes besides its data.
+	overhead = 512
+	// scanChunk is how many events listEvents checks the caller's
+	// permission on at once, scanMost how many it looks at for one page and
+	// scanBytes about how large a page is.
+	scanChunk = 100
+	scanMost  = 5000
+	scanBytes = 1 << 20
+)
 
 // event is an event the plugin took, as listEvents answers it and as it
 // is published.
@@ -81,11 +42,17 @@ type event struct {
 	Time    time.Time       `json:"time"`
 	Data    json.RawMessage `json:"data"`
 	seq     uint64
+	key     string // what a duplicate is told by
+	by      string // who sent it
 }
+
+func (e *event) size() int64 { return int64(len(e.Data) + overhead) }
 
 // record is an event as the log keeps it, a line each, with its number.
 type record struct {
 	Seq uint64 `json:"seq"`
+	Key string `json:"key"`
+	By  string `json:"by"`
 	event
 }
 
@@ -93,94 +60,201 @@ type record struct {
 // one per line, synced before an event is answered as taken: an accepted
 // event is on disk. published is the number of the newest event core has
 // taken, saved beside it, so events taken and not yet published are
-// published after a restart.
+// published after a restart. The events kept also tell which were sent
+// before.
+//
+// More than one replica: the log is the plugin's state on disk, behind
+// this small type, so it can move to the shared store the multi-instance
+// plan puts in core without the intake changing.
 type eventLog struct {
 	path string
 	now  func() time.Time
 
 	mu        sync.Mutex
 	events    []event
-	seq       uint64 // the newest event's
-	gone      uint64 // the newest dropped as too old; a cursor before it is gone
+	keys      map[string]struct{} // the events' keys
+	bytes     int64               // about what the events take
+	byBytes   map[string]int64    // the same, for each sender
+	size      int64               // the file's; what is past it is a write that failed
+	seq       uint64              // the newest event's
+	gone      uint64              // the newest dropped as too old; a cursor before it is gone
 	published uint64
 }
 
 func openEventLog(path string, now func() time.Time) (*eventLog, error) {
-	l := &eventLog{path: path, now: now}
+	l := &eventLog{path: path, now: now, keys: map[string]struct{}{}, byBytes: map[string]int64{}}
 	if b, err := os.ReadFile(path + ".published"); err == nil {
-		l.published, _ = strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+		if l.published, err = strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err != nil {
+			// Publishing again is safe: subscribers take an event once.
+			slog.Warn("can't read how far events are published; publishing those kept again", "err", err)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return l, nil
-	}
-	if err != nil {
+	if err := l.read(); err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	for sc.Scan() {
-		var r record
-		if json.Unmarshal(sc.Bytes(), &r) != nil || r.Seq <= l.seq {
-			continue // a line cut short when the plugin stopped
-		}
-		r.event.seq = r.Seq
-		l.events = append(l.events, r.event)
-		l.seq = r.Seq
+	// Events are dropped from the start, so the first kept tells what is
+	// gone. Numbers go on from the last published even when no event is
+	// left, or an older log was restored: one is never given twice.
+	if len(l.events) > 0 {
+		l.gone = l.events[0].seq - 1
 	}
 	if l.published > l.seq {
-		l.published = l.seq // a log restored from an older backup
+		l.seq, l.gone = l.published, l.published
 	}
 	l.prune()
-	return l, sc.Err()
+	return l, nil
 }
 
-// append numbers evs, writes them and syncs, all or none.
-func (l *eventLog) append(evs []event) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var buf []byte
-	for i := range evs {
-		evs[i].seq = l.seq + uint64(i) + 1
-		b, err := json.Marshal(record{evs[i].seq, evs[i]})
+// read reads the file, and cuts off a last line that was only half written.
+func (l *eventLog) read() error {
+	f, err := os.OpenFile(l.path, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := r.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			if len(line) > 0 {
+				slog.Warn("dropping an event that was only half written; its sender was never told it was taken")
+				return f.Truncate(l.size)
+			}
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		buf = append(append(buf, b...), '\n')
+		l.size += int64(len(line))
+		var rec record
+		if err := json.Unmarshal(line, &rec); err != nil || rec.Seq <= l.seq {
+			slog.Error("skipping a damaged line of the event log", "after", l.seq, "err", err)
+			continue
+		}
+		rec.event.seq, rec.event.key, rec.event.by = rec.Seq, rec.Key, rec.By
+		l.keep(rec.event)
 	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// keep adds e to the events in memory.
+func (l *eventLog) keep(e event) {
+	l.events = append(l.events, e)
+	l.seq = e.seq
+	l.keys[e.key] = struct{}{}
+	l.bytes += e.size()
+	l.byBytes[e.by] += e.size()
+}
+
+var (
+	// errFull is the log at its limit, errSenderFull a sender at theirs.
+	errFull       = errors.New("the events kept take all the room there is")
+	errSenderFull = errors.New("the sender's events take all the room they may")
+)
+
+// append numbers evs, writes them and syncs, all or none, leaving out
+// those sent before; it answers which it took. max is about how many bytes
+// of events are kept in all, a quarter of them each sender's.
+func (l *eventLog) append(evs []event, max int64) ([]bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prune()
+	taken := make([]bool, len(evs))
+	batch := map[string]bool{}
+	var add []event
+	var buf []byte
+	var total int64
+	by := map[string]int64{}
+	for i, e := range evs {
+		if _, dup := l.keys[e.key]; dup || batch[e.key] {
+			continue
+		}
+		batch[e.key], taken[i] = true, true
+		e.seq = l.seq + uint64(len(add)) + 1
+		b, err := json.Marshal(record{e.seq, e.key, e.by, e})
+		if err != nil {
+			return nil, err
+		}
+		buf = append(append(buf, b...), '\n')
+		add = append(add, e)
+		total += e.size()
+		by[e.by] += e.size()
+	}
+	if len(add) == 0 {
+		return taken, nil
+	}
+	if l.bytes+total > max {
+		return nil, errFull
+	}
+	for who, n := range by {
+		if l.byBytes[who]+n > max/4 {
+			return nil, errSenderFull
+		}
+	}
+	if err := l.write(buf); err != nil {
+		return nil, err
+	}
+	for _, e := range add {
+		l.keep(e)
+	}
+	// Dropped events leave the file once they are more than half of it, so
+	// it isn't written again for each.
+	if l.size > 2*l.bytes+1<<20 {
+		if err := l.rewrite(); err != nil {
+			slog.Error("can't shorten the event log; trying again with the next event", "err", err)
+		}
+	}
+	return taken, nil
+}
+
+// write adds buf to the file after what is known to be whole: what a write
+// that failed left is cut off first, or it would spoil the next line.
+func (l *eventLog) write(buf []byte) error {
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(buf)
+	err = f.Truncate(l.size)
+	if err == nil {
+		_, err = f.WriteAt(buf, l.size)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	if err == nil && l.size == 0 {
+		err = syncDir(filepath.Dir(l.path)) // the file may be new
 	}
 	if err != nil {
-		return err
+		// Not answered as taken, so not to be read after a restart.
+		_ = f.Truncate(l.size)
+		return errors.Join(err, f.Close())
 	}
-	l.seq += uint64(len(evs))
-	l.events = append(l.events, evs...)
-	if l.prune() {
-		if err := l.rewrite(); err != nil {
-			return fmt.Errorf("events are kept, but older ones can't be dropped: %w", err)
-		}
+	l.size += int64(len(buf))
+	// Synced, so taken, whatever closing says.
+	if err := f.Close(); err != nil {
+		slog.Warn("closing the event log failed", "err", err)
 	}
 	return nil
 }
 
-// unpublished answers up to n events core hasn't taken yet, oldest first.
-func (l *eventLog) unpublished(n int) []event {
+// unpublished answers the oldest events core hasn't taken yet: up to n, of
+// about bytes in all, and at least one when there is one.
+func (l *eventLog) unpublished(n int, bytes int64) []event {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	i := l.index(l.published + 1)
-	return slices.Clone(l.events[i:min(i+n, len(l.events))])
+	from := l.index(l.published + 1)
+	to := from
+	for to < len(l.events) && to-from < n {
+		if bytes -= l.events[to].size(); bytes < 0 && to > from {
+			break
+		}
+		to++
+	}
+	return slices.Clone(l.events[from:to])
 }
 
 // markPublished records that core took the events up to number seq.
@@ -191,7 +265,7 @@ func (l *eventLog) markPublished(seq uint64) error {
 		return nil
 	}
 	l.published = seq
-	return os.WriteFile(l.path+".published", []byte(strconv.FormatUint(seq, 10)), 0o600)
+	return writeSynced(l.path+".published", []byte(strconv.FormatUint(seq, 10)))
 }
 
 // backlog is how many events wait to be published.
@@ -199,6 +273,13 @@ func (l *eventLog) backlog() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.events) - l.index(l.published+1)
+}
+
+// kept is about how many bytes the events kept take.
+func (l *eventLog) kept() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.bytes
 }
 
 // index is where the first event numbered seq or later is.
@@ -215,19 +296,25 @@ func (l *eventLog) index(seq uint64) int {
 	return i
 }
 
-// prune drops events older than keepFor that core took; it reports whether
-// it did. One core hasn't taken is kept however old, to be published yet.
-func (l *eventLog) prune() bool {
+// prune drops events older than keepFor that core took. One core hasn't
+// taken is kept however old, to be published yet.
+func (l *eventLog) prune() {
 	cut := l.now().Add(-keepFor)
 	i := 0
-	for i < len(l.events) && l.events[i].seq <= l.published && l.events[i].Time.Before(cut) {
-		l.gone = l.events[i].seq
-		i++
+	for ; i < len(l.events) && l.events[i].seq <= l.published && l.events[i].Time.Before(cut); i++ {
+		e := &l.events[i]
+		l.gone = e.seq
+		delete(l.keys, e.key)
+		l.bytes -= e.size()
+		if l.byBytes[e.by] -= e.size(); l.byBytes[e.by] <= 0 {
+			delete(l.byBytes, e.by)
+		}
 	}
+	clear(l.events[:i])
 	l.events = l.events[i:]
-	return i > 0
 }
 
+// rewrite writes the file anew with the events kept.
 func (l *eventLog) rewrite() error {
 	tmp := l.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -235,14 +322,24 @@ func (l *eventLog) rewrite() error {
 		return err
 	}
 	w := bufio.NewWriter(f)
+	var size int64
 	for _, e := range l.events {
-		b, _ := json.Marshal(record{e.seq, e})
-		w.Write(append(b, '\n'))
+		b, err := json.Marshal(record{e.seq, e.key, e.by, e})
+		if err != nil {
+			f.Close()
+			return err
+		}
+		size += int64(len(b)) + 1
+		w.Write(append(b, '\n')) // an error stays for Flush
 	}
 	if err := errors.Join(w.Flush(), f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp, l.path)
+	if err := os.Rename(tmp, l.path); err != nil {
+		return err
+	}
+	l.size = size
+	return syncDir(filepath.Dir(l.path))
 }
 
 var (
@@ -250,10 +347,12 @@ var (
 	errBadCursor = errors.New("bad cursor")
 )
 
-// scan calls keep with the events after cursor ("" for the oldest kept),
-// in order, until keep has taken limit or there are no more; it answers
-// the cursor to read on from: the last event looked at.
-func (l *eventLog) scan(cursor string, limit int, keep func([]event) ([]event, error)) ([]event, string, error) {
+// scan answers up to limit of the events after cursor ("" for the oldest
+// kept) that allowed lets through, in order, and the cursor to read on
+// from: the last event looked at. A page can end early, even empty, when
+// it is large or few events are the caller's; there are no more only when
+// the cursor stays the same.
+func (l *eventLog) scan(cursor string, limit int, allowed func([]event) ([]bool, error)) ([]event, string, error) {
 	l.mu.Lock()
 	l.prune()
 	var after uint64
@@ -263,33 +362,39 @@ func (l *eventLog) scan(cursor string, limit int, keep func([]event) ([]event, e
 			l.mu.Unlock()
 			return nil, "", errBadCursor
 		}
-		// A cursor past the newest event is of a log that started over,
-		// such as one restored from an older backup: what came after it
-		// can't be told, so it is gone too.
+		// A cursor past the newest event is of a log that started over:
+		// what came after it can't be told, so it is gone too.
 		if n < l.gone || n > l.seq {
 			l.mu.Unlock()
 			return nil, "", errGone
 		}
 		after = n
 	}
-	rest := slices.Clone(l.events[l.index(after+1):])
-	newest := l.seq
+	i := l.index(after + 1)
+	rest := slices.Clone(l.events[i:min(i+scanMost, len(l.events))])
+	if cursor == "" && len(rest) == 0 {
+		after = l.seq
+	}
 	l.mu.Unlock()
 
 	var out []event
-	next := after
-	for len(rest) > 0 && len(out) < limit {
-		chunk := rest[:min(len(rest), limit-len(out))]
+	next, room := after, int64(scanBytes)
+	for len(rest) > 0 {
+		chunk := rest[:min(len(rest), scanChunk)]
 		rest = rest[len(chunk):]
-		kept, err := keep(chunk)
+		ok, err := allowed(chunk)
 		if err != nil {
 			return nil, "", err
 		}
-		out = append(out, kept...)
-		next = chunk[len(chunk)-1].seq
-	}
-	if cursor == "" && len(out) == 0 && len(rest) == 0 {
-		next = newest
+		for i, e := range chunk {
+			if ok[i] {
+				if room -= e.size(); len(out) == limit || room < 0 && len(out) > 0 {
+					return out, strconv.FormatUint(next, 10), nil
+				}
+				out = append(out, e)
+			}
+			next = e.seq
+		}
 	}
 	return out, strconv.FormatUint(next, 10), nil
 }
@@ -299,9 +404,32 @@ func writeFileAtomic(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeSynced(path, b)
+}
+
+// writeSynced writes b to path through a temporary file, so a crash leaves
+// the old or the new.
+func writeSynced(path string, b []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
 	return os.Rename(tmp, path)
+}
+
+// syncDir makes a file made or renamed in dir last.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }

@@ -401,7 +401,7 @@ func TestReceivedFloodKeepsTools(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		g.deliver(hookPath, http.Header{"X-Hub-Signature-256": {"sha256=00"}}, body)
 	}
-	recs := g.s.received.list(ghRef)
+	recs := g.s.received.list(ghRef, "group:default/dev")
 	if len(recs) != 1+maxRefused || recs[len(recs)-1].Result != statusAccepted {
 		t.Errorf("%d kept, oldest %+v", len(recs), recs[len(recs)-1])
 	}

@@ -76,6 +76,7 @@ type rig struct {
 	hooks    []string // IncomingWebhook entities, as JSON
 	audited  int      // audit events reported before the rig
 	coreDown bool
+	refuse   string // core refuses a call with an event of this name
 	stop     context.CancelFunc
 }
 
@@ -200,6 +201,16 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 			Events []map[string]any `json:"events"`
 		}
 		json.Unmarshal(body, &in)
+		g.mu.Lock()
+		refuse := g.refuse
+		g.mu.Unlock()
+		for _, e := range in.Events {
+			data, _ := json.Marshal(e["data"])
+			if refuse != "" && strings.Contains(string(data), `"name":"`+refuse+`"`) || len(data) > maxDataBytes || len(body) > 1<<20 {
+				writeError(w, http.StatusBadRequest, "bad_request", "an event is wrong")
+				return
+			}
+		}
 		g.mu.Lock()
 		g.events = append(g.events, in.Events...)
 		g.mu.Unlock()
@@ -456,7 +467,7 @@ func TestUnpublishedKept(t *testing.T) {
 		return l
 	}
 	l := open()
-	if err := l.append([]event{{ID: "a", Time: now}, {ID: "b", Time: now}}); err != nil {
+	if _, err := l.append([]event{{ID: "a", key: "a", Time: now}, {ID: "b", key: "b", Time: now}}, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.markPublished(1); err != nil {
@@ -464,7 +475,7 @@ func TestUnpublishedKept(t *testing.T) {
 	}
 	now = now.Add(3 * 24 * time.Hour)
 	l = open()
-	if evs := l.unpublished(10); len(l.events) != 1 || len(evs) != 1 || evs[0].ID != "b" {
+	if evs := l.unpublished(10, 1<<20); len(l.events) != 1 || len(evs) != 1 || evs[0].ID != "b" {
 		t.Fatalf("kept %+v, to publish %+v", l.events, evs)
 	}
 	if err := l.markPublished(2); err != nil {

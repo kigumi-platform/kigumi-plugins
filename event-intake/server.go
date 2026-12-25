@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +42,11 @@ const (
 	maxMaxBodyBytes        = 10 << 20
 	defaultEventsPerMinute = 600
 	maxConfigBytes         = 1 << 20
-	publishBatch           = 500
+	defaultMaxKeptBytes    = 256 << 20
+	// publishBatch and publishBytes are how many events, of about how many
+	// bytes, go to core at once: core takes 500, of 1 MiB.
+	publishBatch = 500
+	publishBytes = 512 << 10
 )
 
 // auditSend is cdevents.v1's audit type for events sent.
@@ -53,6 +56,7 @@ const auditSend = "cdevents.event.create"
 type config struct {
 	MaxBodyBytes    int64
 	EventsPerMinute int
+	MaxKeptBytes    int64
 	Rules           []*matchRule
 	SecretsDir      string
 }
@@ -60,6 +64,7 @@ type config struct {
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		MaxBodyBytes int64 `json:"maxBodyBytes"`
+		MaxKeptBytes int64 `json:"maxKeptBytes"`
 		RateLimit    struct {
 			EventsPerMinute int `json:"eventsPerMinute"`
 		} `json:"rateLimit"`
@@ -74,12 +79,18 @@ func parseConfig(raw []byte) (*config, error) {
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
-	c := &config{MaxBodyBytes: in.MaxBodyBytes, EventsPerMinute: in.RateLimit.EventsPerMinute, SecretsDir: in.SecretsDir}
+	c := &config{MaxBodyBytes: in.MaxBodyBytes, EventsPerMinute: in.RateLimit.EventsPerMinute, MaxKeptBytes: in.MaxKeptBytes, SecretsDir: in.SecretsDir}
 	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	if c.MaxBodyBytes < 1<<16 || c.MaxBodyBytes > maxMaxBodyBytes {
 		return nil, fmt.Errorf("maxBodyBytes is %d to %d", 1<<16, maxMaxBodyBytes)
+	}
+	if c.MaxKeptBytes == 0 {
+		c.MaxKeptBytes = defaultMaxKeptBytes
+	}
+	if c.MaxKeptBytes < 16<<20 || c.MaxKeptBytes > 16<<30 {
+		return nil, fmt.Errorf("maxKeptBytes is %d to %d", 16<<20, int64(16<<30))
 	}
 	if c.EventsPerMinute == 0 {
 		c.EventsPerMinute = defaultEventsPerMinute
@@ -116,7 +127,6 @@ type server struct {
 	// tests.
 	verify func(ctx context.Context, token string) (identity.Identity, error)
 
-	seen   *seen
 	log    *eventLog
 	wake   chan struct{}
 	limits *limiter
@@ -135,6 +145,7 @@ type server struct {
 		reg       *metrics.Registry
 		received  *prometheus.CounterVec
 		published *prometheus.CounterVec
+		skipped   *prometheus.CounterVec
 		hooks     *prometheus.CounterVec
 	}
 
@@ -157,9 +168,6 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.received = newReceived(filepath.Join(dataDir, "received"))
 	s.assume = serviceaccount.NewAssumer(core, token, nil).Assume
 	var err error
-	if s.seen, err = openSeen(filepath.Join(dataDir, "seen.json"), func() time.Time { return s.now() }); err != nil {
-		return nil, err
-	}
 	if s.log, err = openEventLog(filepath.Join(dataDir, "events.jsonl"), func() time.Time { return s.now() }); err != nil {
 		return nil, err
 	}
@@ -186,8 +194,10 @@ func (s *server) initMetrics() {
 	s.m.reg = r
 	s.m.received = r.Counter("events_received_total", "Events sent to the plugin, by status: accepted, duplicate, unmatched, forbidden, invalid, unsupported_type or too_old.", "status")
 	s.m.published = r.Counter("events_published_total", "Events core took from the plugin, by type.", "type")
+	s.m.skipped = r.Counter("events_skipped_total", "Events core refused, which are kept for listEvents but not published, by type.", "type")
 	s.m.hooks = r.Counter("webhook_requests_total", "Requests to incoming webhooks, by result: taken, filtered, refused, map_failed, forbidden or unavailable.", "result")
 	r.GaugeFunc("publish_backlog", "Events taken and not yet published to core.", func() float64 { return float64(s.log.backlog()) })
+	r.GaugeFunc("kept_bytes", "About how many bytes the events kept take, of maxKeptBytes.", func() float64 { return float64(s.log.kept()) })
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }
 
@@ -320,7 +330,18 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, c *config, from 
 	results, accepted, err := s.take(r.Context(), c, from, items)
 	if err != nil {
 		var retry *errRetry
-		if errors.As(err, &retry) {
+		switch {
+		case errors.Is(err, errSenderFull):
+			slog.WarnContext(r.Context(), "a sender's events take a quarter of maxKeptBytes; refusing more", "sender", from.sub)
+			w.Header().Set("Retry-After", "600")
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "the events kept from "+from.sub+" in the last day take all the room they may; send fewer or smaller ones")
+			return
+		case errors.Is(err, errFull):
+			slog.ErrorContext(r.Context(), "the events kept take all of maxKeptBytes; refusing more")
+			w.Header().Set("Retry-After", "600")
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "there is no room for more events now; try again later")
+			return
+		case errors.As(err, &retry):
 			slog.WarnContext(r.Context(), "can't take events now", "err", err)
 			w.Header().Set("Retry-After", "30")
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "events can't be matched or checked now; try again")
@@ -356,7 +377,6 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 	now := s.now().UTC()
 	results := make([]result, len(items))
 	types := make([]string, len(items))
-	batch := map[string]bool{}
 	var checks []authz.Check
 	var asked []int
 	for i, it := range items {
@@ -400,32 +420,38 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 		}
 	}
 	var evs []event
-	var keys []string
+	var at []int // evs' places in items
 	for _, i := range asked {
 		res := &results[i]
 		if res.Status != "" {
 			continue
 		}
 		e := items[i].ev
-		if s.seen.has(e.key()) || batch[e.key()] {
-			res.Status = statusDuplicate
+		data, err := json.Marshal(e.data(from.sub, from.via))
+		if err != nil || len(data) > maxDataBytes {
+			res.Status, res.Message = statusInvalid, fmt.Sprintf("the event is over %d KiB; send a smaller subject.content", maxDataBytes>>10)
 			continue
 		}
-		batch[e.key()] = true
-		data, _ := json.Marshal(e.data(from.sub, from.via))
-		sum := sha256.Sum256([]byte(e.key()))
-		evs = append(evs, event{ID: "cde-" + hex.EncodeToString(sum[:12]), Type: types[i], Source: s.name, Subject: res.Entity, Time: now, Data: data})
-		keys = append(keys, e.key())
+		// The id is made from when it came too: one sent again after its
+		// first is forgotten is a new event, which subscribers take.
+		key := e.key(from.sub, from.via, res.Entity)
+		evs = append(evs, event{ID: "cde-" + digest(key, now.Format(time.RFC3339Nano)), Type: types[i], Source: s.name, Subject: res.Entity, Time: now, Data: data, key: key, by: from.sub})
+		at = append(at, i)
 	}
 	if len(evs) > 0 {
-		if err := s.log.append(evs); err != nil {
+		taken, err := s.log.append(evs, c.MaxKeptBytes)
+		if err != nil {
 			return nil, nil, err
 		}
-		if err := s.seen.add(keys...); err != nil {
-			// Taken all the same: a duplicate sent later is told by the
-			// event's id, which subscribers take once.
-			slog.Error("can't save the events seen", "err", err)
+		var accepted []event
+		for j, ok := range taken {
+			if ok {
+				accepted = append(accepted, evs[j])
+			} else {
+				results[at[j]].Status = statusDuplicate
+			}
 		}
+		evs = accepted
 		select {
 		case s.wake <- struct{}{}:
 		default:
@@ -500,22 +526,12 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	evs, next, err := s.log.scan(r.URL.Query().Get("cursor"), limit, func(chunk []event) ([]event, error) {
+	evs, next, err := s.log.scan(r.URL.Query().Get("cursor"), limit, func(chunk []event) ([]bool, error) {
 		checks := make([]authz.Check, len(chunk))
 		for i, e := range chunk {
 			checks[i] = authz.Check{Permission: permissions.CDEventsEventRead, Resource: &authz.Resource{Type: "catalog-entity", Ref: e.Subject}}
 		}
-		allowed, err := s.authz.AllowedBatch(r.Context(), tok, checks)
-		if err != nil {
-			return nil, err
-		}
-		var out []event
-		for i, e := range chunk {
-			if allowed[i] {
-				out = append(out, e)
-			}
-		}
-		return out, nil
+		return s.authz.AllowedBatch(r.Context(), tok, checks)
 	})
 	switch {
 	case errors.Is(err, errGone):
@@ -550,8 +566,9 @@ func (s *server) run(ctx context.Context) {
 // by its id, so one sent twice is one event.
 func (s *server) publish(ctx context.Context) {
 	backoff := time.Second
+	most := publishBatch
 	for {
-		evs := s.log.unpublished(publishBatch)
+		evs := s.log.unpublished(most, publishBytes)
 		if len(evs) == 0 {
 			s.health.Set("Publishing", true, "UpToDate", "")
 			select {
@@ -571,9 +588,16 @@ func (s *server) publish(ctx context.Context) {
 		var refused *events.RefusedError
 		switch {
 		case errors.As(err, &refused):
-			// A bug, such as a type the manifest lacks: holding them back
+			// One of them is wrong, by core: it takes all or none, so they
+			// go in halves until the one is alone. Holding that one back
 			// would hold back every event after.
-			slog.Error("core refused events; skipping them", "err", err, "events", len(evs), "first", evs[0].ID)
+			if len(evs) > 1 {
+				most = len(evs) / 2
+				continue
+			}
+			slog.Error("core refused an event; it isn't published", "err", err, "event", evs[0].ID, "type", evs[0].Type)
+			s.m.skipped.WithLabelValues(evs[0].Type).Inc()
+			most = publishBatch
 		case err != nil:
 			s.health.Set("Publishing", false, "CoreUnavailable", "events wait to be published: "+err.Error())
 			wait := max(backoff, events.RetryAfter(err))
@@ -588,6 +612,7 @@ func (s *server) publish(ctx context.Context) {
 			for _, e := range evs {
 				s.m.published.WithLabelValues(e.Type).Inc()
 			}
+			most = min(most*2, publishBatch)
 		}
 		backoff = time.Second
 		if err := s.log.markPublished(evs[len(evs)-1].seq); err != nil {
@@ -615,6 +640,8 @@ type bucket struct {
 const maxBuckets = 10000
 
 // take takes n events' worth for who, or answers how long until there is.
+// More than a minute's worth goes when the bucket is full, and is paid back
+// before the next: waiting would never make room for it.
 func (l *limiter) take(who string, n, perMinute int) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -634,8 +661,8 @@ func (l *limiter) take(who string, n, perMinute int) (bool, time.Duration) {
 	rate := float64(perMinute) / 60
 	b.tokens = min(float64(perMinute), b.tokens+now.Sub(b.at).Seconds()*rate)
 	b.at = now
-	if b.tokens < float64(n) {
-		return false, time.Duration((float64(n) - b.tokens) / rate * float64(time.Second))
+	if want := float64(min(n, perMinute)); b.tokens < want {
+		return false, time.Duration((want - b.tokens) / rate * float64(time.Second))
 	}
 	b.tokens -= float64(n)
 	return true, 0
@@ -676,6 +703,8 @@ func (s *server) manifest() map[string]any {
 			"properties": map[string]any{
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest request taken, in bytes; a larger one is answered 413"},
+				"maxKeptBytes": map[string]any{"type": "integer", "minimum": 16 << 20, "maximum": int64(16 << 30), "default": defaultMaxKeptBytes,
+					"description": "About how many bytes the last day's events may take, in memory and twice that on disk; each sender's may take a quarter. Past it, 429 for the sender or 503"},
 				"rateLimit": map[string]any{"type": "object", "additionalProperties": false, "description": "How many events each sender may send",
 					"properties": map[string]any{"eventsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": defaultEventsPerMinute,
 						"description": "Events a minute for each sender, a service account or plugin; past it, 429 with Retry-After"}}},

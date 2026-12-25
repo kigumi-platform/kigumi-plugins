@@ -7,8 +7,8 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
 - **Takes CDEvents** at `/api/_cap/cdevents.v1/events`, in every CloudEvents mode (binary, structured, batch), or as plain JSON.
 - **Ties each event to an entity, as the sender.** The sender reads the entity itself, so a tool never learns of an entity its account can't see.
 - **Checks who may send.** The sender needs `cdevents.event.create` on the entity: a team's CI speaks only for the team's entities.
-- **Drops duplicates** by the event's `source` and `id`, for a day.
-- **Never loses an accepted event.** It is on disk before the answer, and published to core in order once core is back.
+- **Drops duplicates** by the event's `source`, `id` and type, from the same sender about the same entity, for a day.
+- **Never loses an accepted event.** It is on disk before the answer, and published to core in order once core is back. A write cut short by a crash or a full disk costs no other event.
 - **Keeps a day of events** for subscribers that missed some (`listEvents`).
 - **Takes tools' own webhooks** through a team's IncomingWebhook, for tools that can't send CDEvents, such as GitHub or a monitoring tool.
 - **Does not** keep a history of events beyond a day, or show them on a page. It doesn't take other CDEvents types, or custom ones (`dev.cdeventsx.*`).
@@ -107,11 +107,11 @@ Secrets are named, never written in the catalog. Each is a file in the owner's f
 
 **Mapping.** The first mapping whose `when` is true makes the event. Each field is a CEL expression of `body` (the JSON, or a form's `payload` field) and `headers` (lowercase names). Each gives a string: wrap a number in `string()`, as `string(body.workflow_run.id)`. A field, `subject` or `timestamp` naming what the request hasn't is left out; an `id` or `entity` that can't be worked out fails the request (`422 map_failed`). `id` is required: a redelivery with the same id is one event. `entity` is optional; without it, the event is matched by `fields.repository` or `fields.artifactId`, as any CDEvent. A request no mapping takes is answered `204`.
 
-**Answers.** A path that names no IncomingWebhook and a request that fails its check are both `401`, so the answer doesn't tell which exist. Refusals are audited as `cdevents.webhook.refuse`, one event per IncomingWebhook and address each minute. Otherwise the answer is as for one event below; `403` also when the account isn't the owner's or doesn't name event-intake.
+**Answers.** A path that names no IncomingWebhook and a request that fails its check are both `401`, so the answer doesn't tell which exist. A secret that is missing or can't be used is `401` too: the Received tab and the `Ready` condition show it. Refusals are audited as `cdevents.webhook.refuse`, one event per IncomingWebhook and address each minute. Otherwise the answer is as for one event below; `403` also when the account isn't the owner's or doesn't name event-intake.
 
 ### The Received tab
 
-An IncomingWebhook's page has a Received tab: its latest 200 requests checked as the tool's, and apart from them its latest 20 refused, so strangers' requests can't push the tool's out. Each shows what it came to: an event made, sent before, filtered out, refused and why, or why no event was made. Details shows a request's headers, credentials and signatures as `…`, its body (not for a refused one) and the event made of it.
+An IncomingWebhook's page has a Received tab: its latest 200 requests checked as the tool's, and apart from them its latest 20 refused, so strangers' requests can't push the tool's out. Each shows what it came to: an event made, sent before, filtered out, refused and why, or why no event was made. When an IncomingWebhook gets another owner, the tab starts empty. Details shows a request's headers, credentials and signatures as `…`, its body (not for a refused one) and the event made of it.
 
 | Permission, on the IncomingWebhook | Lets one |
 |---|---|
@@ -157,13 +157,13 @@ An event that matches nothing is `unmatched`, and a URL two Repositories share i
 | Status | Means | The tool |
 |---|---|---|
 | `202` `accepted` | Taken, and published | Is done |
-| `200` `duplicate` | One with its `source` and `id` came in the last day | Is done |
-| `400` `invalid` / `too_old` | Not a CDEvent, or its timestamp is more than a day ago or 5 minutes ahead | Fixes the event |
+| `200` `duplicate` | The sender sent one with its `source`, `id` and type about the entity in the last day | Is done |
+| `400` `invalid` / `too_old` | Not a CDEvent, over 16 KiB with what kigumi adds, or its timestamp is more than a day ago or 5 minutes ahead | Fixes the event |
 | `403` `forbidden` | The sender lacks `cdevents.event.create` on the entity | Asks for the grant |
 | `422` `unmatched` / `unsupported_type` | About no entity the sender can read, or of a type not taken | Names the entity, or sends another type |
 | `413` | Over `maxBodyBytes`, or over 100 events | Sends fewer |
-| `429` | Over `rateLimit.eventsPerMinute` for the sender | Tries again after `Retry-After` |
-| `503` | The catalog or permissions can't be read, or events can't be kept | Tries again after `Retry-After` |
+| `429` | Over `rateLimit.eventsPerMinute` for the sender, or its events kept take a quarter of `maxKeptBytes` | Tries again after `Retry-After` |
+| `503` | The catalog or permissions can't be read, or events can't be kept, such as when they take all of `maxKeptBytes` | Tries again after `Retry-After` |
 
 A batch is always `200`, with each event's status in `results`, in order. The answer is given after the event is on disk.
 
@@ -181,8 +181,9 @@ Each call is audited as `cdevents.event.create`: the events taken, and how many 
 | Option | Default | What it does |
 |---|---|---|
 | `maxBodyBytes` | `1048576` | The largest request taken, in bytes, from 64 KiB to 10 MiB. A larger one is answered `413`. |
+| `maxKeptBytes` | `268435456` | About how many bytes the last day's events may take, from 16 MiB to 16 GiB. They are kept in memory, and take up to about twice that on disk. Each sender's may take a quarter, so one can't fill it for all. |
 | `rateLimit` | | How many events each sender can send. |
-| `rateLimit.eventsPerMinute` | `600` | Events a minute for each sender, a service account or plugin, from 1 to 100000. Past it, `429` with `Retry-After`. |
+| `rateLimit.eventsPerMinute` | `600` | Events a minute for each sender, a service account or plugin, from 1 to 100000. Past it, `429` with `Retry-After`. A larger batch goes when the sender sent nothing for a minute, and counts against the next ones. |
 | `secretsDir` | none | Where incoming webhooks' secrets are: `<secretsDir>/<namespace>/<group>/<name>`. Without it, no incoming webhook takes requests. |
 | `rules` | none | How events that name no entity, Repository URL or image are tied to one, up to 50. The first rule whose `when` is true and whose `entity` gives a ref wins. |
 | `rules[].when` | always | A CEL expression of `event` (the CDEvent as sent) and `type` (its `cdevents.v1` type), giving a bool. |
@@ -192,15 +193,14 @@ Each call is audited as `cdevents.event.create`: the events taken, and how many 
 
 The plugin keeps, in its data directory:
 
-- `events.jsonl`: the events of the last day, for `listEvents`, and older ones core has yet to take, written before a tool is answered. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
-- `seen.json`: the events' sources and ids of the last day, to tell one sent again.
+- `events.jsonl`: the events of the last day, for `listEvents` and to tell one sent again, and older ones core has yet to take, written before a tool is answered. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
 - `received/`: each incoming webhook's latest requests, for its Received tab.
 
 See [the backup guide](../guides/backup.md).
 
 ## More than one replica
 
-The day of events and the ids seen are files of one replica. With more than one, they move to the shared store kigumi's multi-instance work puts in core; until then, run one replica.
+The day of events is a file of one replica. With more than one, it moves to the shared store kigumi's multi-instance work puts in core; until then, run one replica.
 
 ## Metrics
 
@@ -208,7 +208,9 @@ The day of events and the ids seen are files of one replica. With more than one,
 |---|---|---|---|
 | `event_intake_events_received_total` | counter | `status` | Events sent to the plugin, by status: `accepted`, `duplicate`, `unmatched`, `forbidden`, `invalid`, `unsupported_type` or `too_old`. |
 | `event_intake_events_published_total` | counter | `type` | Events core took from the plugin, by type. |
+| `event_intake_events_skipped_total` | counter | `type` | Events core refused, by type. They are kept for `listEvents` but not published; the log has why. |
 | `event_intake_webhook_requests_total` | counter | `result` | Requests to incoming webhooks, by result: `taken`, `filtered`, `refused`, `map_failed`, `forbidden` or `unavailable`. |
+| `event_intake_kept_bytes` | gauge | | About how many bytes the events kept take, of `maxKeptBytes`. |
 | `event_intake_publish_backlog` | gauge | | Events taken and not yet published to core. A backlog that grows means core can't take them. |
 
 ## Development
