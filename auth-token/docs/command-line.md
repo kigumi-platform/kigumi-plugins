@@ -57,7 +57,7 @@ A token can't authorize a login. So a leaked one can't make more.
 
 ## One token per machine
 
-Signing in again from a machine with the same host name ends the token it had before. The list shows that one as **Replaced by a new sign-in**. So running `kigumi auth login` again doesn't pile up tokens, and the new one doesn't count twice against `maxPerUser`.
+Signing the same tool in again on the same machine ends the token it had before. The machine is told apart by its host name. Tokens of other tools there keep working. The list shows that one as **Replaced by a new sign-in**. So running `kigumi auth login` again doesn't pile up tokens, and the new one doesn't count twice against `maxPerUser`.
 
 `kigumi auth logout` ends the token the tool holds. The list shows it as **Signed out**.
 

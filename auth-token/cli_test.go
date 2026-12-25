@@ -539,6 +539,29 @@ func TestCLIReplacesOnSignIn(t *testing.T) {
 	}
 }
 
+// Another tool on the same machine keeps its token.
+func TestCLIOtherToolKept(t *testing.T) {
+	g := newRig(t)
+	first := g.signIn(alice, "laptop-7")
+	p := newPKCE("other")
+	st := g.start(strings.Replace(startBody(flowLoopback, p, "laptop-7", ""), `"name":"kigumi"`, `"name":"deployer"`, 1), "192.0.2.1")
+	var it loginItem
+	json.Unmarshal(g.do("GET", "/api/tokens/cli/"+st.LoginID, "", &alice, nil).Body.Bytes(), &it)
+	if it.Replaces != nil {
+		t.Errorf("the page says it replaces %+v", it.Replaces)
+	}
+	u, _ := url.Parse(g.answerAs(alice, st.LoginID, "approve"))
+	code, e, out := g.tokenFor(st.LoginID, p, u.Query().Get("code"))
+	if code != 200 {
+		t.Fatalf("token: %d %s", code, e)
+	}
+	for name, tok := range map[string]string{"kigumi": first, "deployer": out["token"].(string)} {
+		if g.authenticate("Bearer "+tok) != alice.sub {
+			t.Errorf("the token of %s ended", name)
+		}
+	}
+}
+
 func TestCLILogout(t *testing.T) {
 	g := newRig(t)
 	tok := g.signIn(alice, "laptop-7")

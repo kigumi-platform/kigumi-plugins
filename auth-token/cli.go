@@ -415,11 +415,13 @@ func toolName(c loginClient) string {
 	return name
 }
 
-// sameTool selects the tokens in force of sub that a tool on host was
-// signed in with: signing it in again replaces them.
-func sameTool(sub, host string) func(*record) bool {
+// sameTool selects the tokens in force of sub that the tool c, by its name,
+// was signed in with on c's host: signing it in again replaces them, and
+// leaves those of other tools there.
+func sameTool(sub string, c loginClient) func(*record) bool {
 	return func(r *record) bool {
-		return r.Owner.Sub == sub && r.Client != nil && r.Client.Kind == toolCLI && strings.EqualFold(r.Client.Host, host)
+		return r.Owner.Sub == sub && r.Client != nil && r.Client.Kind == toolCLI &&
+			strings.EqualFold(r.Client.Name, c.Name) && strings.EqualFold(r.Client.Host, c.Host)
 	}
 }
 
@@ -586,7 +588,7 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := &record{Name: toolName(l.client), Scopes: l.scopes, Permissions: l.perms, Owner: l.approver, CreatedBy: l.approver,
 		Client: &tool{Kind: toolCLI, Name: l.client.Name, Host: l.client.Host, Flow: l.flow}}
-	tok, err := s.mint(r, cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client.Host), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
+	tok, err := s.mint(r, cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusBadRequest, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" API tokens already; revoke one on your API tokens page, then sign in again")
@@ -699,7 +701,7 @@ func (s *server) itemOfLogin(r *http.Request, c caller, l login) loginItem {
 		from := l.from
 		it.From = &from
 	}
-	same := sameTool(c.id.Sub, l.client.Host)
+	same := sameTool(c.id.Sub, l.client)
 	// list is newest first: the latest is the one shown.
 	if old := s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && same(r) }); len(old) > 0 {
 		it.Replaces = &loginReplaces{ID: old[0].ID, Name: old[0].Name, Created: old[0].Created}
@@ -910,7 +912,7 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 		if scopes, perms, ok = s.checkAccess(w, r, c, scopes, perms); !ok {
 			return
 		}
-		same := sameTool(c.id.Sub, l.client.Host)
+		same := sameTool(c.id.Sub, l.client)
 		if n := s.store.inForce(func(r *record) bool { return r.Owner.Sub == c.id.Sub && !same(r) }); n >= cfg.MaxPerUser {
 			writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 			return
