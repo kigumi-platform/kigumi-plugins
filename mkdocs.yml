@@ -1,0 +1,123 @@
+# The menu of these docs where a site shows them, such as kigumi's docs
+# plugin. make docs-lint fails when a page is missing here or gone.
+site_name: kigumi plugins
+docs_dir: .
+not_in_nav: |
+  AGENTS.md
+  CLAUDE.md
+  examples/demo/git-docs/**
+  examples/demo/handbook/**
+  examples/demo/templates/**
+  registry/testdata/**
+  scm/testdata/**
+nav:
+  - Overview: README.md
+  - Try it:
+      - Demo: examples/demo/README.md
+      - Compose: examples/compose/README.md
+  - Guides:
+      - Events: guides/events.md
+      - Repositories: guides/repositories.md
+      - Expressions: guides/expressions.md
+      - Pickers: guides/pickers.md
+      - Workflow fields: guides/workflow-fields.md
+      - Writing pickers: guides/writing-pickers.md
+      - Backup: guides/backup.md
+  - Sign-in and access:
+      - auth-oidc:
+          - Overview: auth-oidc/README.md
+          - How auth-oidc signs users in: auth-oidc/docs/security.md
+      - auth-basic: auth-basic/README.md
+      - auth-guest: auth-guest/README.md
+      - auth-token:
+          - Overview: auth-token/README.md
+          - What a token can do: auth-token/docs/access.md
+          - Service accounts: auth-token/docs/service-accounts.md
+          - Exchanging CI tokens: auth-token/docs/ci-tokens.md
+          - Signing in from the command line: auth-token/docs/command-line.md
+          - When a token leaks: auth-token/docs/leaks.md
+      - permission-rbac:
+          - Overview: permission-rbac/README.md
+          - Writing policies: permission-rbac/docs/policies.md
+          - Conditions: permission-rbac/docs/conditions.md
+          - permission-rbac reference: permission-rbac/docs/reference.md
+  - Catalog:
+      - catalog:
+          - Overview: catalog/README.md
+          - Entity kinds: catalog/docs/kinds.md
+          - Entity files: catalog/docs/file-format.md
+          - Entity pages: catalog/docs/entity-pages.md
+          - Permissions in the catalog: catalog/docs/permissions.md
+          - Defaults and checks: catalog/docs/defaults-and-checks.md
+          - Entity picker: catalog/docs/picker.md
+          - Entity page extensions: catalog/docs/entity-extensions.md
+          - Catalog reference: catalog/docs/reference.md
+      - catalog-source-git: catalog-source-git/README.md
+      - catalog-source-fs: catalog-source-fs/README.md
+      - catalog-source-ical: catalog-source-ical/README.md
+      - catalog-source-signins: catalog-source-signins/README.md
+      - catalog-defaults: catalog-defaults/README.md
+      - catalog-validation: catalog-validation/README.md
+      - catalog-api-docs: catalog-api-docs/README.md
+  - Workflows and delivery:
+      - workflows:
+          - Overview: workflows/README.md
+          - Forms: workflows/docs/forms.md
+          - Triggers: workflows/docs/triggers.md
+          - The run gate: workflows/docs/run-gate.md
+          - Checks: workflows/docs/checks.md
+      - workflow-dagu:
+          - Overview: workflow-dagu/README.md
+          - Writing DAGs: workflow-dagu/docs/writing-dags.md
+          - Runs: workflow-dagu/docs/runs.md
+          - Permissions in detail: workflow-dagu/docs/permissions.md
+          - Checks: workflow-dagu/docs/checks.md
+      - deployments: deployments/README.md
+      - deployment-source-workflows: deployment-source-workflows/README.md
+      - scm: scm/README.md
+      - registry:
+          - Overview: registry/README.md
+          - Tags: registry/docs/tags.md
+      - event-intake:
+          - Overview: event-intake/README.md
+          - Incoming webhooks: event-intake/docs/incoming-webhooks.md
+  - Docs:
+      - docs: docs/README.md
+      - docs-source-git: docs-source-git/README.md
+      - docs-source-fs: docs-source-fs/README.md
+      - diagram-d2: diagram-d2/README.md
+      - api-docs: api-docs/README.md
+  - Notifications and calendar:
+      - notifications:
+          - Overview: notifications/README.md
+          - Using notifications: notifications/docs/using.md
+          - Routing: notifications/docs/routing.md
+          - Administration: notifications/docs/administration.md
+          - Sending notifications: notifications/docs/sending.md
+      - notify-email: notify-email/README.md
+      - notify-webhook:
+          - Overview: notify-webhook/README.md
+          - Event subscriptions: notify-webhook/docs/event-subscriptions.md
+          - Receiving webhooks: notify-webhook/docs/receiving.md
+      - calendar: calendar/README.md
+  - Audit:
+      - audit: audit/README.md
+      - audit-sink-s3: audit-sink-s3/README.md
+      - audit-sink-syslog: audit-sink-syslog/README.md
+      - audit-sink-http: audit-sink-http/README.md
+  - User interface:
+      - ui-shell:
+          - Overview: ui-shell/README.md
+          - Branding: ui-shell/docs/branding.md
+          - Sign-in chooser: ui-shell/docs/login-chooser.md
+          - What the shell does: ui-shell/docs/shell.md
+          - Build plugin pages: ui-shell/docs/plugin-pages.md
+          - Styles: ui-shell/docs/styles.md
+      - picker-static: picker-static/README.md
+  - Go SDK:
+      - Overview: sdk/README.md
+      - Run a plugin: sdk/docs/running.md
+      - People and secrets: sdk/docs/security.md
+      - The catalog: sdk/docs/catalog.md
+      - Events and background work: sdk/docs/events.md
+      - Provide a capability or a page: sdk/docs/providing.md

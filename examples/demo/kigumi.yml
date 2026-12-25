@@ -439,10 +439,10 @@ plugins:
       roots:                      # relative to this directory
         kigumi:                   # the kigumi checkout next to this repository
           path: ../../../kigumi
-          exclude: ["docs/plans/**"]
+          exclude: ["docs/plans/**", "AGENTS.md", "CLAUDE.md"] # those two are for working on the repository
         kigumi-plugins:
           path: ../..
-          exclude: ["docs/plans/**", "examples/*/data/**", "examples/demo/dex.yml", "**/node_modules/**"] # node_modules: npm packages ui-shell/telemetry builds with
+          exclude: ["docs/plans/**", "AGENTS.md", "CLAUDE.md", "examples/*/data/**", "examples/demo/dex.yml", "**/node_modules/**"] # node_modules: npm packages ui-shell/telemetry builds with
         handbook:                 # team docs, such as the receipts runbook
           path: handbook
           editUrl: https://git.example.com/acme/handbook/edit/main/{path} # each page's Edit link; demo only, the host is made up
