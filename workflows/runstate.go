@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
@@ -84,13 +85,28 @@ type queuedRun struct {
 	KeyName   string         `json:"keyName,omitempty"`
 	PerMinute int            `json:"perMinute,omitempty"`
 	NotBefore time.Time      `json:"notBefore,omitzero"`
+	// Attempt counts the starts that failed for want of an answer.
+	Attempt int `json:"attempt,omitempty"`
+}
+
+// heldRun is a waiting run that is being started.
+type heldRun struct {
+	Key string    `json:"key"`
+	Run queuedRun `json:"run"`
 }
 
 // triggerState is what the data directory keeps of runs.
 type triggerState struct {
-	Active    []activeRun            `json:"active"`
-	Queued    map[string][]queuedRun `json:"queued"` // by key: one change's runs
-	Approvals []approval             `json:"approvals"`
+	Active []activeRun            `json:"active"`
+	Queued map[string][]queuedRun `json:"queued"` // by key: one change's runs
+	// Starting are those of Queued being started: they go once that is
+	// decided, so a plugin that stops in between starts them again. The
+	// run's id is the same, so it starts once.
+	Starting  []heldRun  `json:"starting,omitempty"`
+	Approvals []approval `json:"approvals"`
+	// Waiting are the events triggers have yet to decide about, by
+	// workflow#trigger (retry.go).
+	Waiting map[string][]waitingEvent `json:"waiting,omitempty"`
 	// Chained are the followed runs that started, or decided not to
 	// start, a workflowRun trigger's run, by workflow#trigger#run; kept a
 	// week so an event heard twice starts nothing twice.
@@ -114,6 +130,14 @@ func (e *evaluator) loadState() error {
 	}
 	if e.state.Queued == nil {
 		e.state.Queued = map[string][]queuedRun{}
+	}
+	for _, h := range e.state.Starting {
+		h.Run.NotBefore = time.Unix(0, 0) // due
+		e.enqueue(h.Key, h.Run)
+	}
+	e.state.Starting = nil
+	if e.state.Waiting == nil {
+		e.state.Waiting = map[string][]waitingEvent{}
 	}
 	if e.state.Chained == nil {
 		e.state.Chained = map[string]time.Time{}
@@ -178,12 +202,50 @@ func (e *evaluator) launch(ctx context.Context, w triggerWorkflow, t catalogspec
 	e.place(ctx, key, q, token)
 }
 
+// enqueue adds q to those waiting for key, in place of itself when it
+// waits there already, as when its event was read twice; e.mu is held.
+func (e *evaluator) enqueue(key string, q queuedRun) {
+	qs := e.state.Queued[key]
+	if i := slices.IndexFunc(qs, func(x queuedRun) bool { return x.Decision.Run == q.Decision.Run }); i >= 0 {
+		qs[i] = q
+		return
+	}
+	e.state.Queued[key] = append(qs, q)
+}
+
+// full says whether as many runs wait for q's trigger as are kept, and
+// records it: whoever sends a trigger's events chooses what tells their
+// keys apart, so newer ones don't always take the place of older. e.mu is
+// held, and released while recording.
+func (e *evaluator) full(q queuedRun) bool {
+	n := 0
+	for _, qs := range e.state.Queued {
+		for _, x := range qs {
+			if x.Workflow == q.Workflow && x.Trigger == q.Trigger && x.Decision.Run != q.Decision.Run {
+				n++
+			}
+		}
+	}
+	if n < maxWaiting {
+		return false
+	}
+	e.mu.Unlock()
+	defer e.mu.Lock()
+	d := q.Decision
+	d.Time, d.Reason, d.Message = e.s.now().UTC(), reasonRateLimited, fmt.Sprintf("%d of the trigger's runs wait already, the most kept", maxWaiting)
+	e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
+	e.recordRef(q.Workflow, q.Trigger, d)
+	return true
+}
+
 // supersede drops the runs waiting for key for another change than event,
-// recording why; e.mu is held, and released while recording.
-func (e *evaluator) supersede(key, event, msg string) {
+// recording why; e.mu is held, and released while recording. With policy
+// allow, no run takes another's place but in its debounce: those waiting
+// for their engine stay.
+func (e *evaluator) supersede(key, event, policy, msg string) {
 	var gone []queuedRun
 	e.state.Queued[key] = slices.DeleteFunc(e.state.Queued[key], func(q queuedRun) bool {
-		if q.Decision.Event != event {
+		if q.Decision.Event != event && (policy != policyAllow || q.Attempt == 0) {
 			gone = append(gone, q)
 			return true
 		}
@@ -207,8 +269,12 @@ func (e *evaluator) debounce(key string, q queuedRun, win time.Duration) {
 	now := e.s.now().UTC()
 	q.Queued, q.NotBefore = now, now.Add(win)
 	e.mu.Lock()
-	e.supersede(key, q.Decision.Event, "A newer change came within the debounce")
-	e.state.Queued[key] = append(e.state.Queued[key], q)
+	e.supersede(key, q.Decision.Event, q.Policy, "A newer change came within the debounce")
+	if e.full(q) {
+		e.mu.Unlock()
+		return
+	}
+	e.enqueue(key, q)
 	e.saveState()
 	e.mu.Unlock()
 	d := q.Decision
@@ -237,9 +303,13 @@ func (e *evaluator) place(ctx context.Context, key string, q queuedRun, token st
 	}
 	if prev != nil && q.Policy != policyAllow {
 		// Of several waiting, only the newest change runs.
-		e.supersede(key, d.Event, "A newer change came while it waited")
+		e.supersede(key, d.Event, q.Policy, "A newer change came while it waited")
+		if e.full(q) {
+			e.mu.Unlock()
+			return
+		}
 		q.Queued, q.NotBefore = e.s.now().UTC(), time.Time{}
-		e.state.Queued[key] = append(e.state.Queued[key], q)
+		e.enqueue(key, q)
 		e.saveState()
 		id := prev.ID
 		e.mu.Unlock()
@@ -248,16 +318,22 @@ func (e *evaluator) place(ctx context.Context, key string, q queuedRun, token st
 		e.recordRef(q.Workflow, q.Trigger, d)
 		return
 	}
+	if q.Policy != policyAllow {
+		// An older change's run its engine couldn't start yet mustn't
+		// start after this one.
+		e.supersede(key, d.Event, q.Policy, "A newer change came while it waited for its engine")
+	}
 	e.mu.Unlock()
 	e.startNow(ctx, key, q, token)
 }
 
 // startNow starts the run and follows it, unless its trigger started too
-// many in the last minute.
+// many in the last minute. While its engine can't be reached the run waits,
+// and is started again.
 func (e *evaluator) startNow(ctx context.Context, key string, q queuedRun, token string) {
 	d := q.Decision
 	d.Time = e.s.now().UTC()
-	if !e.allowRate(q.Workflow, q.Trigger, cmp.Or(q.PerMinute, catalogspec.DefaultRateLimit)) {
+	if q.Attempt == 0 && !e.allowRate(q.Workflow, q.Trigger, cmp.Or(q.PerMinute, catalogspec.DefaultRateLimit)) {
 		d.Reason, d.Message = reasonRateLimited, fmt.Sprintf("The trigger started %d runs in the last minute, its rateLimit", cmp.Or(q.PerMinute, catalogspec.DefaultRateLimit))
 		e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
 		e.recordRef(q.Workflow, q.Trigger, d)
@@ -265,6 +341,12 @@ func (e *evaluator) startNow(ctx context.Context, key string, q queuedRun, token
 	}
 	ns, name := refParts(q.Workflow)
 	reason, msg, id := e.startRun(ctx, q.Engine, ns, name, token, q.Body)
+	if reason != reasonStarted && ctx.Err() != nil {
+		return // stopping: it is started at the next start
+	}
+	if reason == reasonStartFailed && e.tryLater(key, q) {
+		return
+	}
 	e.s.triggerDecisions.WithLabelValues(reason).Inc()
 	d.Reason, d.Message = reason, cmp.Or(msg, d.Message)
 	if id != "" {
@@ -291,6 +373,25 @@ func (e *evaluator) startNow(ctx context.Context, key string, q queuedRun, token
 	}
 }
 
+// tryLater has a run wait to be started again, false when it was tried
+// often enough or as many wait as are kept.
+func (e *evaluator) tryLater(key string, q queuedRun) bool {
+	if q.Attempt >= len(e.retries) {
+		return false
+	}
+	q.Queued, q.NotBefore = e.s.now().UTC(), e.retryAfter(q.Attempt)
+	q.Attempt++
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.full(q) {
+		return true // said already
+	}
+	e.enqueue(key, q)
+	e.saveState()
+	e.wakeAt(q.NotBefore)
+	return true
+}
+
 // allowRate counts a run of the trigger, answering false when it started
 // perMinute in the last minute already.
 func (e *evaluator) allowRate(workflow, trigger string, perMinute int) bool {
@@ -310,44 +411,134 @@ func (e *evaluator) allowRate(workflow, trigger string, perMinute int) bool {
 	return true
 }
 
-// releaseDue starts, or queues, the runs whose debounce has passed.
+// releaseDue starts, or queues, the runs whose wait is over: their debounce
+// or the wait for their engine has passed, or no run of their key goes on
+// any more.
 func (e *evaluator) releaseDue(ctx context.Context) {
 	now := e.s.now()
-	type due struct {
-		key string
-		q   queuedRun
-	}
-	var ready []due
 	e.mu.Lock()
+	going := map[string]bool{}
+	for _, a := range e.state.Active {
+		going[a.Key] = true
+	}
+	for _, h := range e.state.Starting {
+		going[h.Key] = true
+	}
+	var ready []heldRun
 	for key, qs := range e.state.Queued {
 		e.state.Queued[key] = slices.DeleteFunc(qs, func(q queuedRun) bool {
-			if !q.NotBefore.IsZero() && !now.Before(q.NotBefore) {
-				ready = append(ready, due{key, q})
-				return true
+			due := !going[key]
+			if !q.NotBefore.IsZero() {
+				due = !now.Before(q.NotBefore)
 			}
-			return false
+			if due {
+				ready = append(ready, heldRun{key, q})
+			}
+			return due
 		})
 		if len(e.state.Queued[key]) == 0 {
 			delete(e.state.Queued, key)
 		}
 	}
 	if len(ready) > 0 {
+		e.state.Starting = append(e.state.Starting, ready...)
 		e.saveState()
 	}
 	e.mu.Unlock()
+	slices.SortStableFunc(ready, func(a, b heldRun) int { return a.Run.Queued.Compare(b.Run.Queued) })
+	// Each engine's in order, so one that doesn't answer holds up its own.
+	engines := map[string][]heldRun{}
 	for _, r := range ready {
-		q := r.q
-		q.NotBefore = time.Time{}
-		token, _, err := e.assume.Assume(ctx, q.Account, q.Workflow)
-		if err != nil {
-			d := q.Decision
-			d.Time, d.Reason, d.Message = e.s.now().UTC(), reasonAccount, "Couldn't take on "+q.Account+" to start the run: "+err.Error()
-			e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
-			e.recordRef(q.Workflow, q.Trigger, d)
-			continue
-		}
-		e.place(ctx, r.key, q, token)
+		engines[r.Run.Engine] = append(engines[r.Run.Engine], r)
 	}
+	var wg sync.WaitGroup
+	for _, rs := range engines {
+		wg.Go(func() { e.releaseAll(ctx, rs) })
+	}
+	wg.Wait()
+}
+
+// releaseAll releases runs, one after another.
+func (e *evaluator) releaseAll(ctx context.Context, ready []heldRun) {
+	for _, r := range ready {
+		if ctx.Err() == nil {
+			e.release(ctx, r.Key, r.Run)
+		}
+		if ctx.Err() != nil {
+			return // those left stay in Starting, for the next start
+		}
+		e.mu.Lock()
+		e.state.Starting = slices.DeleteFunc(e.state.Starting, func(h heldRun) bool { return h.Key == r.Key && h.Run.Decision.Run == r.Run.Decision.Run })
+		e.saveState()
+		e.mu.Unlock()
+	}
+}
+
+// release starts a run that waited, if its trigger would start it now: what
+// allowed it may have changed since.
+func (e *evaluator) release(ctx context.Context, key string, q queuedRun) {
+	q.NotBefore = time.Time{}
+	token, reason, msg := e.recheck(withAttempt(ctx, &attempt{last: true}), q)
+	switch {
+	case ctx.Err() != nil:
+		return
+	case reason == "":
+		e.place(ctx, key, q, token)
+		return
+	case reason == reasonStartFailed && e.tryLater(key, q):
+		return
+	}
+	d := q.Decision
+	d.Time, d.Reason, d.Message = e.s.now().UTC(), reason, msg
+	e.s.triggerDecisions.WithLabelValues(reason).Inc()
+	e.recordRef(q.Workflow, q.Trigger, d)
+}
+
+// recheck asks again what a run's trigger asked before the run waited:
+// that the trigger is there, with its account and engine, that the account
+// is the owner's and may still see what it is told of, and that nothing is
+// suspended or paused. It answers the account's token, or why the run
+// doesn't start.
+func (e *evaluator) recheck(ctx context.Context, q queuedRun) (token, reason, msg string) {
+	wfs, complete := e.workflows.Load(ctx)
+	w, t, gone := findTrigger(wfs, q.Workflow, q.Trigger)
+	switch {
+	case gone != "" && !complete:
+		return "", reasonStartFailed, "Couldn't read the Workflow from the catalog"
+	case gone != "":
+		return "", reasonWorkflowNotReady, gone
+	case unreadable(t) != "":
+		return "", reasonAccount, unreadable(t)
+	case accountRef(t.ServiceAccount) != q.Account:
+		return "", reasonAccount, "The trigger got another service account while the run waited"
+	case w.e.Spec.Engine != q.Engine:
+		return "", reasonWorkflowNotReady, "The Workflow got another engine while the run waited"
+	}
+	if suspended, _ := w.e.suspendedAt(e.s.now()); suspended {
+		return "", reasonSuspended, "The Workflow is suspended"
+	}
+	if token, reason, msg = e.takeOn(ctx, w, q.Account); reason != "" {
+		return "", reason, msg
+	}
+	if ref := q.Decision.Subject; ref != "" {
+		allowed, err := e.maySeeEvents(ctx, token, ref)
+		if err != nil {
+			return "", reasonStartFailed, unreachable(ctx, "Couldn't check whether "+q.Account+" may see the event", err)
+		}
+		if !allowed {
+			return "", reasonEventNotReadable, q.Account + " can't see the event any more"
+		}
+	}
+	_, paused, err := e.fieldTypes(ctx, w, token)
+	switch {
+	case errors.Is(err, errRetry):
+		return "", reasonStartFailed, unreachable(ctx, "Couldn't read the workflow from its engine, "+q.Engine, err)
+	case err != nil:
+		return "", reasonWorkflowNotReady, err.Error()
+	case paused:
+		return "", reasonPaused, "The workflow is paused in its engine, " + q.Engine + ": nothing starts until it's resumed there"
+	}
+	return token, "", ""
 }
 
 // refParts is a workflow ref's namespace and name.
@@ -378,7 +569,14 @@ func (e *evaluator) sweep(ctx context.Context) {
 	e.mu.Lock()
 	active := slices.Clone(e.state.Active)
 	e.mu.Unlock()
+	down := map[string]bool{} // engines that didn't answer, asked again at the next sweep
 	for _, a := range active {
+		if ctx.Err() != nil {
+			return
+		}
+		if down[a.Engine] && e.s.now().Sub(a.Started) <= forgetActive {
+			continue
+		}
 		token, _, err := e.assume.Assume(ctx, a.Account, a.Workflow)
 		if err != nil {
 			if !errors.Is(err, serviceaccount.ErrUnavailable) && e.s.now().Sub(a.Started) > forgetActive {
@@ -387,7 +585,10 @@ func (e *evaluator) sweep(ctx context.Context) {
 			continue
 		}
 		status, code := e.runStatus(ctx, a, token)
+		down[a.Engine] = code == 0 || code >= 500
 		switch {
+		case ctx.Err() != nil:
+			return
 		case code == http.StatusNotFound:
 			e.ended(ctx, a, workflowruns.StatusCancelled) // deleted
 		case status == "" && e.s.now().Sub(a.Started) > forgetActive:
@@ -415,25 +616,11 @@ func (e *evaluator) runStatus(ctx context.Context, a activeRun, token string) (s
 	return run.Status, code
 }
 
-// ended stops following a, reports its status, and starts the runs waiting
-// for its key once none of the key's runs is still going.
+// ended stops following a, reports its status, and has the runs waiting
+// for its key start once none of the key's runs is still going.
 func (e *evaluator) ended(ctx context.Context, a activeRun, status string) {
 	e.mu.Lock()
 	e.state.Active = slices.DeleteFunc(e.state.Active, func(x activeRun) bool { return x.ID == a.ID && x.Engine == a.Engine })
-	var next []queuedRun
-	if !slices.ContainsFunc(e.state.Active, func(x activeRun) bool { return x.Key == a.Key }) {
-		// Those still in their debounce wait on.
-		e.state.Queued[a.Key] = slices.DeleteFunc(e.state.Queued[a.Key], func(q queuedRun) bool {
-			if q.NotBefore.IsZero() {
-				next = append(next, q)
-				return true
-			}
-			return false
-		})
-		if len(e.state.Queued[a.Key]) == 0 {
-			delete(e.state.Queued, a.Key)
-		}
-	}
 	e.saveState()
 	e.mu.Unlock()
 	if a.Status != nil && status != "" {
@@ -448,19 +635,7 @@ func (e *evaluator) ended(ctx context.Context, a activeRun, status string) {
 		}
 		e.reportStatus(ctx, a, state, desc)
 	}
-	for _, q := range next {
-		token, _, err := e.assume.Assume(ctx, q.Account, q.Workflow)
-		d := q.Decision
-		d.Time = e.s.now().UTC()
-		if err != nil {
-			d.Reason, d.Message = reasonAccount, "Couldn't take on "+q.Account+" to start the waiting run: "+err.Error()
-			e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
-			e.recordRef(q.Workflow, q.Trigger, d)
-			continue
-		}
-		q.Decision = d
-		e.startNow(ctx, a.Key, q, token)
-	}
+	e.releaseDue(ctx)
 }
 
 // reportStatus reports a run's commit status to the git host, through the

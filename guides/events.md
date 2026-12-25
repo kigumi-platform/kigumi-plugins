@@ -35,7 +35,7 @@ steps:
       curl -sf "$KIGUMI/api/_cap/cdevents.v1/events" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @-
 ```
 
-The account needs `cdevents.event.create` on the entity. Sending the same `source` and `id` again within a day is one event, so a job may retry.
+The account needs `cdevents.event.create` on the entity. Sending the same event (`source`, `id` and type) again within a day is one event, so a job can retry.
 
 ## From a tool's own webhook
 
@@ -117,7 +117,20 @@ spec:
         ENVIRONMENT: "{trigger.environment}"
 ```
 
-Two grants are needed: `cdevents.event.read` for the workflows plugin, to read the events, and for the trigger's service account, on the entities it reacts to:
+The run starts as the trigger's service account, which names the plugin that can use it:
+
+```yaml
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata: {name: release-bot}
+spec:
+  owner: dev                           # the Workflow's owner
+  assumableBy: [workflows]
+```
+
+In `kigumi.yml`, the workflows plugin has `assumeServiceAccounts: true`.
+
+Then grant what each needs. The workflows plugin reads the events, and in a closed catalog the Workflows, accounts and owners. The account sees the entity and its events, and starts and reads the run:
 
 ```yaml
 apiVersion: rbac.kigumi/v1
@@ -127,10 +140,10 @@ spec:
   rules:
     - effect: allow
       plugins: [workflows]
-      permissions: [cdevents.event.read]
+      permissions: [cdevents.event.read, catalog.entity.read]
     - effect: allow
       subjects: [serviceaccount:default/release-bot]
-      permissions: [cdevents.event.read]
+      permissions: [catalog.entity.read, cdevents.event.read, workflow.run.start, workflow.run.read]
       resources: {types: [catalog-entity]}
       when: ownerDepth >= 0              # what its own group owns
 ```

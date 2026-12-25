@@ -308,7 +308,9 @@ spec:
 
 Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, changes from before it started start nothing; one made after does, even if the plugin reads it only later, such as once the catalog has every source. After a gap longer than the scm plugin keeps, the plugin starts over from then.
 
-The engine, the catalog or core that cannot be reached is tried again for about two minutes; then the decision is `StartFailed` and the next change goes on.
+When the engine, the catalog or core can't be reached, the change waits and is tried again for about two minutes; then the decision is `StartFailed`. A trigger's later changes wait behind it, so they are decided in order, while other triggers go on. What waits is kept in `trigger-state.json`, so a restart, also in the middle of a start, loses none.
+
+A run that waited, for its `debounce`, an earlier run or its engine, is checked again before it starts: its trigger, service account and owner, suspending, pausing and what the account can see. At most 200 changes and 200 runs wait for a trigger.
 
 ### Decisions
 
@@ -354,7 +356,7 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `Queued` | waiting | `concurrency: queue`: a run of the same key, for an older change, is still going |
 | `Superseded` | skipped | A newer change came while it waited, within its `debounce` or for approval |
 | `Withdrawn` | skipped | The pull request from a fork closed or merged while it waited for approval; or what waited wasn't a fork's pull request |
-| `RateLimited` | failed | The trigger started its `rateLimit` of runs in the last minute |
+| `RateLimited` | failed | The trigger started its `rateLimit` of runs in the last minute, or 200 of its runs wait already |
 | `AccountNotAllowed` | failed | The account doesn't exist, can't be taken on (`assumableBy`, `assumeServiceAccounts`), or isn't the Workflow owner's |
 | `RepositoryNotReadable` | failed | The account can't read the Repository |
 | `Denied` | failed | The engine refused the run, such as for `workflow.run.start` or a value of `with` its form refused |
@@ -438,7 +440,7 @@ triggers:
     event:
       types: [service.deployed]
       entities: {kinds: [component], within: [group:default/payments]}
-    when: 'trigger.outcome == "success" && trigger.environment == "production"'
+    when: 'trigger.environment == "production"'
     with:
       SERVICE: "{trigger.entity}"
       VERSION: "{trigger.artifactId}"
@@ -461,7 +463,7 @@ With both, an event has to be about an entity both select. `me` and `my-groups` 
 
 **What the account needs.** It must read the entity and hold `cdevents.event.read` on it, besides `workflow.run.start`. Without them the event starts nothing.
 
-**What a run is told.** `with` and `when` have `trigger.event` (the type), `eventId`, `entity`, `outcome`, `name`, `environment`, `artifactId`, `url`, `repositoryUrl` and `description`; those the event has none of are empty. `when` and `KIGUMI_TRIGGER` also have `trigger.data`, the event in full, such as `trigger.data.subject.content`. With `event`, templates and `entity` are of the entity the event is about.
+**What a run is told.** `with` and `when` have `trigger.event` (the type), `eventId`, `entity`, `outcome`, `name`, `environment`, `artifactId`, `url`, `repositoryUrl` and `description`; those the event has none of are empty. A `service.deployed` event usually has no `outcome`: it tells of a deploy that succeeded. `when` and `KIGUMI_TRIGGER` also have `trigger.data`, the event in full, such as `trigger.data.subject.content`. With `event`, templates and `entity` are of the entity the event is about.
 
 What a tool sent is its own text. In a Dagu step's `script`, use it as a quoted variable, `"${ENVIRONMENT}"`, never inside `eval` or an unquoted command.
 

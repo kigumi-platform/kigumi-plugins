@@ -137,6 +137,9 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 	}
 	d := decision{Time: e.s.now().UTC(), Workflow: strings.ToLower(w.ref), Trigger: t.Name, Event: cause.Run, Type: eventWorkflowRun}
 	fail := func(reason, msg string) {
+		if undecided(ctx, reason) {
+			return
+		}
 		d.Reason, d.Message = reason, msg
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
 		e.record(w, t, d)
@@ -149,7 +152,7 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 	status, err := e.followedRun(ctx, &cause, token)
 	switch {
 	case errors.Is(err, errRetry):
-		fail(reasonStartFailed, "Couldn't read run "+cause.Run+" of "+cause.Workflow+": "+err.Error())
+		fail(reasonStartFailed, unreachable(ctx, "Couldn't read run "+cause.Run+" of "+cause.Workflow, err))
 		return
 	case err != nil:
 		fail(reasonDenied, err.Error())
@@ -158,10 +161,15 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 		return // not ended: its next change tells
 	}
 	cause.Status = status
-	e.mu.Lock()
-	e.state.Chained[k+"#"+cause.Run] = e.s.now().UTC()
-	e.saveState()
-	e.mu.Unlock()
+	defer func() {
+		if ctx.Err() != nil {
+			return // stopping: looked at again at the next start
+		}
+		e.mu.Lock()
+		e.state.Chained[k+"#"+cause.Run] = e.s.now().UTC()
+		e.saveState()
+		e.mu.Unlock()
+	}()
 	switch {
 	case !slices.Contains(t.RunStatuses(), status):
 		e.s.triggerDecisions.WithLabelValues(reasonRunStatus).Inc()
@@ -211,6 +219,9 @@ func (e *evaluator) followedRun(ctx context.Context, cause *chainCause, token st
 // says someone approved it.
 func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, cause chainCause, d decision) {
 	fail := func(reason, msg string) {
+		if undecided(ctx, reason) {
+			return
+		}
 		d.Reason, d.Message = reason, msg
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
 		e.record(w, t, d)
@@ -277,6 +288,9 @@ func (e *evaluator) catchUpChains(ctx context.Context) {
 			if r.FinishedAt.After(newest) {
 				newest = r.FinishedAt
 			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		e.mu.Lock()
 		e.state.ChainSince[k] = newest.UTC()

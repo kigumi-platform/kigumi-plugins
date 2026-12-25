@@ -128,7 +128,11 @@ type trigWorld struct {
 	startedAs    []string
 	runStatus    map[string]string // by run id; running when not set
 	runList      []map[string]any  // the engine's newest runs, newest first
-	cancelCode   int               // the engine's answer to cancel; 0 is done
+	engineDown   bool
+	pageMost     int    // the most delivery events of a page that isn't too large; 0 is any
+	stopAt       string // the delivery event whose entity's reading stops the plugin, by its entity
+	stop         context.CancelFunc
+	cancelCode   int // the engine's answer to cancel; 0 is done
 	cancelled    []string
 	statuses     []string // commit statuses reported
 	mayApprove   bool
@@ -213,6 +217,10 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
 		to := min(len(tw.sent), from+2)
+		if limit, _ := strconv.Atoi(r.URL.Query().Get("limit")); tw.pageMost > 0 && limit > tw.pageMost {
+			w.Write([]byte(`{"items": [], "nextCursor": "` + strings.Repeat("9", maxAnswer) + `"}`))
+			return
+		}
 		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.sent[from:to], ","), to)
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == "workflow":
 		fmt.Fprintf(w, `{"items": [%s], "total": 1, "complete": true}`, tw.workflow)
@@ -237,6 +245,9 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"identity": "github.com/acme/platform", "repositories": [], "entities": [%s], "complete": true}`, tw.lookupItems)
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/"):
 		name := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/")
+		if tw.stop != nil && tw.stopAt == name {
+			tw.stop()
+		}
 		if slices.Contains(tw.unreadable, "component:default/"+name) {
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"error": {"code": "not_found", "message": "no"}}`))
@@ -250,6 +261,8 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Write([]byte(`{"kind": "Repository", "metadata": {"name": "acme", "namespace": "default"}, "spec": {}}`))
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/") && tw.engineDown:
+		w.WriteHeader(http.StatusBadGateway)
 	case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/build":
 		w.Write([]byte(`{"fields": [{"name": "BRANCH", "type": "string"}, {"name": "PR", "type": "integer"}, {"name": "SERVICE", "type": "string"}], "canStart": true}`))
 	case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/build/runs" && r.Method == http.MethodPost:
@@ -454,6 +467,23 @@ func TestTriggerMatchedEntities(t *testing.T) {
 	}
 }
 
+// settle has what waits for another try tried until nothing does.
+func (tw *trigWorld) settle() {
+	tw.t.Helper()
+	for range 500 {
+		tw.ev.retryWaiting(context.Background())
+		tw.ev.releaseDue(context.Background())
+		tw.ev.mu.Lock()
+		left := len(tw.ev.state.Waiting) + len(tw.ev.state.Queued)
+		tw.ev.mu.Unlock()
+		if left == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	tw.t.Fatal("something still waits")
+}
+
 func (e *evaluator) problemsOf(ref string) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -493,6 +523,7 @@ func TestTriggerAccount(t *testing.T) {
 		tw.ev.setCursor(tw.ev.scm, "0")
 		tw.push(eventPush, mainPush)
 		tw.ev.catchUp(ctx)
+		tw.settle()
 		ds := tw.decisions()
 		if len(ds) != 1 || ds[0].Reason != c.reason || len(tw.starts) != c.runs {
 			t.Errorf("%s: %d runs, %+v", name, len(tw.starts), ds)

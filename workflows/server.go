@@ -101,6 +101,8 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	// triggersDone is closed once the evaluator stopped.
+	triggersDone chan struct{}
 	// authz asks permission.v1 through core, for the entity fields that say
 	// requires; Core is set with core.
 	authz authz.Client
@@ -138,7 +140,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, triggersDone: make(chan struct{}), client: &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)},
 		streamClient: &http.Client{Transport: logs.Transport(nil)}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
 	s.authz.Token = token
 	s.metrics = metrics.New(defaultPluginName)

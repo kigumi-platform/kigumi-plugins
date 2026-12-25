@@ -60,9 +60,10 @@ const (
 	defaultFanOut = 20
 )
 
-// startRetries are the waits between tries to start a run when the
-// engine, core or the catalog cannot be reached: about two minutes, after
-// which the decision is StartFailed and the next event goes on.
+// startRetries are the waits between tries when the engine, core or the
+// catalog cannot be reached: about two minutes, after which the decision
+// is StartFailed. The event or run waits on disk meanwhile (retry.go), and
+// the other triggers go on.
 var startRetries = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
 // errRetry is a failure worth trying again: something could not be reached.
@@ -99,9 +100,10 @@ type feed struct {
 	types    []string
 	optional bool
 	cursor   string // under evaluator.mu
-	// since is, while there is no cursor, when triggers came on for the
-	// feed: the plugin's start, or when the log lost what it had not read.
-	// Its events from before start nothing. Under evaluator.mu.
+	// since is when triggers came on for the feed: the plugin's first
+	// start, or when the log lost what it had not read. Its events from
+	// before start nothing, also when the first read is cut short and goes
+	// on after a restart: it is kept beside the cursor. Under evaluator.mu.
 	since time.Time
 }
 
@@ -155,9 +157,27 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		if b, err := os.ReadFile(filepath.Join(dir, f.file)); err == nil {
 			f.cursor = strings.TrimSpace(string(b))
 		}
-		f.since = s.now()
+		b, err := os.ReadFile(filepath.Join(dir, f.file+sinceSuffix))
+		if err == nil {
+			f.since, err = time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+		}
+		if err != nil && f.cursor == "" {
+			e.setSince(f, s.now())
+		}
 	}
 	return e, nil
+}
+
+// sinceSuffix is what a feed's since is kept as, after its cursor's file.
+const sinceSuffix = "-since"
+
+func (e *evaluator) setSince(f *feed, t time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f.since = t.Truncate(time.Second) // as coarse as event times may be
+	if err := writeFileAtomic(filepath.Join(e.dir, f.file+sinceSuffix), []byte(f.since.UTC().Format(time.RFC3339Nano))); err != nil {
+		slog.Warn("cannot keep since when the "+f.name+" events count", "err", err)
+	}
 }
 
 // run reads the scm log whenever woken and every pollEvery, until ctx ends,
@@ -193,6 +213,7 @@ func (e *evaluator) run(ctx context.Context) {
 		defer t.Stop()
 		for {
 			e.sweep(ctx)
+			e.retryWaiting(ctx)
 			e.releaseDue(ctx)
 			e.withdrawStale(ctx)
 			e.pruneChained()
@@ -245,14 +266,14 @@ func (e *evaluator) catchUp(ctx context.Context) {
 }
 
 // catchUpFeed evaluates a feed's events after its cursor, page by page,
-// keeping the cursor after each page. Without a cursor, the first time,
-// changes from before triggers were on (f.since) start nothing; by their
-// time, not by what the log has when it is first read, which may be later:
-// a change that came while the catalog was still being read is not one of
-// them.
+// keeping the cursor after each page. Changes from before triggers were on
+// (f.since) start nothing; by their time, not by what the log has when it
+// is first read, which may be later: a change that came while the catalog
+// was still being read is not one of them. A page can be empty and not the
+// last, when the log looked at many events that aren't the plugin's.
 func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 	e.mu.Lock()
-	fresh, since := f.cursor == "", f.since
+	since := f.since
 	e.mu.Unlock()
 	for ctx.Err() == nil {
 		e.mu.Lock()
@@ -274,25 +295,33 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			slog.WarnContext(ctx, f.what+" were missed: "+f.name+".v1 no longer keeps them; start the runs by hand")
 			e.s.triggerMissed.Inc()
 			e.s.health.Set(f.cond, false, "EventsMissed", upperFirst(f.what)+" were missed while the plugin was away")
+			e.setSince(f, e.s.now())
 			e.setCursor(f, "")
-			e.mu.Lock()
-			f.since = e.s.now()
-			e.mu.Unlock()
 			return // the next read begins now: what the log keeps from before starts nothing
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read "+f.what, "err", err)
-			e.s.health.Set(f.cond, false, "EventsUnavailable", "Couldn't read "+f.what+": "+err.Error())
+			msg := "Couldn't read " + f.what + ". Trying again"
+			if code != 0 {
+				msg = "Couldn't read " + f.what + ": " + err.Error() + ". Trying again"
+			}
+			e.s.health.Set(f.cond, false, "EventsUnavailable", msg)
 			return
 		}
 		e.s.health.Set(f.cond, true, "Reading", "")
 		for _, ev := range items {
-			if fresh && ev.Time.Before(since) {
+			if ctx.Err() != nil {
+				return // stopping: the page is read again at the next start
+			}
+			if ev.Time.Before(since) {
 				continue // from before triggers were on
 			}
 			e.evaluate(ctx, ev, wfs)
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		e.setCursor(f, next)
-		if len(items) == 0 || next == "" || next == cur {
+		if next == "" || next == cur {
 			return
 		}
 	}
@@ -316,11 +345,23 @@ func (e *evaluator) setCursor(f *feed, c string) {
 
 // readEvents reads a page of a feed's log after cursor, as the plugin.
 func (e *evaluator) readEvents(ctx context.Context, f *feed, cursor string) ([]scmEvent, string, int, error) {
-	q := url.Values{"limit": {strconv.Itoa(eventsPage)}}
-	if cursor != "" {
-		q.Set("cursor", cursor)
+	var (
+		code int
+		body []byte
+		err  error
+	)
+	// A page over what is read at once is asked for again with fewer
+	// events, down to one.
+	for limit := eventsPage; ; limit = max(limit/5, 1) {
+		q := url.Values{"limit": {strconv.Itoa(limit)}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		code, body, err = e.s.coreCall(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil)
+		if limit == 1 || !errors.Is(err, errTooLarge) {
+			break
+		}
 	}
-	code, body, err := e.s.coreCall(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -442,10 +483,7 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 		slog.WarnContext(ctx, "ignoring an scm event that cannot be read", "event", ev.ID, "type", ev.Type)
 		return
 	}
-	repos := make([]string, len(c.Repositories))
-	for i, r := range c.Repositories {
-		repos[i] = strings.ToLower(r)
-	}
+	repos := lowerAll(c.Repositories)
 	if pr := c.PullRequest; pr != nil && (pr.Action == "closed" || pr.Action == "merged") {
 		e.closePullRequest(ev, &c)
 	}
@@ -454,14 +492,7 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 			if t.Repository.Ref != "" && !slices.Contains(repos, repositoryRef(t.Repository.Ref)) {
 				continue // another repository's
 			}
-			d := decision{Time: e.s.now().UTC(), Workflow: strings.ToLower(w.ref), Trigger: t.Name, Event: ev.ID, Type: eventKind(ev.Type),
-				Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login}
-			if c.PullRequest != nil {
-				d.PullRequest = c.PullRequest.Number
-			}
-			if c.Image != nil {
-				d.Image, d.Digest = c.URL, c.Image.Digest
-			}
+			d := changeDecision(e.s.now(), ev, &c, w, t)
 			reason, files, known := match(&t, ev.Type, &c)
 			if reason == reasonForkApproval {
 				e.awaitApproval(w, t, forkApproval(ev, &c), d)
@@ -478,9 +509,22 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				}
 				continue
 			}
-			e.start(ctx, ev, &c, repos, w, t, files, known, d, false)
+			e.decide(ctx, ev, w, t, func(ctx context.Context) { e.start(ctx, ev, &c, repos, w, t, files, known, d, false) })
 		}
 	}
+}
+
+// changeDecision is a decision about a change, yet to be made.
+func changeDecision(now time.Time, ev scmEvent, c *change, w triggerWorkflow, t catalogspec.Trigger) decision {
+	d := decision{Time: now.UTC(), Workflow: strings.ToLower(w.ref), Trigger: t.Name, Event: ev.ID, Type: eventKind(ev.Type),
+		Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login}
+	if c.PullRequest != nil {
+		d.PullRequest = c.PullRequest.Number
+	}
+	if c.Image != nil {
+		d.Image, d.Digest = c.URL, c.Image.Digest
+	}
+	return d
 }
 
 // record keeps a decision and keeps the Workflow's TriggersReady
@@ -554,6 +598,9 @@ func truncate(s string, n int) string {
 // approved says someone approved them: approval: required doesn't wait.
 func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []string, w triggerWorkflow, t catalogspec.Trigger, files []string, known bool, d decision, approved bool) {
 	fail := func(reason, msg string) {
+		if undecided(ctx, reason) {
+			return
+		}
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
 		d.Reason, d.Message = reason, msg
 		e.record(w, t, d)
@@ -592,7 +639,7 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 			return err
 		})
 		if err != nil {
-			fail(reasonStartFailed, "Couldn't ask the catalog what the change touches: "+err.Error())
+			fail(reasonStartFailed, unreachable(ctx, "Couldn't ask the catalog what the change touches", err))
 			return
 		}
 		seen := map[string]bool{}
@@ -637,7 +684,7 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 			fail(reasonRepository, account+" can't read "+repo)
 			return
 		case err != nil:
-			fail(reasonStartFailed, "Couldn't read "+repo+": "+err.Error())
+			fail(reasonStartFailed, unreachable(ctx, "Couldn't read "+repo, err))
 			return
 		}
 		runs = []run{{repo: repo}}
@@ -671,7 +718,7 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 	types, paused, err := e.fieldTypes(ctx, w, token)
 	switch {
 	case err != nil && errors.Is(err, errRetry):
-		fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
+		fail(reasonStartFailed, unreachable(ctx, "Couldn't read the workflow from its engine, "+w.e.Spec.Engine, err))
 		return
 	case err != nil:
 		fail(reasonWorkflowNotReady, err.Error())
@@ -717,7 +764,7 @@ func (e *evaluator) takeOn(ctx context.Context, w triggerWorkflow, account strin
 	})
 	switch {
 	case errors.Is(err, errRetry):
-		return "", reasonStartFailed, "Couldn't take on " + account + ": " + err.Error()
+		return "", reasonStartFailed, unreachable(ctx, "Couldn't take on "+account, err)
 	case errors.Is(err, serviceaccount.ErrNoAccount):
 		return "", reasonAccount, "There's no service account " + account
 	case err != nil:
@@ -731,9 +778,13 @@ func (e *evaluator) takeOn(ctx context.Context, w triggerWorkflow, account strin
 }
 
 // retry calls f until it succeeds or fails for good, waiting e.retries
-// between tries that failed with errRetry.
+// between tries that failed with errRetry. In an attempt, which is tried
+// again as a whole, it calls f once.
 func (e *evaluator) retry(ctx context.Context, f func() error) error {
 	err := f()
+	if attemptOf(ctx) != nil {
+		return err
+	}
 	for _, wait := range e.retries {
 		if err == nil || !errors.Is(err, errRetry) {
 			return err
@@ -814,30 +865,18 @@ func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token str
 	return types, ans.Suspended, nil
 }
 
-// startRun starts one run as the account, trying again while the engine
-// cannot be reached; it answers the decision's reason and message, and the
-// run's id in its engine.
+// startRun starts one run as the account; it answers the decision's reason
+// and message, and the run's id in its engine. StartFailed is worth trying
+// again.
 func (e *evaluator) startRun(ctx context.Context, engine, ns, name, token string, body map[string]any) (string, string, string) {
 	b, _ := json.Marshal(body)
 	path := "/_kigumi/cap/workflow.v1@" + engine + "/workflows/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/runs"
-	var (
-		code int
-		ans  []byte
-	)
-	err := e.retry(ctx, func() error {
-		var err error
-		code, ans, err = e.s.coreCall(ctx, http.MethodPost, token, path, b)
-		if err == nil && (code >= 500 || code == http.StatusTooManyRequests) {
-			err = fmt.Errorf("the engine answered %d", code)
-		}
-		if err != nil {
-			return fmt.Errorf("%w: %v", errRetry, err)
-		}
-		return nil
-	})
+	code, ans, err := e.s.coreCall(ctx, http.MethodPost, token, path, b)
 	switch {
 	case err != nil:
-		return reasonStartFailed, "Couldn't start the run: " + err.Error(), ""
+		return reasonStartFailed, unreachable(ctx, "Couldn't start the run in "+engine, err), ""
+	case code >= 500 || code == http.StatusTooManyRequests:
+		return reasonStartFailed, fmt.Sprintf("Couldn't start the run: %s answered %d", engine, code), ""
 	case code >= 200 && code < 300:
 		// runId is the run's id for getRun and the rest, which may not be
 		// the id asked for.
@@ -1015,6 +1054,10 @@ func (s *server) startTriggers(ctx context.Context, dataDir string) error {
 		return err
 	}
 	s.evaluator = e
-	go e.run(ctx)
+	go func() {
+		defer close(s.triggersDone)
+		e.run(ctx)
+		e.bg.Wait()
+	}()
 	return nil
 }

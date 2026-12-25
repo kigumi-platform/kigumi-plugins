@@ -528,6 +528,9 @@ func (s *server) coreCall(ctx context.Context, method, identity, path string, bo
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	ans, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	ans, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	if err == nil && len(ans) > maxAnswer {
+		return resp.StatusCode, nil, errTooLarge
+	}
 	return resp.StatusCode, ans, err
 }
