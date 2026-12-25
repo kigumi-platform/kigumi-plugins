@@ -17,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with Workflow entities
@@ -207,12 +208,19 @@ func validateWorkflow(e *entity, declared func() map[string]bool, pk *pickerChec
 	var triggers []struct {
 		With map[string]string `json:"with"`
 		When string            `json:"when"`
+
+		Event *catalogspec.TriggerEvent `json:"event"`
 	}
 	json.Unmarshal(e.Spec.Triggers, &triggers)
 	for i, t := range triggers {
 		if t.When != "" {
 			if _, err := compileWhen(t.When); err != nil {
 				add("error", "spec.triggers["+strconv.Itoa(i)+"].when", "the expression doesn't compile, so the trigger starts nothing: "+err.Error())
+			}
+		}
+		if t.Event != nil && len(t.Event.Entities) > 0 {
+			if p := eventSelectorProblem(t.Event.Entities); p != "" {
+				add("error", "spec.triggers["+strconv.Itoa(i)+"].event.entities", p)
 			}
 		}
 		names := make([]string, 0, len(t.With))

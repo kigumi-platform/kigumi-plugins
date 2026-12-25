@@ -1,6 +1,6 @@
 # event-intake
 
-Takes delivery events into kigumi from the tools around it: CI, deploy tools, test runners and incident tools. It provides [`cdevents.v1`](../../kigumi/spec/capabilities/cdevents.v1/openapi.yml): events come in as [CDEvents](https://cdevents.dev), each is tied to the catalog entity it is about, and published as one of eight `cdevents.*` types. Workflows' triggers and teams' [event subscriptions](../notify-webhook/README.md#event-subscriptions) react to them, from any tool alike.
+Takes delivery events into kigumi from the tools around it: CI, deploy tools, test runners and incident tools. It provides [`cdevents.v1`](../../kigumi/spec/capabilities/cdevents.v1/openapi.yml): events come in as [CDEvents](https://cdevents.dev), each is tied to the catalog entity it is about, and published as one of eight `cdevents.*` types. [Workflows' triggers](../workflows/README.md#event-triggers) and teams' [event subscriptions](../notify-webhook/README.md#event-subscriptions) react to them, from any tool alike.
 
 ## What it does and does not do
 
@@ -44,10 +44,12 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
    kind: Policy
    metadata: { name: dev-ci-events }
    spec:
-     subjects: [serviceaccount:default/dev-ci]
      rules:
-       - permissions: [cdevents.event.create, catalog.entity.read]
-         entities: { owners: [group:default/dev] }
+       - effect: allow
+         subjects: [serviceaccount:default/dev-ci]
+         permissions: [cdevents.event.create, catalog.entity.read]
+         resources: { types: [catalog-entity] }
+         when: ownerDepth >= 0      # what the account's own group owns
    ```
 
 4. Send an event from the CI job, with the account's token (an API token, or a CI job's token exchanged for one):
@@ -62,6 +64,8 @@ Takes delivery events into kigumi from the tools around it: CI, deploy tools, te
        "customData": {"kigumiEntity": "component:default/receipts"}
      }'
    ```
+
+   Ready-made requests for GitHub Actions, GitHub webhooks and Argo Events are in [Events](../guides/events.md).
 
 ## Incoming webhooks
 
@@ -188,7 +192,7 @@ Each call is audited as `cdevents.event.create`: the events taken, and how many 
 
 The plugin keeps, in its data directory:
 
-- `events.jsonl`: the events of the last day, for `listEvents`, written before a tool is answered. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
+- `events.jsonl`: the events of the last day, for `listEvents`, and older ones core has yet to take, written before a tool is answered. `events.jsonl.published` says how far core has them: events after it are published when the plugin starts.
 - `seen.json`: the events' sources and ids of the last day, to tell one sent again.
 - `received/`: each incoming webhook's latest requests, for its Received tab.
 

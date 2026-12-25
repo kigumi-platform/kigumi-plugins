@@ -112,6 +112,7 @@ type trigWorld struct {
 	mu       sync.Mutex
 	events   []string // the scm log, JSON
 	images   []string // the registry log, JSON; nil while no registry plugin is installed
+	sent     []string // the delivery events, JSON; nil while no cdevents.v1 plugin is installed
 	gone     bool     // the cursor is older than the log keeps
 	listened []string // the types of each event list asked for
 	workflow string   // the Workflow, JSON
@@ -201,6 +202,18 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
 		to := min(len(tw.images), from+2)
 		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.images[from:to], ","), to)
+	case r.URL.Path == deliveryEventsPath:
+		if id != "" {
+			tw.t.Errorf("delivery events read as %q", id)
+		}
+		if tw.sent == nil {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "capability_not_found", "message": "no provider of cdevents.v1"}}`))
+			return
+		}
+		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+		to := min(len(tw.sent), from+2)
+		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.sent[from:to], ","), to)
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == "workflow":
 		fmt.Fprintf(w, `{"items": [%s], "total": 1, "complete": true}`, tw.workflow)
 	case r.URL.Path == "/_kigumi/service-identities":
@@ -948,7 +961,7 @@ func TestTriggerImage(t *testing.T) {
 // polls.
 func TestListensSubscribed(t *testing.T) {
 	tw := newTrigWorld(t, `[]`)
-	tw.images = []string{}
+	tw.images, tw.sent = []string{}, []string{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { tw.ev.run(ctx); close(done) }()
@@ -958,7 +971,7 @@ func TestListensSubscribed(t *testing.T) {
 		tw.mu.Lock()
 		got := strings.Join(tw.listened, ",")
 		tw.mu.Unlock()
-		if strings.Contains(got, catalog.EntityChanged) && strings.Contains(got, "registry.push.v1") && strings.Contains(got, workflowruns.RunChanged) {
+		if strings.Contains(got, catalog.EntityChanged) && strings.Contains(got, "registry.push.v1") && strings.Contains(got, "cdevents.service.deployed.v1") && strings.Contains(got, workflowruns.RunChanged) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -992,6 +1005,9 @@ func TestDecisionTypesDocumented(t *testing.T) {
 		} else {
 			kinds = append(kinds, k)
 		}
+	}
+	for _, typ := range deliveryEvents {
+		kinds = append(kinds, deliveryKind(typ))
 	}
 	doc, _ := os.ReadFile("openapi.yml")
 	enums := 0
@@ -1109,9 +1125,11 @@ func TestDescribeTrigger(t *testing.T) {
 	for want, spec := range map[string]string{
 		"On pushes to main but docs/* in the targets' repositories": `{"name": "a", "repository": {"fromTargets": true, "push": {"branches": {"include": ["main"], "exclude": ["docs/*"]}}}}`,
 		"On pull requests into any branch in acme":                  `{"name": "a", "repository": {"ref": "acme", "pullRequest": {}}}`,
-		"On tags v* in acme":                  `{"name": "a", "repository": {"ref": "acme", "tag": {"tags": {"include": ["v*"]}}}}`,
-		"On image tags v* but *-rc* in img":   `{"name": "a", "repository": {"ref": "img", "image": {"tags": {"include": ["v*"], "exclude": ["*-rc*"]}}}}`,
-		"When a run of build ends: succeeded": `{"name": "a", "workflowRun": {"workflow": "build", "statuses": ["succeeded"]}}`,
+		"On tags v* in acme":                `{"name": "a", "repository": {"ref": "acme", "tag": {"tags": {"include": ["v*"]}}}}`,
+		"On image tags v* but *-rc* in img": `{"name": "a", "repository": {"ref": "img", "image": {"tags": {"include": ["v*"], "exclude": ["*-rc*"]}}}}`,
+		"When a service is deployed, or an incident is detected, for the entities the trigger selects": `{"name": "a", "event": {"types": ["service.deployed", "incident.detected"], "entities": {"kinds": ["component"]}}}`,
+		"When a change is merged, for the workflow's entities":                                         `{"name": "a", "target": "matchedEntities", "event": {"types": ["change.merged"]}}`,
+		"When a run of build ends: succeeded":                                                          `{"name": "a", "workflowRun": {"workflow": "build", "statuses": ["succeeded"]}}`,
 	} {
 		var tr catalogspec.Trigger
 		if err := json.Unmarshal([]byte(spec), &tr); err != nil {

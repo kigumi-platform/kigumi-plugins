@@ -32,84 +32,90 @@ var (
 // The reasons of a trigger's decision about a change: Started, or why not.
 // They are the decision log's and the trigger_decisions_total metric's.
 const (
-	reasonStarted          = "Started"           // a run started, or one with its id had
-	reasonNotListening     = "NotListening"      // the trigger takes no change of this kind
-	reasonDeleted          = "Deleted"           // the branch or tag was deleted
-	reasonBranch           = "Branch"            // a branch its branches leave out
-	reasonTag              = "Tag"               // a tag its tags leave out
-	reasonAction           = "Action"            // a pull request action its actions leave out
-	reasonLabels           = "Labels"            // a pull request whose labels its labels leave out
-	reasonDraft            = "Draft"             // a draft pull request, which drafts: skip leaves out
-	reasonFork             = "Fork"              // a pull request from a fork, which forks: ignore leaves out
-	reasonForkApproval     = "ForkNeedsApproval" // a pull request from a fork, which waits for approval
-	reasonApprovalRefused  = "ApprovalRefused"   // someone refused a fork's pull request
-	reasonQueued           = "Queued"            // waits for a run of the same key to end
-	reasonSuperseded       = "Superseded"        // a newer change came while it waited
-	reasonWithdrawn        = "Withdrawn"         // the pull request closed, or it was no fork's, while it waited
-	reasonSkipMarker       = "SkipMarker"        // the newest commit's message holds a skip marker
-	reasonCondition        = "Condition"         // its when is false
-	reasonConditionFailed  = "ConditionFailed"   // its when couldn't be worked out
-	reasonDebounced        = "Debounced"         // waits its debounce for newer changes
-	reasonRateLimited      = "RateLimited"       // more runs in a minute than its rateLimit
-	reasonRunStatus        = "RunStatus"         // the run it follows ended as its statuses leave out
-	reasonPaused           = "Paused"            // the engine has the workflow paused
-	reasonPaths            = "Paths"             // none of the files changed match its paths
-	reasonUnknownPaths     = "UnknownPaths"      // the files changed are not known, and onUnknownPaths is skip
-	reasonNoEntities       = "NoEntities"        // matchedEntities, but no entity it targets holds a changed file
-	reasonFanOut           = "FanOut"            // more entities than fanOut.max
-	reasonSuspended        = "Suspended"         // the Workflow's spec.suspend holds
-	reasonAccount          = "AccountNotAllowed" // the service account cannot be assumed, or is not the Workflow owner's
-	reasonRepository       = "RepositoryNotReadable"
-	reasonDenied           = "Denied"      // the engine refused the run, such as for workflow.run.start
-	reasonStartFailed      = "StartFailed" // the engine, core or the catalog could not be reached in time
-	reasonWorkflowNotReady = "WorkflowNotReady"
+	reasonStarted           = "Started"           // a run started, or one with its id had
+	reasonNotListening      = "NotListening"      // the trigger takes no change of this kind
+	reasonDeleted           = "Deleted"           // the branch or tag was deleted
+	reasonBranch            = "Branch"            // a branch its branches leave out
+	reasonTag               = "Tag"               // a tag its tags leave out
+	reasonAction            = "Action"            // a pull request action its actions leave out
+	reasonLabels            = "Labels"            // a pull request whose labels its labels leave out
+	reasonDraft             = "Draft"             // a draft pull request, which drafts: skip leaves out
+	reasonFork              = "Fork"              // a pull request from a fork, which forks: ignore leaves out
+	reasonForkApproval      = "ForkNeedsApproval" // a pull request from a fork, which waits for approval
+	reasonApprovalRefused   = "ApprovalRefused"   // someone refused a fork's pull request
+	reasonQueued            = "Queued"            // waits for a run of the same key to end
+	reasonSuperseded        = "Superseded"        // a newer change came while it waited
+	reasonWithdrawn         = "Withdrawn"         // the pull request closed, or it was no fork's, while it waited
+	reasonSkipMarker        = "SkipMarker"        // the newest commit's message holds a skip marker
+	reasonCondition         = "Condition"         // its when is false
+	reasonConditionFailed   = "ConditionFailed"   // its when couldn't be worked out
+	reasonDebounced         = "Debounced"         // waits its debounce for newer changes
+	reasonRateLimited       = "RateLimited"       // more runs in a minute than its rateLimit
+	reasonRunStatus         = "RunStatus"         // the run it follows ended as its statuses leave out
+	reasonPaused            = "Paused"            // the engine has the workflow paused
+	reasonPaths             = "Paths"             // none of the files changed match its paths
+	reasonUnknownPaths      = "UnknownPaths"      // the files changed are not known, and onUnknownPaths is skip
+	reasonEntities          = "Entities"          // a delivery event about an entity the trigger doesn't select
+	reasonEntityNotReadable = "EntityNotReadable" // a delivery event about an entity the account can't read
+	reasonEventNotReadable  = "EventNotReadable"  // a delivery event the account may not see
+	reasonNoEntities        = "NoEntities"        // matchedEntities, but no entity it targets holds a changed file
+	reasonFanOut            = "FanOut"            // more entities than fanOut.max
+	reasonSuspended         = "Suspended"         // the Workflow's spec.suspend holds
+	reasonAccount           = "AccountNotAllowed" // the service account cannot be assumed, or is not the Workflow owner's
+	reasonRepository        = "RepositoryNotReadable"
+	reasonDenied            = "Denied"      // the engine refused the run, such as for workflow.run.start
+	reasonStartFailed       = "StartFailed" // the engine, core or the catalog could not be reached in time
+	reasonWorkflowNotReady  = "WorkflowNotReady"
 )
 
 // reasonText says a reason to people, for a decision with no message of
 // its own.
 var reasonText = map[string]string{
-	reasonStarted:          "Started",
-	reasonNotListening:     "The trigger takes no change of this kind",
-	reasonDeleted:          "The branch or tag was deleted",
-	reasonBranch:           "The trigger's branches leave this branch out",
-	reasonTag:              "The trigger's tags leave this tag out",
-	reasonAction:           "The trigger's actions leave this pull request action out",
-	reasonLabels:           "The pull request's labels don't match the trigger's",
-	reasonDraft:            "Draft pull requests don't start runs",
-	reasonFork:             "Pull requests from forks don't start runs",
-	reasonForkApproval:     "Waits for someone to approve a pull request from a fork",
-	reasonApprovalRefused:  "Someone refused its runs",
-	reasonSkipMarker:       "The commit message asks to skip runs",
-	reasonPaths:            "None of the changed files match the trigger's paths",
-	reasonUnknownPaths:     "The changed files aren't known, and the trigger skips such changes",
-	reasonCondition:        "The trigger's condition is false",
-	reasonConditionFailed:  "The trigger's condition couldn't be worked out",
-	reasonRunStatus:        "The run ended in a status the trigger doesn't take",
-	reasonNoEntities:       "No target holds a changed file",
-	reasonFanOut:           "More entities than the trigger's fanOut allows",
-	reasonPaused:           "The workflow is paused in its engine",
-	reasonSuspended:        "The Workflow is suspended",
-	reasonDebounced:        "Waits for newer changes",
-	reasonQueued:           "Waits for a run of the same ref to end",
-	reasonSuperseded:       "A newer change came while it waited",
-	reasonWithdrawn:        "It was withdrawn while it waited",
-	reasonRateLimited:      "More runs in a minute than the trigger's rate limit",
-	reasonAccount:          "The trigger's service account can't be used",
-	reasonRepository:       "The repository can't be read",
-	reasonDenied:           "The engine refused the run",
-	reasonStartFailed:      "The run couldn't be started",
-	reasonWorkflowNotReady: "The Workflow isn't ready",
+	reasonStarted:           "Started",
+	reasonNotListening:      "The trigger takes no change of this kind",
+	reasonDeleted:           "The branch or tag was deleted",
+	reasonBranch:            "The trigger's branches leave this branch out",
+	reasonTag:               "The trigger's tags leave this tag out",
+	reasonAction:            "The trigger's actions leave this pull request action out",
+	reasonLabels:            "The pull request's labels don't match the trigger's",
+	reasonDraft:             "Draft pull requests don't start runs",
+	reasonFork:              "Pull requests from forks don't start runs",
+	reasonForkApproval:      "Waits for someone to approve a pull request from a fork",
+	reasonApprovalRefused:   "Someone refused its runs",
+	reasonSkipMarker:        "The commit message asks to skip runs",
+	reasonPaths:             "None of the changed files match the trigger's paths",
+	reasonUnknownPaths:      "The changed files aren't known, and the trigger skips such changes",
+	reasonCondition:         "The trigger's condition is false",
+	reasonConditionFailed:   "The trigger's condition couldn't be worked out",
+	reasonRunStatus:         "The run ended in a status the trigger doesn't take",
+	reasonEntities:          "The trigger doesn't select the entity",
+	reasonEntityNotReadable: "The trigger's service account can't read the entity",
+	reasonEventNotReadable:  "The trigger's service account can't see the event",
+	reasonNoEntities:        "No target holds a changed file",
+	reasonFanOut:            "More entities than the trigger's fanOut allows",
+	reasonPaused:            "The workflow is paused in its engine",
+	reasonSuspended:         "The Workflow is suspended",
+	reasonDebounced:         "Waits for newer changes",
+	reasonQueued:            "Waits for a run of the same ref to end",
+	reasonSuperseded:        "A newer change came while it waited",
+	reasonWithdrawn:         "It was withdrawn while it waited",
+	reasonRateLimited:       "More runs in a minute than the trigger's rate limit",
+	reasonAccount:           "The trigger's service account can't be used",
+	reasonRepository:        "The repository can't be read",
+	reasonDenied:            "The engine refused the run",
+	reasonStartFailed:       "The run couldn't be started",
+	reasonWorkflowNotReady:  "The Workflow isn't ready",
 }
 
 // reasons is every reason, in the order the README lists them.
 var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonLabels, reasonDraft,
 	reasonFork, reasonForkApproval, reasonApprovalRefused, reasonSkipMarker, reasonPaths, reasonUnknownPaths,
-	reasonCondition, reasonConditionFailed, reasonRunStatus, reasonNoEntities, reasonFanOut, reasonPaused,
+	reasonCondition, reasonConditionFailed, reasonRunStatus, reasonEntities, reasonEntityNotReadable, reasonEventNotReadable, reasonNoEntities, reasonFanOut, reasonPaused,
 	reasonSuspended, reasonDebounced, reasonQueued, reasonSuperseded, reasonWithdrawn, reasonRateLimited, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // problemReasons are the decisions that are the Workflow's team's to fix,
 // or to act on: its TriggersReady condition says the last.
-var problemReasons = []string{reasonFanOut, reasonConditionFailed, reasonRateLimited, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+var problemReasons = []string{reasonFanOut, reasonConditionFailed, reasonRateLimited, reasonEventNotReadable, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // change is an scm.v1 event's data.
 type change struct {

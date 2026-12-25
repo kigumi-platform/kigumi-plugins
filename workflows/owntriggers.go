@@ -37,6 +37,9 @@ func (s *server) ownTriggers(e *entity, suspended bool) []trigger {
 		if t.WorkflowRun != nil {
 			v.Type = "workflowRun"
 		}
+		if t.Event != nil {
+			v.Type = "event"
+		}
 		out = append(out, v)
 	}
 	return out
@@ -46,6 +49,17 @@ func (s *server) ownTriggers(e *entity, suspended bool) []trigger {
 func describeTrigger(t catalogspec.Trigger) string {
 	if t.WorkflowRun != nil {
 		return "When a run of " + t.WorkflowRun.Workflow + " ends: " + strings.Join(t.RunStatuses(), ", ")
+	}
+	if ev := t.Event; ev != nil {
+		what := make([]string, len(ev.Types))
+		for i, typ := range ev.Types {
+			what[i] = deliveryText[typ]
+		}
+		of := "the entities the trigger selects"
+		if t.Target == "matchedEntities" {
+			of = "the workflow's entities"
+		}
+		return "When " + strings.Join(what, ", or ") + ", for " + of
 	}
 	var parts []string
 	r := t.Repository

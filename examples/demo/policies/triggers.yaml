@@ -1,7 +1,7 @@
-# Repository and image triggers (scm, registry, workflows). scm and registry
+# Repository, image and event triggers (scm, registry, event-intake, workflows). scm and registry
 # read the Repositories a webhook names as themselves, to know which it is
 # (policies/plugins.yaml has the rest of what plugins read). The workflows
-# plugin reads scm's and registry's event logs as itself; the runs it starts
+# plugin reads scm's, registry's and event-intake's event logs as itself; the runs it starts
 # are its triggers' service accounts', release-bot here
 # (git-catalog/workflows.yaml), which dev owns and which may act only
 # through its group's grants and these. Developers see the pull requests
@@ -14,7 +14,7 @@ spec:
   rules:
     - effect: allow
       plugins: [workflows]
-      permissions: [scm.event.read, registry.event.read]
+      permissions: [scm.event.read, registry.event.read, cdevents.event.read]
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
@@ -53,3 +53,15 @@ spec:
       subjects: [serviceaccount:default/release-bot]
       permissions: [scm.status.create]
       resources: {types: [catalog-entity], refs: ["repository:default/acme-platform"]}
+---
+# It starts runs on delivery events about what its group owns, no others.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: release-bot-reads-events}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/release-bot]
+      permissions: [cdevents.event.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0

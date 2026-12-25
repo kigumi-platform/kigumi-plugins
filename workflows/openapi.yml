@@ -179,12 +179,14 @@ paths:
       - $ref: "#/components/parameters/Name"
     get:
       operationId: listTriggerActivity
-      summary: What the Workflow's repository triggers decided
+      summary: What the Workflow's triggers decided
       description: >
-        The decisions of the Workflow's repository triggers (spec.triggers)
-        about the changes the scm plugin heard of, newest first, kept 7
-        days: a run started, or why not. For anyone who can read the
-        Workflow. A change of a kind a trigger takes none of is not kept.
+        The decisions of the Workflow's triggers (spec.triggers) about
+        repository changes, runs that ended and delivery events, newest
+        first, kept 7 days: a run started, or why not. For anyone who can
+        read the Workflow. A change of a kind a trigger takes none of is
+        not kept, nor a delivery event about an entity it doesn't select
+        or its service account can't see.
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string, maxLength: 20 } }
@@ -213,7 +215,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503":
-          description: Repository triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
+          description: Triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /workflows/{namespace}/{name}/triggers/approvals:
     parameters:
@@ -744,15 +746,19 @@ components:
         time: { type: string, format: date-time }
         workflow: { type: string, description: "The Workflow's ref, lowercase." }
         trigger: { type: string, description: "The trigger's name." }
-        event: { type: string, description: "The scm.v1 event's id." }
-        type: { type: string, enum: [push, pullRequest, tag, image, workflowRun] }
-        ref: { type: string, description: "The branch or tag's short name; for a pull request, the branch it merges into." }
+        event: { type: string, description: "The event's id; for workflowRun, the followed run's." }
+        type: { type: string, enum: [push, pullRequest, tag, image, workflowRun, pipelinerun.finished, taskrun.finished, change.merged, artifact.published, service.deployed, testsuiterun.finished, incident.detected, incident.resolved] }
+        ref: { type: string, description: "The branch or tag's short name; for a pull request, the branch it merges into. Empty for a run or a delivery event." }
         sha: { type: string, description: The commit. }
         image: { type: string, description: "For an image push, the image's oci:// URL." }
         digest: { type: string, description: "And its digest, where the registry sent one." }
         pullRequest: { type: integer, description: "The pull request's number." }
         actor: { type: string, description: "The git host's login of who made the change, not a kigumi identity." }
         entity: { type: string, description: The entity the run is for, with target matchedEntities. }
+        subject: { type: string, description: "For a delivery event, the entity it is about." }
+        subjectHidden: { type: boolean, description: "True when the caller can't read that entity or lacks cdevents.event.read on it, which leaves out subject, outcome and environment." }
+        outcome: { type: string, description: "For a delivery event, how it ended, such as success." }
+        environment: { type: string, description: "For a delivery event, where it happened, as the tool names it." }
         entityHidden: { type: boolean, description: "True when the run is for an entity the caller can't read, which entity leaves out." }
         result: { type: string, enum: [started, skipped, failed, waiting] }
         reason: { type: string, description: "Started, or why not, as the README's Decisions table lists." }

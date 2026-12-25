@@ -12,8 +12,9 @@ import (
 )
 
 // A trigger's when is a CEL expression on the change (trigger) and the
-// entity the run is for (entity, null for a run for the Workflow), which
-// must be true for the run to start.
+// entity the run is for, or a delivery event is about (entity, null for a
+// repository change's run for the Workflow), which must be true for the
+// run to start.
 
 var (
 	whenEnvOnce sync.Once
@@ -93,7 +94,8 @@ func evalWhen(expr string, data map[string]any, entity *target) (bool, error) {
 // the rest of the change, each key there even when empty, so an
 // expression never meets a missing one.
 func whenData(data map[string]any, c *change) map[string]any {
-	out := map[string]any{"actor": "", "files": []string{}, "labels": []string{}, "title": "", "number": 0, "draft": false, "source": "", "tag": "", "digest": "", "image": ""}
+	out := map[string]any{"actor": "", "files": []string{}, "labels": []string{}, "title": "", "number": 0, "draft": false, "source": "", "tag": "", "digest": "", "image": "",
+		"entity": "", "outcome": "", "name": "", "environment": "", "artifactId": "", "url": "", "repositoryUrl": "", "description": "", "data": map[string]any{}}
 	for k, v := range data {
 		out[k] = v
 	}

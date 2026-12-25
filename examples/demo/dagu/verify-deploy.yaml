@@ -1,0 +1,17 @@
+# Checks a service after it was deployed: started by its Workflow's event
+# trigger (git-catalog/workflows.yaml) when dev's CI sends a deploy, as
+# release-bot. The environment is the CI's own text: a script reads it
+# quoted, from the environment. No schedule: only deploys start it.
+description: Check a service after a deploy
+labels: [workflow=verify-deploy]
+shell: bash
+params:
+  - SERVICE: ""
+  - ENVIRONMENT: ""
+steps:
+  - name: smoke
+    description: Ask the service for its health
+    script: |
+      echo "checking ${SERVICE} in ${ENVIRONMENT}"
+      sleep 0.3
+      echo "healthy"

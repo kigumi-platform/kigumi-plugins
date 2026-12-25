@@ -54,7 +54,7 @@ var Fields = []Field{
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
 	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
-	{Name: "trigger.<field>", Means: "what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest or tag; `trigger.number`, a pull request's; `trigger.actor`, the git host's login", group: Trigger},
+	{Name: "trigger.<field>", Means: "what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest, tag, image, workflowRun or a delivery event's type, such as service.deployed; `trigger.number`, a pull request's; `trigger.actor`, the git host's login; for a delivery event, `trigger.entity`, the entity it is about, `trigger.outcome`, `trigger.name`, `trigger.environment`, `trigger.artifactId`, `trigger.url`", group: Trigger},
 	{Name: "entities.<field>.<field above>", Means: "a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover", group: Entities},
 }
 

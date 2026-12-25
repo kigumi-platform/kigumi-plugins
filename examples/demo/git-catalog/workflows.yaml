@@ -282,6 +282,33 @@ spec:
         BRANCH: "{trigger.ref}"
         COMMIT: "{trigger.sha}"
 ---
+# Started by deploys, whichever tool made them: dev's CI posts one to its
+# IncomingWebhook (git-catalog/event-intake.yaml), and the trigger starts a
+# check of the service deployed, as release-bot, which may see delivery
+# events about what dev owns (policies/triggers.yaml).
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: verify-deploy
+  title: Verify a deploy
+  description: Check a service's health once it is deployed
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: verify-deploy
+  targets:
+    - {kinds: [component], types: [service]}
+  triggers:
+    - name: after-deploy
+      serviceAccount: release-bot
+      event: {types: [service.deployed]}
+      target: matchedEntities
+      when: 'trigger.outcome != "failure"'
+      with:
+        SERVICE: "{name}"
+        ENVIRONMENT: "{trigger.environment}"
+---
 # Who the triggers' runs start as: dev's own account, which the workflows
 # plugin may act as (spec.assumableBy, and assumeServiceAccounts in
 # kigumi.yml). It starts runs through its group, dev
@@ -292,7 +319,7 @@ kind: ServiceAccount
 metadata:
   name: release-bot
   title: Release bot
-  description: Starts the builds and deploys that pushes, pull requests and image releases trigger.
+  description: Starts the runs that pushes, pull requests, image releases and deploys trigger.
 spec:
   type: automation
   owner: dev

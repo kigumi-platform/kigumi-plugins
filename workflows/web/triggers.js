@@ -1,7 +1,7 @@
 // The Triggers tab of a Workflow's catalog page (catalog-entity-ui.v1):
 // one table of what starts its runs without anyone pressing start (the
-// engine's schedules, the Workflow's own repository, image and run
-// triggers), their state and their last decision. A trigger's row opens in
+// engine's schedules, the Workflow's own repository, image, run and
+// event triggers), their state and their last decision. A trigger's row opens in
 // place to what it decided about each change, the changes that started
 // nothing first. Pausing is the engine's, so the tab only says when the
 // engine has the workflow paused; runs waiting at a step for approval are
@@ -121,21 +121,20 @@ function moment(iso, zone) {
 
 
 // decisionsView is what one trigger decided, newest first, a page at a
-// time: at first the changes that started nothing, as the question is
-// usually why a change didn't start a run.
+// time.
 function decisionsView(call, path, name) {
   const size = 10;
   const cursors = new Cursors(`trigger-decisions${path}#${name}`);
   const shows = [
+    { label: "Everything", results: [] },
     { label: "Didn't start", results: ["skipped", "failed", "waiting"] },
     { label: "Started", results: ["started"] },
-    { label: "Everything", results: [] },
   ];
   const show = el("select", { "aria-label": "Show" }, ...shows.map((s, i) => el("option", { value: String(i) }, s.label)));
   const body = el("tbody");
   const head = el("thead");
   const table = el("table", {}, head, body);
-  const empty = el("p", { className: "k-muted", hidden: true }, "No changes to show from the last week.");
+  const empty = el("p", { className: "k-muted", hidden: true }, "Nothing to show from the last week.");
   const pages = el("div");
   const failed = alertBox();
   async function page(p = cursors.page) {
@@ -167,6 +166,24 @@ function decisionsView(call, path, name) {
   return el("div", {}, el("div", { className: "k-toolbar" }, el("label", {}, "Show ", show)), table, empty, pages, failed);
 }
 
+// deliveryLabels are the delivery events tools send, by type.
+const deliveryLabels = {
+  "pipelinerun.finished": "Pipeline run finished", "taskrun.finished": "Task run finished", "change.merged": "Change merged",
+  "artifact.published": "Artifact published", "service.deployed": "Service deployed", "testsuiterun.finished": "Test suite run finished",
+  "incident.detected": "Incident detected", "incident.resolved": "Incident resolved",
+};
+
+// deliveryView is a delivery event in a line: what happened, where, to
+// which entity, and how it ended. An entity in the For column isn't said
+// twice.
+function deliveryView(d) {
+  return [deliveryLabels[d.type],
+    d.environment ? ` in ${d.environment}` : null,
+    d.subjectHidden ? ". You don't have permission to see its details." : null,
+    ...(d.subject && !d.entity ? [": ", entityLink(d.subject)] : []),
+    d.outcome ? ` · ${d.outcome}` : null];
+}
+
 // decisionRow is one trigger's decision about one change, and the run it
 // started, on the Runs tab of the entity it is for (or the Workflow's).
 function decisionRow(d, withEntity) {
@@ -174,6 +191,7 @@ function decisionRow(d, withEntity) {
     : d.type === "tag" ? [`Tag ${d.ref}`]
     : d.type === "image" ? [`Image tag ${d.ref}`, ...(d.digest ? [" ", el("code", { title: `${d.image ?? ""}@${d.digest}` }, d.digest.replace(/^sha256:/, "").slice(0, 12))] : [])]
     : d.type === "workflowRun" ? [`Run ${d.event} ended`]
+    : deliveryLabels[d.type] ? deliveryView(d)
     : [`Push to ${d.ref}`];
   const label = decisionLabels[d.result] ?? d.result;
   const message = person(d.message || d.reason);
@@ -241,9 +259,10 @@ async function lastDecisions(call, path) {
 }
 
 // triggersTable is the one table of the tab: a row per trigger, a
-// Workflow's own opening in place to its decisions.
+// Workflow's own with an Activity button that opens its decisions in
+// place: a word, as an arrow beside a trigger reads as starting it.
 function triggersTable(call, path, triggers, held, last) {
-  const cols = ["Trigger", "On", "State", "Last decision"];
+  const cols = ["Trigger", "On", "State", "Last decision", ""];
   const body = el("tbody");
   for (const t of triggers) {
     const own = (t.id ?? "").startsWith("kigumi:");
@@ -258,16 +277,17 @@ function triggersTable(call, path, triggers, held, last) {
       : el("span", { className: "k-badge k-tone-ok" }, "Active");
     const lastCell = d
       ? [el("span", { className: `k-badge ${decisionTones[d.result] ?? ""}`, title: d.reason }, decisionLabels[d.result] ?? d.result), " ",
-        el("span", { className: "k-muted" }, person(d.message || d.reason)), " ", moment(d.time)]
+        ...(d.message && d.message !== decisionLabels[d.result] ? [el("span", { className: "k-muted" }, person(d.message)), " "] : []), moment(d.time)]
       : [own ? el("span", { className: "k-muted" }, "Nothing yet this week") : dash()];
     const detail = el("tr", { hidden: true }, el("td", { colSpan: cols.length }));
     let opened = false;
-    const toggle = own ? el("button", { type: "button", className: "k-small secondary", "aria-expanded": "false", title: `What ${name} decided` }, "▸") : null;
+    const toggle = own ? el("button", { type: "button", className: "k-small secondary", "aria-expanded": "false", "aria-label": `Activity of ${name}`, title: "What started a run, and what didn't" }, "Activity") : null;
     toggle?.addEventListener("click", () => {
       const open = detail.hidden;
       detail.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.textContent = open ? "▾" : "▸";
+      toggle.textContent = open ? "Hide" : "Activity";
+      toggle.setAttribute("aria-label", `${open ? "Hide activity" : "Activity"} of ${name}`);
       if (open && !opened) {
         opened = true;
         detail.firstChild.replaceChildren(decisionsView(call, path, name));
@@ -275,10 +295,11 @@ function triggersTable(call, path, triggers, held, last) {
     });
     body.append(
       el("tr", {},
-        el("td", {}, el("span", { style: "white-space: nowrap" }, ...(toggle ? [toggle, " "] : []), el("strong", {}, name))),
+        el("td", {}, el("strong", {}, name)),
         el("td", {}, ...on),
         el("td", {}, state),
-        el("td", {}, ...lastCell)),
+        el("td", {}, ...lastCell),
+        el("td", {}, toggle)),
       detail);
   }
   return el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((h) => el("th", { scope: "col" }, h)))), body);

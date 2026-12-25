@@ -49,3 +49,16 @@ spec:
       permissions: [event-intake.delivery.read]
       resources: {types: [catalog-entity], kinds: [incomingwebhook.events.kigumi]}
       when: ownerDepth >= 0
+---
+# What tools sent about dev's own entities, such as a deploy's environment
+# in a Workflow's Triggers tab.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-sees-own-events}
+spec:
+  rules:
+    - effect: allow
+      subjects: [group:default/dev]
+      permissions: [cdevents.event.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0

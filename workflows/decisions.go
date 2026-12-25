@@ -55,7 +55,7 @@ type decision struct {
 	Workflow    string    `json:"workflow"`
 	Trigger     string    `json:"trigger"`
 	Event       string    `json:"event"`
-	Type        string    `json:"type"` // push, pullRequest, tag, image or workflowRun
+	Type        string    `json:"type"` // push, pullRequest, tag, image, workflowRun or a delivery event's, such as service.deployed
 	Ref         string    `json:"ref"`
 	SHA         string    `json:"sha,omitempty"`
 	Image       string    `json:"image,omitempty"`  // an image push's oci:// URL
@@ -65,12 +65,19 @@ type decision struct {
 	Entity      string    `json:"entity,omitempty"`
 	// EntityHidden says the reader can't read the entity, so it is left
 	// out of what they are answered.
-	EntityHidden bool   `json:"entityHidden,omitempty"`
-	Result       string `json:"result"`
-	Reason       string `json:"reason"`
-	Message      string `json:"message,omitempty"`
-	Run          string `json:"run,omitempty"`
-	Engine       string `json:"engine,omitempty"`
+	EntityHidden bool `json:"entityHidden,omitempty"`
+	// Subject is the entity a delivery event is about, with what else
+	// tells one event from another; SubjectHidden says the reader may not
+	// see them.
+	Subject       string `json:"subject,omitempty"`
+	SubjectHidden bool   `json:"subjectHidden,omitempty"`
+	Outcome       string `json:"outcome,omitempty"`
+	Environment   string `json:"environment,omitempty"`
+	Result        string `json:"result"`
+	Reason        string `json:"reason"`
+	Message       string `json:"message,omitempty"`
+	Run           string `json:"run,omitempty"`
+	Engine        string `json:"engine,omitempty"`
 }
 
 // resultOf is a reason's result.
@@ -266,11 +273,14 @@ func (s *server) handleTriggerActivity(w http.ResponseWriter, r *http.Request, i
 	})
 	refs := make([]string, 0, len(items))
 	for _, d := range items {
-		if d.Entity != "" {
-			refs = append(refs, d.Entity)
+		for _, ref := range []string{d.Entity, d.Subject} {
+			if ref != "" {
+				refs = append(refs, ref)
+			}
 		}
 	}
 	readable := s.readableRefs(r.Context(), identity, refs)
+	s.hideDeliveries(r, identity, items, readable)
 	for i := range items {
 		if items[i].Message == "" {
 			items[i].Message = reasonText[items[i].Reason]

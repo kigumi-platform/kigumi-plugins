@@ -80,17 +80,18 @@ type triggerWorkflow struct {
 }
 
 // condTriggers is the plugin's condition that says whether it reads the
-// scm plugin's events; condImages the registry plugin's.
+// scm plugin's events; condImages the registry plugin's, and
+// condDeliveries the delivery events tools send.
 const (
 	condTriggers = "RepositoryEvents"
 	condImages   = "ImageEvents"
 )
 
 // feed is an event log the evaluator reads, at a cursor of its own: the
-// scm plugin's changes, and the registry plugin's image pushes, whose
-// plugin need not be installed.
+// scm plugin's changes, the registry plugin's image pushes and the
+// delivery events tools send, whose plugins need not be installed.
 type feed struct {
-	name     string // its plugin's, for the informer
+	name     string // its capability's, without the version
 	path     string // its listEvents
 	file     string // where its cursor is kept
 	cond     string // the plugin's condition about it
@@ -104,9 +105,10 @@ type feed struct {
 	since time.Time
 }
 
-func newFeeds() (scm, registry *feed) {
+func newFeeds() (scm, registry, deliveries *feed) {
 	return &feed{name: "scm", path: scmEventsPath, file: cursorFile, cond: condTriggers, what: "repository changes", types: scmEvents},
-		&feed{name: "registry", path: registryEventsPath, file: registryCursorFile, cond: condImages, what: "image pushes", types: registryEvents, optional: true}
+		&feed{name: "registry", path: registryEventsPath, file: registryCursorFile, cond: condImages, what: "image pushes", types: registryEvents, optional: true},
+		&feed{name: "cdevents", path: deliveryEventsPath, file: deliveryCursorFile, cond: condDeliveries, what: "delivery events", types: deliveryEvents, optional: true}
 }
 
 // evaluator starts the runs of Workflows' repository triggers.
@@ -128,8 +130,8 @@ type evaluator struct {
 
 	workflows catalog.Cache[[]triggerWorkflow]
 
-	// scm and registry are the event logs it reads.
-	scm, registry *feed
+	// scm, registry and deliveries are the event logs it reads.
+	scm, registry, deliveries *feed
 
 	mu       sync.Mutex
 	problems map[string]map[string]string // workflow ref → trigger → the last problem
@@ -148,7 +150,7 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		return nil, err
 	}
 	e.workflows = catalog.Cache[[]triggerWorkflow]{What: "Workflows with triggers", TTL: workflowsTTL, Fetch: e.fetchWorkflows, Now: func() time.Time { return s.now() }}
-	e.scm, e.registry = newFeeds()
+	e.scm, e.registry, e.deliveries = newFeeds()
 	for _, f := range e.feeds() {
 		if b, err := os.ReadFile(filepath.Join(dir, f.file)); err == nil {
 			f.cursor = strings.TrimSpace(string(b))
@@ -233,7 +235,7 @@ type scmEvent struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-func (e *evaluator) feeds() []*feed { return []*feed{e.scm, e.registry} }
+func (e *evaluator) feeds() []*feed { return []*feed{e.scm, e.registry, e.deliveries} }
 
 // catchUp reads every feed.
 func (e *evaluator) catchUp(ctx context.Context) {
@@ -269,7 +271,7 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			return
 		case code == http.StatusGone:
 			// Older than the log keeps: those changes cannot be read again.
-			slog.WarnContext(ctx, f.what+" were missed: the "+f.name+" plugin no longer keeps them; push again or start the runs by hand")
+			slog.WarnContext(ctx, f.what+" were missed: "+f.name+".v1 no longer keeps them; start the runs by hand")
 			e.s.triggerMissed.Inc()
 			e.s.health.Set(f.cond, false, "EventsMissed", upperFirst(f.what)+" were missed while the plugin was away")
 			e.setCursor(f, "")
@@ -278,7 +280,7 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			e.mu.Unlock()
 			return // the next read begins now: what the log keeps from before starts nothing
 		case err != nil:
-			slog.WarnContext(ctx, "cannot read the "+f.name+" plugin's events", "err", err)
+			slog.WarnContext(ctx, "cannot read "+f.what, "err", err)
 			e.s.health.Set(f.cond, false, "EventsUnavailable", "Couldn't read "+f.what+": "+err.Error())
 			return
 		}
@@ -378,11 +380,11 @@ func (e *evaluator) fetchWorkflows(ctx context.Context) ([]triggerWorkflow, bool
 // it follows, which a closed catalog leaves out of what the plugin reads,
 // as for a ref to an entity that isn't there. "" when nothing is.
 func unreadable(t catalogspec.Trigger) string {
-	const grant = ": grant the workflows plugin catalog.entity.read on them (see README, Repository triggers)"
+	const grant = ": grant the workflows plugin catalog.entity.read on them (see README, Triggers)"
 	switch {
 	case t.ServiceAccount == "":
 		return "The workflows plugin can't read its service account" + grant
-	case t.WorkflowRun == nil && t.Repository.Ref == "" && !t.Repository.FromTargets:
+	case t.WorkflowRun == nil && t.Event == nil && t.Repository.Ref == "" && !t.Repository.FromTargets:
 		return "The workflows plugin can't read its Repository" + grant
 	}
 	return ""
@@ -428,6 +430,13 @@ func repositoryRef(s string) string {
 
 // evaluate asks every trigger about the event and starts what matches.
 func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWorkflow) {
+	if !ev.Time.IsZero() {
+		defer func() { e.s.triggerLag.Observe(e.s.now().Sub(ev.Time).Seconds()) }()
+	}
+	if deliveryKind(ev.Type) != "" {
+		e.evaluateDelivery(ctx, ev, wfs)
+		return
+	}
 	c, err := readChange(ev)
 	if err != nil || eventKind(ev.Type) == "" {
 		slog.WarnContext(ctx, "ignoring an scm event that cannot be read", "event", ev.ID, "type", ev.Type)
@@ -471,9 +480,6 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 			}
 			e.start(ctx, ev, &c, repos, w, t, files, known, d, false)
 		}
-	}
-	if !ev.Time.IsZero() {
-		e.s.triggerLag.Observe(e.s.now().Sub(ev.Time).Seconds())
 	}
 }
 
@@ -717,7 +723,7 @@ func (e *evaluator) takeOn(ctx context.Context, w triggerWorkflow, account strin
 	case err != nil:
 		return "", reasonAccount, "The workflows plugin can't start runs as " + account + ": its spec.assumableBy has to name the plugin, and kigumi.yml has to let the plugin assume accounts"
 	case len(w.owners) == 0:
-		return "", reasonAccount, "The workflows plugin can't read the Workflow's owner, so it can't tell whether " + account + " is the owner's: grant the plugin catalog.entity.read on groups and users (see README, Repository triggers)"
+		return "", reasonAccount, "The workflows plugin can't read the Workflow's owner, so it can't tell whether " + account + " is the owner's: grant the plugin catalog.entity.read on groups and users (see README, Triggers)"
 	case !slices.Contains(w.owners, strings.ToLower(acct.Owner)):
 		return "", reasonAccount, account + " belongs to " + cmp.Or(acct.Owner, "nobody") + ", not to the Workflow's owner"
 	}
@@ -993,10 +999,12 @@ func writeFileAtomic(path string, b []byte) error {
 func (s *server) startTriggers(ctx context.Context, dataDir string) error {
 	s.health.SetSeverity(condTriggers, health.SeverityWarning)
 	s.health.SetSeverity(condImages, health.SeverityWarning)
+	s.health.SetSeverity(condDeliveries, health.SeverityWarning)
 	if dataDir == "" {
 		slog.Warn("no data directory (KIGUMI_DATA_DIR): Workflows' repository triggers start nothing")
 		s.health.Set(condTriggers, false, "NoDataDirectory", "Repository triggers are off: the plugin has no data directory")
 		s.health.Set(condImages, false, "NoDataDirectory", "Image triggers are off: the plugin has no data directory")
+		s.health.Set(condDeliveries, false, "NoDataDirectory", "Event triggers are off: the plugin has no data directory")
 		return nil
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {

@@ -260,9 +260,16 @@ sequenceDiagram
     E->>D: runs with the entity's labels
 ```
 
-## Repository triggers
+## Triggers
 
-A Workflow's `spec.triggers` start its runs when a repository changes: a push to a branch, a pull request or a tag ([Workflow kind](../../kigumi/docs/catalog-entities.md)). The [scm plugin](../scm/README.md) hears of the change from the git host and publishes it; this plugin decides which triggers it matches and starts their runs through the Workflow's engine:
+A Workflow's `spec.triggers` start its runs when something changes ([Workflow kind](../../kigumi/docs/catalog-entities.md#workflow-triggers)):
+
+- a repository: a push to a branch, a pull request or a tag
+- a registry: an image pushed ([Image triggers](#image-triggers))
+- another Workflow: one of its runs ended ([Chaining Workflows](#chaining-workflows))
+- a tool: a delivery event, such as a service deployed ([Event triggers](#event-triggers))
+
+Repository changes come first here; the rest works the same way. The [scm plugin](../scm/README.md) hears of the change from the git host and publishes it; this plugin decides which triggers it matches and starts their runs through the Workflow's engine:
 
 ```yaml
 spec:
@@ -305,7 +312,7 @@ The engine, the catalog or core that cannot be reached is tried again for about 
 
 ### Decisions
 
-Every decision about a change of the trigger's repository is kept for 7 days in the data directory: the trigger, the change (branch or tag, commit, pull request, the git host's login of who made it; for an image, its URL, tag and digest), the entity, the result and the reason. A change of a kind the trigger takes none of is only counted. Read a Workflow's decisions, newest first, as anyone who can read it:
+Every decision about a change of the trigger's repository is kept for 7 days in the data directory: the trigger, the change (branch or tag, commit, pull request, the git host's login of who made it; for an image, its URL, tag and digest), the entity, the result and the reason. For a delivery event it keeps the entity it is about, its outcome and its environment, which only readers who can read the entity and hold `cdevents.event.read` on it see. A change of a kind the trigger takes none of is only counted, and so is an event about an entity it doesn't select or its account can't see. Read a Workflow's decisions, newest first, as anyone who can read it:
 
 ```sh
 curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
@@ -336,6 +343,9 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `Condition` | skipped | Its `when` is false |
 | `ConditionFailed` | failed | Its `when` couldn't be worked out, such as a field of `entity` the entity doesn't have |
 | `RunStatus` | skipped | `workflowRun`: the run it follows ended as its `statuses` leave out |
+| `Entities` | skipped | `event`: the trigger doesn't select the entity the event is about (counted, not kept) |
+| `EntityNotReadable` | skipped | `event`: the account can't read the entity the event is about (counted, not kept) |
+| `EventNotReadable` | failed | `event`: the account lacks `cdevents.event.read` on an entity the trigger selects (counted; the Workflow's status says so, without the event) |
 | `NoEntities` | skipped | `matchedEntities`, but no entity the Workflow targets holds a changed file |
 | `FanOut` | failed | More entities than `fanOut.max`: no runs started |
 | `Paused` | skipped | The engine has the workflow paused |
@@ -352,7 +362,7 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `WorkflowNotReady` | failed | The engine has no such workflow, or can't show it to the account |
 <!-- /reasons -->
 
-The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events, and `ImageEvents` the registry plugin's (`NotInstalled` without one).
+The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events, `ImageEvents` the registry plugin's and `DeliveryEvents` the events tools send (`NotInstalled` without a plugin that takes them in).
 
 ### Conditions, labels and limits
 
@@ -373,7 +383,7 @@ A trigger can say more about which changes start runs:
 ```
 
 - `labels` matches a pull request's labels: with `include`, one label must match; with `exclude`, none may. `labeled` and `unlabeled` are actions of their own, so adding a label can start a run.
-- `when` is a [CEL](../guides/expressions.md) expression that must be true. It has `trigger`, the change: `event`, `ref`, `sha`, `actor`, `files` (every file changed), and for pull requests `number`, `title`, `labels`, `source` and `draft`; for `workflowRun`, `run`, `workflow` and `status`. With `matchedEntities` it also has `entity`, the entity the run is for, and is asked for each. Every key is there even when empty.
+- `when` is a [CEL](../guides/expressions.md) expression that must be true. It has `trigger`, the change: `event`, `ref`, `sha`, `actor`, `files` (every file changed), and for pull requests `number`, `title`, `labels`, `source` and `draft`; for `workflowRun`, `run`, `workflow` and `status`; for `event`, the fields under [Event triggers](#event-triggers). With `matchedEntities` or `event` it also has `entity`, the entity the run is for or the event is about, and is asked for each. Every key is there even when empty.
 - `debounce` waits after a change, 5s to 1h: a newer change of the same concurrency key meanwhile replaces it, so a burst of pushes starts one run.
 - `rateLimit` is the most runs the trigger starts in a minute, 30 when left out: a guard against a loop of triggers starting each other, or a flood of changes. Past it, changes start nothing and the Workflow's status says so.
 
@@ -416,6 +426,50 @@ A run gets `{trigger.image}` (the `oci://` URL), `{trigger.tag}`, `{trigger.dige
 An image trigger needs `repository.ref`, starts one run, and isn't with `push`, `pullRequest`, `tag` or `target: matchedEntities`. `when`, `debounce`, `rateLimit`, `concurrency` and pausing work as for any trigger; its concurrency key is the tag. A tag its `tags` leave out is `Tag`.
 
 The plugin reads the registry plugin's event log as itself, so it also needs `registry.event.read` (see [Argo Events and other forwarders](#argo-events-and-other-forwarders)).
+
+### Event triggers
+
+A trigger can start runs when a tool sends a delivery event about an entity, whichever tool it is. The [event-intake plugin](../event-intake/README.md) takes them in, as CDEvents or through an `IncomingWebhook`:
+
+```yaml
+triggers:
+  - name: verify-after-deploy
+    serviceAccount: ci-deployer
+    event:
+      types: [service.deployed]
+      entities: {kinds: [component], within: [group:default/payments]}
+    when: 'trigger.outcome == "success" && trigger.environment == "production"'
+    with:
+      SERVICE: "{trigger.entity}"
+      VERSION: "{trigger.artifactId}"
+```
+
+The types are `pipelinerun.finished`, `taskrun.finished`, `change.merged`, `artifact.published`, `service.deployed`, `testsuiterun.finished`, `incident.detected` and `incident.resolved`.
+
+**Which entities.** `entities` is an entity selector. To start each run for the entity instead, in its Workflows tab, use the Workflow's `targets`:
+
+```yaml
+targets: [{kinds: [component], types: [service]}]
+triggers:
+  - name: gather-logs
+    serviceAccount: ci-support
+    event: {types: [incident.detected]}
+    target: matchedEntities
+```
+
+With both, an event has to be about an entity both select. `me` and `my-groups` select nothing here.
+
+**What the account needs.** It must read the entity and hold `cdevents.event.read` on it, besides `workflow.run.start`. Without them the event starts nothing.
+
+**What a run is told.** `with` and `when` have `trigger.event` (the type), `eventId`, `entity`, `outcome`, `name`, `environment`, `artifactId`, `url`, `repositoryUrl` and `description`; those the event has none of are empty. `when` and `KIGUMI_TRIGGER` also have `trigger.data`, the event in full, such as `trigger.data.subject.content`. With `event`, templates and `entity` are of the entity the event is about.
+
+What a tool sent is its own text. In a Dagu step's `script`, use it as a quoted variable, `"${ENVIRONMENT}"`, never inside `eval` or an unquoted command.
+
+**One at a time.** The concurrency key `ref` is the entity with the event's type, environment and name, so a deploy to staging never replaces a waiting one to production. An event sent twice with the same id starts one run. A run that deploys, on a trigger for deployments, starts itself again: narrow it with `when`; `rateLimit` stops the loop if you don't.
+
+There is no commit to report on, so `reportStatus` isn't for these triggers.
+
+The plugin reads the events as itself, so it also needs `cdevents.event.read` (see [Argo Events and other forwarders](#argo-events-and-other-forwarders)).
 
 ### Pausing
 
@@ -469,7 +523,7 @@ kigumi takes git changes in, and decides which Workflows run. It doesn't replace
 
 The same holds for registries: let Argo Events only pass a registry's events on to the registry plugin.
 
-The plugin reads the scm and registry plugins' event logs as itself, so it needs `scm.event.read` and, for image triggers, `registry.event.read`. With [permission-rbac](../permission-rbac/README.md), grant them to the plugin with `plugins`:
+The plugin reads the event logs as itself, so it needs `scm.event.read`; for image triggers, `registry.event.read`; and for event triggers, `cdevents.event.read`. With [permission-rbac](../permission-rbac/README.md), grant them to the plugin with `plugins`:
 
 ```yaml
 apiVersion: rbac.kigumi/v1
@@ -479,7 +533,7 @@ spec:
   rules:
     - effect: allow
       plugins: [workflows]
-      permissions: [scm.event.read, registry.event.read]
+      permissions: [scm.event.read, registry.event.read, cdevents.event.read]
 ```
 
 ## Categories
@@ -619,10 +673,10 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
-| `workflows_trigger_decisions_total` | counter | `reason` (see [Decisions](#decisions)) | What repository triggers decided about changes. A rise in a failed reason, such as `AccountNotAllowed` or `StartFailed`, is runs that should have started |
-| `workflows_trigger_events_missed_total` | counter | | Times changes were missed: the scm plugin no longer kept those after the last one read. Push again, or start the runs by hand |
+| `workflows_trigger_decisions_total` | counter | `reason` (see [Decisions](#decisions)) | What triggers decided about changes, runs that ended and delivery events. A rise in a failed reason, such as `AccountNotAllowed` or `StartFailed`, is runs that should have started |
+| `workflows_trigger_events_missed_total` | counter | | Times changes or delivery events were missed: their plugin no longer kept those after the last one read. Start the runs by hand |
 | `workflows_trigger_statuses_total` | counter | `result` (`reported`, `failed`) | Commit statuses reported to the git host (`reportStatus`). A rise in `failed` is checks missing on pull requests |
-| `workflows_trigger_lag_seconds` | histogram | | Seconds from the scm plugin publishing a change to the triggers deciding about it |
+| `workflows_trigger_lag_seconds` | histogram | | Seconds from a change or delivery event being published to the triggers deciding about it |
 | `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it could not answer, because that could not be asked; the runs then go by their `--on-error` |
 
 ## Checks
@@ -642,7 +696,8 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter` that does not compile, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
-| A repository trigger's `with` template that does not parse (`spec.triggers[<i>].with.<FIELD>`), which leaves the field empty in its runs | error |
+| A trigger's `with` template that does not parse (`spec.triggers[<i>].with.<FIELD>`), which leaves the field empty in its runs | error |
+| A trigger's `event.entities` that is not an entity selector, or uses `me` or `my-groups` (`spec.triggers[<i>].event.entities`), which takes no event | error |
 | A trigger's `when` that does not compile, or isn't true or false (`spec.triggers[<i>].when`), which starts nothing | error |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
 | A `spec.suspend.until` while `enabled` is false, which is ignored | warning |

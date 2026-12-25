@@ -168,6 +168,9 @@ func (e *evaluator) busy(key, event string) *activeRun {
 func (e *evaluator) launch(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, account, token, key string, body map[string]any, st *statusReport, d decision) {
 	q := queuedRun{Workflow: w.ref, Trigger: t.Name, Account: account, Engine: w.e.Spec.Engine, Body: body, Decision: d, Status: st,
 		Policy: cmp.Or(t.Concurrency.Policy, policyQueue), KeyName: cmp.Or(t.Concurrency.Key, keyRef), PerMinute: t.PerMinute()}
+	if t.Event != nil && q.KeyName != keyEntity {
+		q.KeyName = "kind of event"
+	}
 	if win := t.DebounceWindow(); win > 0 {
 		e.debounce(key, q, win)
 		return

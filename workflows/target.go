@@ -60,17 +60,20 @@ func (e *entity) appliesTo(t *target, ask asker) bool {
 	}
 	// An entry that is not a selector, such as one with a bad not or a
 	// misspelt key, selects nothing, rather than more than its author meant.
-	return slices.ContainsFunc(targets, func(raw json.RawMessage) bool {
-		m, err := readTarget(raw)
-		switch {
-		case err != nil:
-			return false
-		case m.Asks() == "" && !m.HasFilter():
-			return matches(&m, t)
-		}
-		kinds := entitymatch.Match{Kinds: m.Kinds}
-		return matches(&kinds, t) && ask != nil && ask.takes(m)
-	})
+	return slices.ContainsFunc(targets, func(raw json.RawMessage) bool { return selects(raw, t, ask) })
+}
+
+// selects says whether one selector takes t.
+func selects(raw json.RawMessage, t *target, ask asker) bool {
+	m, err := readTarget(raw)
+	switch {
+	case err != nil:
+		return false
+	case m.Asks() == "" && !m.HasFilter():
+		return matches(&m, t)
+	}
+	kinds := entitymatch.Match{Kinds: m.Kinds}
+	return matches(&kinds, t) && ask != nil && ask.takes(m)
 }
 
 // catalogAsker asks the catalog, as the user, whether a target entry takes

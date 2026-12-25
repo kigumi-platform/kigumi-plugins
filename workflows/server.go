@@ -123,7 +123,7 @@ type server struct {
 	gateAnswers *prometheus.CounterVec
 	gateErrors  *prometheus.CounterVec
 
-	// evaluator starts the runs of Workflows' repository triggers; nil
+	// evaluator starts the runs of Workflows' triggers; nil
 	// without a data directory or core.
 	evaluator        *evaluator
 	triggerDecisions *prometheus.CounterVec
@@ -144,16 +144,16 @@ func newServer(token string) *server {
 	s.metrics = metrics.New(defaultPluginName)
 	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason: StartedInKigumi, Allowed, Suspended or Denied.", "reason")
 	s.gateErrors = s.metrics.Counter("gate_errors_total", "Run gate checks that failed, by the dependency that failed: catalog, engine or permission.", "cause")
-	s.triggerDecisions = s.metrics.Counter("trigger_decisions_total", "What Workflows' repository triggers decided about the changes the scm plugin heard of, by reason: Started, or why not (see the README).", "reason")
+	s.triggerDecisions = s.metrics.Counter("trigger_decisions_total", "What Workflows' triggers decided about repository changes, runs that ended and delivery events, by reason: Started, or why not (see the README).", "reason")
 	for _, r := range reasons {
 		s.triggerDecisions.WithLabelValues(r)
 	}
-	s.triggerStatuses = s.metrics.Counter("trigger_statuses_total", "Commit statuses of repository triggers' runs reported to the git host, by result: reported or failed.", "result")
+	s.triggerStatuses = s.metrics.Counter("trigger_statuses_total", "Commit statuses of triggers' runs reported to the git host, by result: reported or failed.", "result")
 	for _, r := range []string{"reported", "failed"} {
 		s.triggerStatuses.WithLabelValues(r)
 	}
-	s.triggerMissed = s.metrics.Counter("trigger_events_missed_total", "Times repository changes were missed: the scm plugin no longer kept the changes after the last one read.").WithLabelValues()
-	s.triggerLag = s.metrics.Histogram("trigger_lag_seconds", "Seconds from the scm plugin publishing a change to the triggers deciding about it.", []float64{.1, .5, 1, 5, 15, 60, 300, 1800}).WithLabelValues()
+	s.triggerMissed = s.metrics.Counter("trigger_events_missed_total", "Times changes or delivery events were missed: their plugin no longer kept those after the last one read.").WithLabelValues()
+	s.triggerLag = s.metrics.Histogram("trigger_lag_seconds", "Seconds from a change or delivery event being published to the triggers deciding about it.", []float64{.1, .5, 1, 5, 15, 60, 300, 1800}).WithLabelValues()
 	for _, r := range []string{gateStartedInKigumi, gateAllowed, gateSuspended, gateDenied} {
 		s.gateAnswers.WithLabelValues(r) // served as 0 before the first answer
 	}
@@ -364,18 +364,18 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability},
 		"badges":      []map[string]string{{"id": runsBadgeID, "scope": "entity", "title": "Runs in progress, or the latest failed"}},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
-		// Workflows' repository triggers start runs on the changes the
+		// Workflows' triggers start runs on the changes the
 		// scm plugin hears of; without it, they start nothing.
 		// Workflows' image triggers, on the pushes the registry plugin
-		// hears of.
-		"events": map[string]any{"subscribes": append(append(slices.Clone(scmEvents), registryEvents...), workflowruns.RunChanged, catalog.EntityChanged)},
+		// hears of, and event triggers, on the delivery events tools send.
+		"events": map[string]any{"subscribes": append(slices.Concat(scmEvents, registryEvents, deliveryEvents), workflowruns.RunChanged, catalog.EntityChanged)},
 		"audit":  map[string]any{"types": s.auditTypes()},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowWaitUse},
 			// A pull request's check, as the trigger's service account (reportStatus).
 			"scm.v1": {permissions.ScmStatusCreate}},
-		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "notify.v1"},
+		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "cdevents.v1", "notify.v1"},
 		// To a Workflow's owners, of a fork's pull request waiting for approval.
 		"notifications": notifyTopics,
 		"permissions": []map[string]string{

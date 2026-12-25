@@ -87,7 +87,7 @@ A DAG can be told about its run by declaring params with these names. The plugin
 | `KIGUMI_WORKFLOW` | The Workflow entity, such as `workflow:default/new-service` |
 | `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`; `""` when none |
 | `KIGUMI_VALUES` | Every field's value as one JSON object, with the form's types and the defaults of fields left empty, such as `{"NAME":"payments","REPLICAS":2,"PUBLIC":false}` |
-| `KIGUMI_TRIGGER` | For a run a Workflow's repository trigger started, what the run is told of the change, as one JSON object: the ref, the commits, the files matched and the pull request, such as `{"trigger":"build-on-main","ref":"refs/heads/main","after":"9f1c…"}`; `{}` for any other run. Only the trigger's service account can start such a run; its trigger is `repository` and it has the label `kigumi-trigger` |
+| `KIGUMI_TRIGGER` | For a run a Workflow's trigger started, what the run is told of what started it, as one JSON object: for a repository change the ref, the commits, the files matched and the pull request, for a delivery event its [fields](../workflows/README.md#event-triggers), such as `{"trigger":"build-on-main","ref":"refs/heads/main","after":"9f1c…"}`; `{}` for any other run. Only the trigger's service account can start such a run; its trigger is `repository` and it has the label `kigumi-trigger` |
 | `TRACEPARENT` | The W3C traceparent of the request that started the run, such as `00-4bf9…4736-00f0…02b7-01`; `""` when it came in no trace |
 
 Declare them as strings with `default: ""` and not `required`; a DAG that declares none is sent none (Dagu refuses params a DAG does not declare). Dagu's own `DAG_RUN_ID` names the run.

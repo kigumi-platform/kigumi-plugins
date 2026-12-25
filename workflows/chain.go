@@ -226,34 +226,8 @@ func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.
 		return
 	}
 	data := map[string]any{"trigger": t.Name, "event": eventWorkflowRun, "eventId": cause.Run, "run": cause.Run, "workflow": cause.Workflow, "status": cause.Status}
-	if t.When != "" {
-		ok, err := evalWhen(t.When, whenData(data, nil), nil)
-		switch {
-		case err != nil:
-			fail(reasonConditionFailed, "Its when couldn't be worked out: "+err.Error())
-			return
-		case !ok:
-			fail(reasonCondition, "Its when is false")
-			return
-		}
-	}
-	types, paused, err := e.fieldTypes(ctx, w, token)
-	switch {
-	case err != nil && errors.Is(err, errRetry):
-		fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
-		return
-	case err != nil:
-		fail(reasonWorkflowNotReady, err.Error())
-		return
-	case paused:
-		// Pausing is the engine's: kigumi reads it and starts nothing.
-		fail(reasonPaused, "The workflow is paused in its engine, "+w.e.Spec.Engine+": nothing starts until it's resumed there")
-		return
-	}
-	body := map[string]any{"id": runID("run:"+cause.Workflow+"/"+cause.Run, w.ref, t.Name, nil), "values": withValues(t.With, nil, data, types),
-		"trigger": t.Name, "cause": cause.Run, "triggerData": data}
-	d.Run, d.Engine = body["id"].(string), w.e.Spec.Engine
-	e.launch(ctx, w, t, account, token, strings.ToLower(w.ref)+"#"+t.Name+"#"+eventWorkflowRun, body, nil, d)
+	e.begin(ctx, w, t, triggerStart{account: account, token: token, data: data, cause: cause.Run, id: "run:" + cause.Workflow + "/" + cause.Run,
+		key: triggerKey(w.ref, t.Name) + "#" + eventWorkflowRun}, d)
 }
 
 // catchUpChains looks, for each workflowRun trigger, at the followed

@@ -2673,7 +2673,7 @@ func triggers(alice, bob *user) {
 		return out
 	}
 	type decision struct {
-		Trigger, Event, Type, Ref, Sha, Entity, Result, Reason, Run, Digest, Message string
+		Trigger, Event, Type, Ref, Sha, Entity, Environment, Result, Reason, Run, Digest, Message string
 	}
 	// decided waits for the Workflow's decision that ok picks.
 	decided := func(workflow string, ok func(decision) bool) *decision {
@@ -2710,6 +2710,15 @@ func triggers(alice, bob *user) {
 	alice.getJSON("/api/workflows/workflows/default/build-service/triggers/activity?limit=50", &all)
 	if slices.ContainsFunc(all.Items, func(d decision) bool { return d.Sha == sha && d.Entity == "component:default/invoices" }) {
 		failed("a push changing only invoices' README built it")
+	}
+
+	// A deploy dev's CI tells of, by its own webhook, starts a check of the
+	// service, once: the CI sending it again starts no other.
+	if deploy := "smoke-" + run; ciDeploy(deploy) {
+		d := decided("verify-deploy", func(d decision) bool { return d.Trigger == "after-deploy" && strings.Contains(d.Environment, run) })
+		if d == nil || d.Result != "started" || d.Type != "service.deployed" || d.Entity != "component:default/receipts" || d.Run == "" {
+			failed(fmt.Sprintf("a deploy from dev's CI: %+v, want a check of receipts started", d))
+		}
 	}
 
 	// A pull request runs the check, which forge gets on its commit.
@@ -2798,6 +2807,35 @@ func triggers(alice, bob *user) {
 		return
 	}
 	approvals(alice, bob, d.Run, candidate)
+}
+
+// ciDeploy posts a deploy of receipts to dev's IncomingWebhook, as dev's
+// CI does, twice, and once with a token that isn't the CI's; false when it
+// was not taken.
+func ciDeploy(id string) bool {
+	secret, err := os.ReadFile("../data/event-intake-secrets/default/dev/dev-ci-hook")
+	if err != nil {
+		failed("dev-ci's hook secret: " + err.Error())
+		return false
+	}
+	body, _ := json.Marshal(map[string]string{"kind": "deploy", "id": id, "service": "receipts", "env": "env-" + strings.TrimPrefix(id, "smoke-")})
+	const path = "/api/_cap/cdevents.v1/hooks/default/dev-ci"
+	for _, try := range []struct {
+		what, token string
+		want        int
+	}{{"another's token", "not-the-token", http.StatusUnauthorized}, {"a deploy", strings.TrimSpace(string(secret)), http.StatusAccepted}, {"the deploy again", strings.TrimSpace(string(secret)), http.StatusOK}} {
+		resp, err := http.DefaultClient.Do(mustRequest(http.MethodPost, base+path, string(body), map[string]string{"Content-Type": "application/json", "X-Ci-Token": try.token}))
+		if err != nil {
+			failed("POST " + path + ": " + err.Error())
+			return false
+		}
+		resp.Body.Close()
+		if resp.StatusCode != try.want {
+			failed(fmt.Sprintf("POST %s, %s: %d, want %d", path, try.what, resp.StatusCode, try.want))
+			return false
+		}
+	}
+	return true
 }
 
 // tags checks the Tags and Images tabs for bob: receipts' image with the
