@@ -1,97 +1,11 @@
 # permission-rbac reference
 
-Configuration in detail, when changes apply, policies kept in the catalog, and the plugin's API.
+Configuration in detail, how fast changes apply, policies kept in the catalog, and the API. To write policies, read [Writing policies](policies.md).
 
 ## Config
 
-- `sources`: array with at least one item: `{"files": {"dir": "<path>"}}` or
-  `{"catalog": {"namespaces": ["<ns>", ...]}}` (see below, at most one). A
-  relative `dir` is relative to the plugin's working directory. All sources feed
-  one policy set, so names must be unique across them.
-- `pollInterval`: duration string, default `10s`, minimum `1s`. Files are
-  reloaded when any path, size or mtime changed; the catalog source is fetched
-  on every poll and reloaded when its documents changed.
-- `resourceGrants.allowedPermissions`: array of permission patterns, default
-  `[]`. See above.
-
-### When changes apply
-
-No restart is needed. A change to the policy files (or the catalog documents)
-is picked up at the next poll, so a decision made by this plugin lags by up to
-`pollInterval` (default 10 s). With the catalog source add the catalog
-provider's own poll interval (the catalog plugin's `refresh`, default 10 s) before
-the change reaches this plugin.
-
-Core caches `plugin.access` answers for 10 s on top of that. A change to
-`plugin.access` therefore takes up to `pollInterval` + 10 s (about 20 s with the
-defaults). Permissions that plugins check on every request, such as
-`catalog.entity.read`, are not cached by core and take up to `pollInterval`.
-
-### Catalog source
-
-The optional catalog source reads Role, RoleBinding and Policy documents as
-entities from `catalog.v1`, so policies can be managed in the catalog. The
-catalog provider must load these kinds, of the group `rbac.kigumi`
-(`apiVersion: rbac.kigumi/v1`); with the catalog plugin set
-`extraKindSchemas` to this plugin's `schemas/` directory. An entity becomes the document with
-its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
-show its source as `catalog:<entity ref>` with line `0`.
-
-Only entities of the listed `namespaces` are loaded (each of the kinds
-`role.rbac.kigumi`, `rolebinding.rbac.kigumi`, `policy.rbac.kigumi` is listed
-for each namespace, 1000 per page; namespaces are lowercase, as in catalog.v1);
-entities of other namespaces, should the catalog send them, are left out. An entity of another kind than requested is a
-problem and rejects the reload; so does a listing that repeats an entity while
-paging. This restriction matters: a catalog is writable by many people, and if any
-namespace counted, whoever can create a Role or RoleBinding entity anywhere
-could grant themselves access. List only namespaces that few trusted people
-can write to, such as `kigumi-system`.
-
-Role, RoleBinding and Policy entities are ordinary catalog entities: under the
-starter policy anyone with `catalog.entity.read` can read them, which shows who
-holds which role. Restrict them to admins with a deny rule like the one in the
-starter set (`kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi]`, `when` the user is not in your
-admin group).
-
-The plugin reads the catalog as a system call (no user identity), so catalog
-read permissions do not hide these entities from it. If core answers
-`404 capability_not_found`, the reload is rejected and the active policies stay
-in force, with the problem "catalog source configured but no catalog.v1
-provider". If the catalog is unavailable (`503`, timeout, other errors) the
-active policies stay in force and the problem is shown. Until a first full load
-succeeds, health is `503`.
-
-The catalog may answer before it has read every source (catalog.v1
-`complete: false`), such as after a restart while a git source still clones;
-policies of that source, deny rules among them, are then missing. Such an
-answer is never loaded. Before the first complete answer there are no
-policies: health, `permission.v1` and the UI answer `503`, so callers fail
-closed rather than decide on a partial set, with the problem "the catalog has
-not read every source yet; policies are not loaded until it has". After one,
-the policies last loaded stay in force, with the problem "the catalog has not
-read every source again yet; keeping the policies last loaded". The next
-complete answer loads as usual.
-
-A new config push replaces the old one: the old poll loop stops and a new loader
-starts. Health is `503` until the new loader has a policy snapshot.
-
-Before the first successful policy load the UI and `/api/.../policies` answer
-`503`, because `permission-rbac.policy.read` cannot be evaluated without policies.
-Check the plugin log: every load problem is logged at `WARN` with its `source`,
-`line` and `message` each time a reload fails.
-
-`kigumi.yml`:
-
 ```yaml
-apiVersion: kigumi/v1
-
 plugins:
-  - name: catalog
-    run: ./kigumi-plugins/catalog/bin/catalog
-    trustRoot: true
-    config:
-      extraKindSchemas: [./kigumi-plugins/permission-rbac/schemas]   # Role, RoleBinding, Policy
-  # ... and the catalog sources (catalog-source-fs, catalog-source-git)
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
     trustRoot: true
@@ -105,42 +19,149 @@ plugins:
         allowedPermissions: [catalog.entity.read]
 ```
 
-With a catalog source, list `requires: [catalog.v1]` for permission-rbac. Core
-configures plugins one at a time in dependency order, and an optional
-capability does not order anything. Without `requires`, permission-rbac may be
-configured before the catalog provider; its catalog fetch then gets `503`, its
-health stays `503`, and core fails to start. Until the first good load that
-`503` shows as "catalog provider not available yet; if this persists at
-startup, list requires: [catalog.v1] for this plugin in kigumi.yml".
+- **`sources`:** at least one. You can list several directories, and one catalog. They feed one set of policies, so names must be unique across them.
+- **`files.dir`:** a relative path starts at the plugin's working directory.
+- **`pollInterval`:** at least `1s`.
+- **`resourceGrants.allowedPermissions`:** the most that [`metadata.access`](policies.md#resource-side-grants-metadataaccess) can grant.
+
+### When changes apply
+
+You don't need to restart anything. The plugin looks for changes every `pollInterval`: a file's path, size or time, and the documents in the catalog.
+
+| A change to | Applies within |
+|---|---|
+| A policy file | `pollInterval`, 10 seconds by default. |
+| A policy in the catalog | The same, plus the catalog's own `refresh`, 10 seconds by default. |
+| Who has `plugin.access` | 10 seconds more, because kigumi remembers those answers. |
+
+A new plugin config starts over: the plugin answers `503` until it has loaded policies again.
+
+## Policies in the catalog
+
+The catalog source reads Role, RoleBinding and Policy entities. It needs two settings in `kigumi.yml`:
+
+```yaml
+plugins:
+  - name: catalog
+    run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
+    config:
+      extraKindSchemas: [./kigumi-plugins/permission-rbac/schemas]   # Role, RoleBinding, Policy
+  - name: permission-rbac
+    run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
+    trustRoot: true
+    requires: [catalog.v1]                                           # start after the catalog
+    config:
+      sources:
+        - catalog: { namespaces: [kigumi-system] }
+```
+
+**Don't leave out `requires`.** Without it, permission-rbac may start before the catalog. It then stays unhealthy and kigumi doesn't start.
+
+These kinds are in the group `rbac.kigumi`, so refs carry it: `rolebinding.rbac.kigumi:kigumi-system/admins`. A selector needs it too: `kinds: [policy.rbac.kigumi]`.
+
+### Catalog source
+
+**List only namespaces that few trusted people can write to,** such as `kigumi-system`. Whoever can create a RoleBinding in one of them can grant themselves access. Entities of any other namespace are never used.
+
+**Decide who can read these entities.** They show who holds which role, and anyone with `catalog.entity.read` on them can see that. The starter set hides them from everyone but admins. The plugin itself always sees them.
+
+On the policy page, a problem in an entity names it as `catalog:<entity ref>`, with line `0`. An entity of the wrong kind, or one listed twice, is a problem too.
+
+### When the catalog is incomplete
+
+The catalog can answer before it has read every source, such as while a git repository still clones after a restart. Policies could then be missing, deny rules among them. So the plugin never loads such an answer:
+
+| The plugin | What happens |
+|---|---|
+| Has loaded policies before | They stay in force. |
+| Hasn't yet | It answers `503`, and callers deny everything. |
+
+The next complete answer loads as usual. The [group hierarchy](policies.md#group-inheritance-inheritdepth) works the same way: the last complete one stays. Before the first, it counts as unavailable.
+
+### When the catalog is down
+
+If the catalog can't be read, or there is none, the policies in force stay. The policy page shows the problem. Until the first load, the plugin answers `503`.
+
+## When policies don't load
+
+One problem in any document rejects the whole change, and the last good policies stay in force.
+
+- **The policy page** lists the problems. Before the first load it answers `503`, since only the policies can tell who may see it.
+- **The log** has a `WARN` line for each problem, with its `source`, `line` and `message`.
+- **An entity's page** shows whether it is in force, as its `Ready` condition:
+
+| Reason | Meaning |
+|---|---|
+| `InForce` | It applies. |
+| `Invalid` | It has a problem of its own. |
+| `Held` | It is fine, but another document's problem holds everything back. |
+
+Two kinds of problems don't reject a change. Conditions and rules that need the missing thing then [deny, or grant nothing](conditions.md#if-a-condition-fails):
+
+- The group hierarchy can't be read.
+- A Schedule, an Environment or what an entity is inside can't be read, or a condition names one that isn't there.
+
+## How entities are read
+
+A check names catalog entities by ref: its resource, and those in its context. The plugin reads each from the catalog itself, in full, so no caller decides what a policy sees.
+
+- **Callers in the trust root** are the exception: kigumi, the catalog, this plugin and the sign-in plugins. The entities they send are used as sent. For example, the catalog does this to filter what it lists.
+- **An entity that isn't in the catalog** is judged by its ref alone. `resource` is then empty, and one in the context is only `{"ref": ...}`.
+- **If the catalog can't answer,** neither does the plugin: `503`, and callers deny.
+
+An entity in the context is written `{"ref": "kind:namespace/name"}`, or as the whole entity, up to four levels deep. The plugin refuses with `400 bad_context` what could pass for an entity without being read from the catalog:
+
+- a value nested deeper than four levels
+- `{"ref": ...}` with anything beside it
+- something with `kind` and `metadata` but no name
+
+`permission_rbac_entity_reads_total` counts the reads.
 
 ## API
 
-`POST /_kigumi/cap/permission.v1/authorize` with
-`{"checks": [{"permission": "catalog.entity.read", "resource": {"type": "catalog-entity", "ref": "component:default/payments", "attributes": {...}}}]}`
-(1 to 1000 checks, body at most 1 MiB; `resource` optional) returns
-`{"results": [{"allow": true, "reason": "policy/catalog-access#1"}]}` in the
-same order.
+### Check permissions
+
+Plugins ask through kigumi, for the user in `X-Kigumi-Identity`:
+
+```http
+POST /_kigumi/cap/permission.v1/authorize
+
+{"checks": [{"permission": "catalog.entity.read",
+             "resource": {"type": "catalog-entity", "ref": "component:default/payments"},
+             "context": {}}]}
+```
+
+```json
+{"results": [{"allow": true, "reason": "policy/catalog-access#1"}]}
+```
+
+Results are in the order of the checks. Send 1 to 1000 checks and at most 1 MiB. `resource` and `context` are optional. See [`permission.v1`](../../../kigumi/spec/capabilities/permission.v1/openapi.yml).
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `identity_required` | no `X-Kigumi-Identity` |
-| 400 | `bad_request` | malformed body, 0 or more than 1000 checks, invalid permission name (the message names the index) |
-| 401 | `invalid_identity` | bad signature, `alg` not EdDSA, wrong `iss` or `aud`, expired or no `exp` |
-| 503 | `identity_unavailable` | core's keys cannot be fetched and none are cached |
-| 503 | `policies_unavailable` | no policy snapshot loaded yet |
+| 400 | `identity_required` | There is no `X-Kigumi-Identity`. |
+| 400 | `bad_request` | The body is malformed, has too few or too many checks, or a wrong permission name. |
+| 400 | `bad_context` | The context holds [something like an entity](#how-entities-are-read) that isn't one. |
+| 401 | `invalid_identity` | The identity has a bad signature, issuer or audience, or has expired. |
+| 503 | `identity_unavailable` | kigumi's keys can't be fetched, and none are cached. |
+| 503 | `policies_unavailable` | No policies are loaded yet. |
+| 503 | `catalog_unavailable` | The entities the checks are about can't be read. |
 
-Keys are cached by `kid`; an unknown `kid` triggers a JWKS refetch at most once
-per 30 s (fetch timeout 2 s). Entity kinds in `sub` and `groups` are lowercased
-before matching, because policy subjects are stored with lowercased kinds.
+The plugin caches kigumi's keys. An unknown key makes it fetch them again, at most every 30 seconds.
 
-`GET /api/permissions/policies` returns
-`{"roles", "bindings", "policies", "problems", "loadedAt", "declared", "warnings"}`
-(`declaredError` when core's list of declared permissions cannot be read); bindings and
-rules carry `inheritDepth` when it is above 0. Both it and the UI
-need the caller to be allowed `permission-rbac.policy.read` (no resource) by the
-current policies, otherwise `403 forbidden`. Errors look like
-`{"error": {"code": "...", "message": "..."}}`.
+### Read the policies
 
-The API is described in [`openapi.yml`](../openapi.yml), served at
-`GET /api/permissions/openapi.yml` and named in the manifest (`api.openapi`),
-so the `api-docs` plugin lists it.
+`GET /api/permissions/policies` answers what is in force:
+
+| Field | Holds |
+|---|---|
+| `roles`, `bindings`, `policies` | The documents. |
+| `problems` | Those of the last load. |
+| `loadedAt` | When these policies were loaded. |
+| `declared` | Every permission kigumi, the contracts and plugins declare. `declaredError` when that list can't be read. |
+| `warnings` | Names in roles and rules that nothing declares. |
+
+You need `permission-rbac.policy.read`, or the answer is `403 forbidden`.
+
+[`openapi.yml`](../openapi.yml) describes this API. It is served at `/api/permissions/openapi.yml`, and the `api-docs` plugin lists it.

@@ -1,15 +1,8 @@
 # deployment-source-workflows
 
-Tells the [deployments](../deployments/README.md) plugin what was deployed where from workflow runs: the runs of each catalog Workflow that says `spec.deployment` are deployments, read from whichever workflow engine (`workflow.v1`) runs it, such as [workflow-dagu](../workflow-dagu/README.md). One plugin serves every engine; a deploy tool that is not a workflow engine, such as Argo CD, has a deployment source of its own.
+Shows workflow runs as deployments. Point a catalog Workflow at the form fields with the version and the environment, and its runs show on the [Deployments](../deployments/README.md) tab.
 
-## Features
-
-- Any workflow engine: a Workflow says which engine runs it, and this plugin asks that engine.
-- A Workflow opts in with `spec.deployment`, naming the form fields that hold the version, the revision and the environment.
-- A run that deploys a component to an environment is the deployment of the component's instance there.
-- A run counts only for an entity its Workflow may be started for, so a run cannot pass itself off as another service's deployment.
-- A new deployment shows in about a second: answers are dropped when a run or entity they were made of changes.
-- Who may see deployments is its own permission, `deployment-source.history.read`: seeing them needs neither the runs' logs nor their other parameters.
+It works with every workflow engine, such as [workflow-dagu](../workflow-dagu/README.md). Install it once. Deploy tools that aren't workflow engines, such as Argo CD, need a plugin of their own.
 
 ## Quick start
 
@@ -20,7 +13,7 @@ plugins:
     serviceAccount: deployment-source-workflows
 ```
 
-The Workflow whose runs are deployments:
+Then say which Workflow deploys:
 
 ```yaml
 apiVersion: kigumi/v1
@@ -29,33 +22,57 @@ metadata:
   name: deploy-service
 spec:
   engine: workflow-dagu
+  workflow: deploy-service
   targets:
     - kinds: [component]
   deployment:
-    version: VERSION        # the form field holding the version deployed
-    revision: GIT_SHA       # optional: the commit
-    environment: ENVIRONMENT # optional: an Environment field
+    version: VERSION         # the form field with the version
+    revision: GIT_SHA        # optional: the commit
+    environment: ENVIRONMENT # optional: the field with the Environment
 ```
 
-## Whose deployment
+Grant the plugin what it reads, and people the deployments: see [Permissions](#permissions).
 
-A run of a deploy Workflow is a deployment of the entity it was started for, as the engine reports it (`entity` on the run), else of the entity whose labels it carries. When the Workflow names an `environment` field and the run's value is an Environment one of that entity's instances is in, it is that instance's deployment instead. The Workflow's `targets` must select that entity, or the run is no one's deployment. A run without the version field shows as version `unknown`. Skipped runs are left out; queued, waiting and running ones are in progress.
+## Whose deployment a run is
+
+1. The entity the run was started for. For a run the engine started itself, the entity whose labels it has.
+2. If the Workflow names an `environment` field, and that entity has an instance in the run's Environment, it is the instance's deployment.
+
+The Workflow's `targets` must select the entity. Otherwise the run is nobody's deployment, so a run can't pass as another service's deploy.
+
+| A run that | Shows as |
+|---|---|
+| Has no version | Version `unknown` |
+| Is queued, waiting or running | In progress |
+| Was skipped | Nothing |
 
 ## Permissions
 
-A person sees an entity's deployments when they may read the entity and hold `deployment-source.history.read` on it. Grant it where entity reads are granted, or more narrowly.
+**People** see an entity's deployments when they can read the entity and hold `deployment-source.history.read` on it. They need no access to the runs' logs or other parameters.
 
-The engines are read as the plugin, not as the person, so a person who may see deployments need not read every run: core makes the plugin's calls as the service account `serviceAccount` binds to it, or, without one, as the plugin itself, `plugin:default/<name>`. Grant that account (a ServiceAccount catalog entity, owned by the team that runs the plugin) or the plugin (`plugins: [deployment-source-workflows]` in a RoleBinding) `workflow.run.read` and `catalog.entity.read` on the entities whose deployments are shown: the plugin reads an entity as it may see it to tell whose deployment a run is, and answers `503 plugin_not_granted` for one it may not read. The person's permission check names the entity by ref, and the permission provider reads it in full. An engine that refuses it shows as a warning in the answer.
+**The plugin** reads the engines as itself, not as the person. It needs these on the entities whose deployments show:
 
-## Keeping answers
+- `workflow.run.read`
+- `catalog.entity.read`
 
-An answer is kept and given to everyone who may see it, until something it was made of changes: the plugin hears every engine's `workflow.run.changed.v1` (workflow.v1's own event) and the catalog's entity changes through core's event hub, and drops the answers made of that run's Workflows or entity, or of that entity; a Workflow changing drops them all. A new deployment shows in about a second. `cacheTTL` bounds how long one is kept all the same, a resync for a change it missed; while the plugin cannot hear changes, such as while core restarts, it keeps none longer than 15s, and its status says so (`Watching`). An answer with warnings, when an engine could not be read, is not kept. Each drop is told to the tabs that showed the answer, the entity's and, for an instance, its component's grid, as deployment-source.v1's `deployment-source.deployment.changed.v1` to the entity's owners and, for a run, to whoever started it and its Workflows' owners (as the engine's own event), so an open Deployments tab shows the change without a reload.
+`serviceAccount` in the quick start names the account that holds them, a ServiceAccount in the catalog that your team owns. Without `serviceAccount`, grant the plugin itself: `plugins: [deployment-source-workflows]` in a RoleBinding.
+
+| If the plugin | You see |
+|---|---|
+| May not read an entity | `503 plugin_not_granted` |
+| Is refused by an engine | A warning on the tab |
+
+## How fresh it is
+
+A new deployment shows in about a second. The plugin keeps an answer for everyone who may see it, and drops it when a run, entity or Workflow behind it changes. Open Deployments tabs then update.
+
+`cacheTTL` limits how long an answer is kept, in case a change was missed. While the plugin can't hear changes, such as while core restarts, it keeps none longer than 15 seconds. Its condition `Watching` on the Status page then shows that. An answer with warnings is never kept.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `cacheTTL` | `5m` | How long an answer about an entity is kept at most, for everyone who may see it, as a Go duration such as `10m`, at most `1h`; a change to a run or entity it was made of drops it sooner (see [Keeping answers](#keeping-answers)). While changes cannot be heard, at most `15s`. `0s` keeps none |
+| `cacheTTL` | `5m` | How long an answer is kept at most, such as `10m`. At most `1h`. `0s` keeps none |
 
 ## Development
 

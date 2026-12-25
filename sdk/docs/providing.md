@@ -1,0 +1,187 @@
+# Provide a capability or a page
+
+These packages hold what several plugins would otherwise write again: the types, limits and checks of a contract. Tests tie them to the contracts.
+
+## `picker`
+
+Suggest values for a form field ([`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml)):
+
+```go
+mux.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", func(w http.ResponseWriter, r *http.Request) {
+	if _, ok := picker.RequireIdentity(w, r); !ok { // 401: a picker's answer is for a user
+		return
+	}
+	req, err := picker.ParseSuggest(r) // q, limit (10 by default, at most 50), cursor, and your own Params
+	if err != nil {
+		picker.Reject(w, err) // 400 bad_param, with the contract's error body
+		return
+	}
+	picker.WriteAnswer(w, suggest(req)) // a picker.SuggestPage
+})
+```
+
+[Write a picker](../../guides/writing-pickers.md) has whole providers in Go and in Node.
+
+- **What to suggest, and to whom,** is yours. Check `req.Params` against the parameters your listing declares.
+- **`ParseLookup`** reads a lookup: 1 to 50 values, each up to 512 characters.
+- **`Found` and `Missing`** make its answers. A value the user can't see is `Missing`, like one that doesn't exist, so the answer gives nothing away.
+- **`Reasons`** turns a batch of permission checks into the suggestions' `Disabled` text. When the check couldn't be answered, it disables them all.
+- **`SuggestPage.Notice`** is a sentence to show instead of rows, such as why there are none yet.
+
+## `workflowfields`
+
+For workflow engines. It checks what a person gave a Workflow's entity fields, as `workflow.v1` says every engine must:
+
+```go
+fields, err := workflowfields.Parse(workflow.Spec) // spec.fields; an error is the Workflow's
+cx := workflowfields.Context{Workflow: workflowJSON, Target: targetJSON} // Target: nil for no entity
+got, problems, err := workflowfields.Resolve(ctx, fields, values, catalogClient, authzClient, userToken, cx)
+```
+
+- **`problems`** says what is wrong with each field. Answer `invalid_values`.
+- **`err`** means the catalog or the permission plugin couldn't answer. Refuse the run.
+- **`got.Values`** are the full refs to send to the engine.
+- **`got.Refs`** and **`got.Context`** go in the run's permission check, as `context.entities` and `context.fields`.
+
+**Resolve again for each retry or rerun,** from the values the run kept. A policy then sees the same entities each time.
+
+A ref without a kind takes the field's first kind. One without a namespace takes `default`.
+
+For [picker fields](../../guides/workflow-fields.md#workflow-picker-fields), use `ParsePickers` and `ResolvePickers` the same way.
+
+### Fields with `where`
+
+`field.Selector(target, values, entities)` gives the selector for one run. The picker and `Resolve` both use it, so they agree.
+
+- **`waitingOn`** names what is missing: another field, or `workflowfields.Target` for the run's entity.
+- **`ReadEntities`** reads the entities that `{entities.X...}` needs.
+- **`Order`** gives the order to resolve fields in. It and `Parse` refuse fields that depend on each other in a circle.
+- **`Find`** asks the catalog whether the selector takes one entity.
+
+### Fields with `requires`
+
+`Resolve` checks the permission on every value, as the user, all in one call. `Field.Check` makes the question. Your form's picker should use it too, so the form and the engine ask the same. A denied value gets the problem `workflowfields.Denied`.
+
+## `workflowruns`
+
+For workflow engines. Every engine then checks an action with the same permission and context, so one policy covers them all:
+
+```go
+perm, ok := workflowruns.Permission(workflowruns.ActionRetry) // workflow.run.start
+var ents workflowruns.Entities                                // each once, in order
+ents.Add(targetRef)
+for _, ref := range got.Refs { // from workflowfields.Resolve
+	ents.Add(ref)
+}
+cx := workflowruns.Context(labels, targetRef, &ents, got.Context) // labels: "key=value"
+```
+
+`context.labels` is always there. `target`, `entities` and `fields` are there when the run has any.
+
+Cut a log into pages:
+
+```go
+page := workflowruns.Page(workflowruns.Lines(content), nil) // the last lines; or from &offset, the first line being 0
+```
+
+A page has at most 1,000 lines (`MaxLogLines`), each cut at 16 KiB (`MaxLineBytes`).
+
+Count the runs, for `workflow_*` among [the SDK's metrics](../README.md#the-sdks-metrics):
+
+- **`RunStarted(trigger)`:** once for each run the engine starts. `Triggers` has the values.
+- **`RunFinished(status, skipped, took)`:** once when it finishes.
+- **`SetActive(statuses)`:** how many runs are not finished, each time the engine looks.
+
+When a run changes, publish `workflowruns.RunChanged` with a `RunChangedData`. It is `workflow.v1`'s own event type, so name it in the manifest's `events.provides`.
+
+## `notifychannel`
+
+Count each delivery of a `notify-channel.v1` channel once, by how it ended:
+
+```go
+start := time.Now()
+err := send(r.Context(), msg)
+result := notifychannel.Sent
+if err != nil {
+	result = notifychannel.Retry // or Rejected, or RateLimited
+}
+notifychannel.SendingContext(r.Context(), start, result)
+```
+
+When a delivery ends without sending, use `Delivered`:
+
+```go
+notifychannel.Delivered(notifychannel.Duplicate) // or RateLimited, or Retry when it is being sent already
+```
+
+You then have `notify_channel_*` among [the SDK's metrics](../README.md#the-sdks-metrics), the same for every channel.
+
+## `auditsink`
+
+Write a plugin that keeps a copy of core's audit log somewhere, such as in a SIEM. You write the config and a `Keeper`:
+
+```go
+var plugin = auditsink.Plugin{Name: "audit-sink-x", Version: "0.1.0", Title: "Audit to X",
+	ConfigSchema: configSchema, Configure: configure}
+
+func main() {
+	os.Exit(auditsink.Main(plugin, os.Args[1:], envfile.Getenv(os.Getenv), os.Stdout, os.Stderr))
+}
+
+func configure(raw []byte) (auditsink.Keeper, error) { // Keep, Check, Close
+	return newKeeper(raw)
+}
+```
+
+`Main` does the rest: flags, manifest, config, health and the events from core.
+
+- **`Keep`** gets checked batches, from core only: one core instance, in order, with no gap. Return `nil` only once the batch is kept. Core sends it again after an error, so expect the same event twice.
+- **`Check`** runs every minute, and after a batch fails. It sets the condition `SinkReachable`. The plugin stays ready when that is `False`, so that core goes on sending and the sink catches up.
+- **`Configure`** must not reach the place itself. That is `Check`'s work.
+- **Error texts** are shown to admins. Keep secrets out.
+
+[`audit-sink-http`](../../audit-sink-http/main.go) is a small one.
+
+## `editurl`
+
+For sources. An admin writes where to edit a file, and you fill it in:
+
+```go
+p, err := editurl.Parse(cfg.EditURL, "branch", "line") // {path}, and the placeholders you can fill
+if err != nil {
+	return fmt.Errorf("invalid editUrl: %w", err)
+}
+doc.EditURL = p.Expand("catalog/teams/org.yaml", map[string]string{"branch": "main", "line": "12"})
+```
+
+A pattern is an `http` or `https` URL without a user name or password. It contains `{path}`, and all placeholders come after the host. Values keep their slashes. Everything else is escaped, so they are safe in a path and in a query.
+
+## `pager`
+
+Draw the shell's pager on a page you make on the server:
+
+```go
+page, size := pager.Parse(r.URL.Query(), 50)
+matches := filter(all) // the whole list, filtered
+p := pager.Pager{Page: page, Size: size, DefaultSize: 50, Total: len(matches),
+	Path: r.URL.Path, Query: r.URL.Query(), Label: "Pages of entities"}
+rows := matches[min((page-1)*size, len(matches)):min(page*size, len(matches))]
+p.Count = len(rows)
+// in the template: {{.Pager.HTML}}
+```
+
+It looks like the one [`pager.js`](../../ui-shell/docs/plugin-pages.md) draws. Pages are links, so people can bookmark them and read them without JavaScript. Links keep the query's filters, and set `page` and `limit`.
+
+## `timezone`
+
+```go
+timezone.Format(t, timezone.Org())                // "Jan 19, 2027, 09:00 CET": kigumi.yml's zone
+loc := timezone.Load(profileZone, timezone.Org()) // a person's or group's zone, else kigumi.yml's
+timezone.FormatDate(t, loc)                       // "Jan 19, 2027": the date where the reader is
+```
+
+- **Text for everyone,** such as a status message, uses `timezone.Org()`. That is `timezone` in kigumi.yml, which core passes as `KIGUMI_TIMEZONE`, or UTC.
+- **Notifications** don't format times. Send them as `timestamps`, and name them in the text: `{expires}` or `{expires|date}`. The hub writes each in its reader's zone, with `Fill`.
+- **API fields, events and logs** stay in UTC and never use this package.
+
+The zone is always written. Zones are IANA names, so summer time is right. The package has the zone data in it, for hosts without it.

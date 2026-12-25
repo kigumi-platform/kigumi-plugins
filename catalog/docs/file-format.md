@@ -1,42 +1,65 @@
 # Entity files
 
-How catalog YAML is written: the document shape, entity refs and the relations computed from them. Each kind's fields are in [kinds.md](kinds.md).
+How to write catalog YAML: refs between entities, and the relations they make. [Entity kinds](kinds.md) has an example of each kind.
 
 ## Entity refs
 
-Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/alice`. In YAML you may write short forms, where the field implies the kind: `name`, `namespace/name` or `kind:name`. The API always returns full refs.
+A ref names an entity as `kind:namespace/name`, with the kind in lower case, such as `user:default/alice`.
 
-| Field | Implied kind |
-|---|---|
-| `owner` | group |
-| `system` | system |
-| `environment` | environment |
-| `domain` | domain |
-| `dependsOn` | component |
-| `providesApis`, `consumesApis` | api |
-| `memberOf` | group |
-| `members` | user |
-| `parent` | group |
-| `documents` | component |
+In YAML you can write less when the field tells which kind it means:
 
-<!-- ref-fields -->
-`owner` applies to Component, Instance, API, Resource, Environment, System, Domain, ServiceAccount, Workflow, Documentation, Schedule and Repository; `environment` to Component, Instance and Resource; `system` to Component, API and Resource; `subcomponentOf` to Component; `dependsOn` to Component, Instance and Resource; `providesApis` to Component; `consumesApis` to Component; `repositories[].repository` to Component, Instance, API, Resource, System, Workflow and Documentation; `instanceOf` to Instance; `domain` to System; `subsystemOf` to System; `subdomainOf` to Domain; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `triggers[].serviceAccount` to Workflow; `triggers[].workflowRun.workflow` to Workflow; `triggers[].repository.ref` to Workflow; `documents` to Documentation; `siblings[].doc` to Documentation.
-<!-- /ref-fields -->
+```yaml
+spec:
+  owner: team-a                       # group:default/team-a
+  system: shop/checkout               # system:shop/checkout
+  dependsOn:
+    - ledger                          # component:default/ledger
+    - resource:postgres               # resource:default/postgres
+```
+
+- `name` is in the namespace `default`.
+- `namespace/name` is in another one.
+- `kind:name` names another kind than the field's own.
+
+The API always answers with full refs.
 
 ## Relations
 
-Relations are computed from the spec fields, in both directions, and listed on each entity as `{type, targetRef}` sorted by type then target.
+The catalog makes relations from ref fields, in both directions. Each entity lists them as `{type, targetRef}`, sorted by type, then target.
 
-| Spec field | Relation | Inverse |
-|---|---|---|
-| `owner` | `ownedBy` | `ownerOf` |
-| `system`, `System.domain` | `partOf` | `hasPart` |
-| `environment` | `inEnvironment` | `environmentOf` |
-| `dependsOn` | `dependsOn` | `dependencyOf` |
-| `providesApis` | `providesApi` | `apiProvidedBy` |
-| `consumesApis` | `consumesApi` | `apiConsumedBy` |
-| `User.memberOf`, `Group.members` | `memberOf` / `hasMember` | the other one |
-| `Group.parent` | `childOf` | `parentOf` |
-| `Documentation.documents` | `documents` | `documentedBy` |
+With `owner: team-a` on `payments`, the component has `ownedBy` to `group:default/team-a`, and the group has `ownerOf` to the component.
 
-Declaring a membership on both the user and the group gives one relation each way, not two.
+You can declare a membership on the user, the group or both. It gives one relation each way.
+
+## Ref fields
+
+A field under `spec`, the kinds that have it, and what it makes:
+
+<!-- ref-fields -->
+| Field | On | Kind when left out | Other kinds | Relation | Inverse |
+|---|---|---|---|---|---|
+| `owner` | Component, Instance, API, Resource, Environment, System, Domain, Workflow, Documentation, Schedule, Repository | `group` | `user` | `ownedBy` | `ownerOf` |
+| `environment` | Component, Instance, Resource | `environment` |  | `inEnvironment` | `environmentOf` |
+| `system` | Component, API, Resource | `system` |  | `partOf` | `hasPart` |
+| `subcomponentOf` | Component | `component` |  | `partOf` | `hasPart` |
+| `dependsOn` | Component, Resource | `component` | `resource` | `dependsOn` | `dependencyOf` |
+| `providesApis` | Component | `api` |  | `providesApi` | `apiProvidedBy` |
+| `consumesApis` | Component | `api` |  | `consumesApi` | `apiConsumedBy` |
+| `repositories[].repository` | Component, Instance, API, Resource, System, Workflow, Documentation | `repository` |  | `usesRepository` | `repositoryOf` |
+| `instanceOf` | Instance | `component` | `resource` | `instanceOf` | `hasInstance` |
+| `dependsOn` | Instance | `instance` | `component`, `resource` | `dependsOn` | `dependencyOf` |
+| `domain` | System | `domain` |  | `partOf` | `hasPart` |
+| `subsystemOf` | System | `system` |  | `partOf` | `hasPart` |
+| `subdomainOf` | Domain | `domain` |  | `partOf` | `hasPart` |
+| `parent` | Group | `group` |  | `childOf` | `parentOf` |
+| `members` | Group | `user` |  | `hasMember` | `memberOf` |
+| `memberOf` | User, ServiceAccount | `group` |  | `memberOf` | `hasMember` |
+| `owner` | ServiceAccount | `group` |  | `ownedBy` | `ownerOf` |
+| `triggers[].serviceAccount` | Workflow | `serviceaccount` |  | `runsAs` | `runsFor` |
+| `triggers[].workflowRun.workflow` | Workflow | `workflow` |  | `triggeredBy` | `triggers` |
+| `triggers[].repository.ref` | Workflow | `repository` |  | `triggeredBy` | `triggers` |
+| `documents` | Documentation | `component` | any | `documents` | `documentedBy` |
+| `siblings[].doc` | Documentation | `documentation` |  | `linksTo` | `linkedFrom` |
+<!-- /ref-fields -->
+
+A ref to a kind the field doesn't take is left out, with a problem.

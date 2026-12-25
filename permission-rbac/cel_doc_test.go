@@ -13,20 +13,19 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 )
 
-// The Conditions section of docs/policies.md is the reference for what a
-// when may use: every variable of the CEL environment is in its table and
-// every name in the table is a variable, every function of ours is
-// described, user has the keys the table names, and the cost limit is the
-// one conditions get.
+// docs/conditions.md is the reference for what a when may use: every
+// variable of the CEL environment is in the table under Variables and every
+// name in the table is a variable, every function of ours is described, user
+// has the keys the table names, and the cost limit is the one conditions get.
 func TestCELDocumented(t *testing.T) {
-	b, err := os.ReadFile("docs/policies.md")
+	b, err := os.ReadFile("docs/conditions.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := string(b)
-	start := strings.Index(doc, "\n## Conditions (CEL)\n")
+	start := strings.Index(doc, "\n## Variables\n")
 	if start < 0 {
-		t.Fatal("docs/policies.md has no Conditions (CEL) section")
+		t.Fatal("docs/conditions.md has no Variables section")
 	}
 	section := doc[start+1:]
 	if end := strings.Index(section, "\n## "); end >= 0 {
@@ -51,7 +50,7 @@ func TestCELDocumented(t *testing.T) {
 	}
 	// user has the keys its row names, and only those.
 	if len(userKeys) == 0 {
-		t.Error("docs/policies.md does not name user's keys")
+		t.Error("docs/conditions.md does not name user's keys")
 	}
 	conds := []string{"size(user) == " + strconv.Itoa(len(userKeys))}
 	for _, k := range userKeys {
@@ -64,7 +63,7 @@ func TestCELDocumented(t *testing.T) {
 			t.Fatal(err)
 		}
 		if ok, err := ps.evalWhen(prog, Identity{Sub: "user:alice"}, Check{Permission: "x"}); err != nil || !ok {
-			t.Errorf("%s: %v %v; user's keys are not those docs/policies.md names", cond, ok, err)
+			t.Errorf("%s: %v %v; user's keys are not those docs/conditions.md names", cond, ok, err)
 		}
 	}
 	var vars []string
@@ -73,30 +72,30 @@ func TestCELDocumented(t *testing.T) {
 	}
 	for _, v := range vars {
 		if !slices.Contains(documented, v) {
-			t.Errorf("CEL variable %s is not in the table of docs/policies.md", v)
+			t.Errorf("CEL variable %s is not in the table of docs/conditions.md", v)
 		}
 	}
 	for _, v := range documented {
 		if !slices.Contains(vars, v) {
-			t.Errorf("docs/policies.md names %s, which conditions do not have", v)
+			t.Errorf("docs/conditions.md names %s, which conditions do not have", v)
 		}
 	}
 
 	// The functions every kigumi expression has are in guides/expressions.md,
-	// from sdk/go/celx; this section links there and describes its own.
-	if !strings.Contains(section, "(../../guides/expressions.md#functions)") {
-		t.Error("docs/policies.md does not link to the functions of guides/expressions.md")
+	// from sdk/go/celx; the page links there and describes its own.
+	if !strings.Contains(doc, "(../../guides/expressions.md#functions)") {
+		t.Error("docs/conditions.md does not link to the functions of guides/expressions.md")
 	}
 	base, err := cel.NewEnv(celx.Options()...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name := range celEnv.Functions() {
-		if !base.HasFunction(name) && !strings.Contains(section, "`"+name+"(") {
-			t.Errorf("CEL function %s is not described in docs/policies.md", name)
+		if !base.HasFunction(name) && !strings.Contains(doc, "`"+name+"(") {
+			t.Errorf("CEL function %s is not described in docs/conditions.md", name)
 		}
 	}
-	if !strings.Contains(section, "cost of "+strconv.Itoa(celx.CostLimit)) {
-		t.Errorf("docs/policies.md does not give the cost limit, %d", celx.CostLimit)
+	if !strings.Contains(doc, "cost of "+strconv.Itoa(celx.CostLimit)) {
+		t.Errorf("docs/conditions.md does not give the cost limit, %d", celx.CostLimit)
 	}
 }

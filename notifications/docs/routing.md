@@ -1,22 +1,17 @@
 # Routing
 
-The plugin is a hub: senders say what happened and to whom, and the hub decides where it goes. Senders never name a channel, so channels come and go without any sender changing. kigumi's inbox is one channel among others; others, such as [email](../../notify-email) and [webhooks](../../notify-webhook), are plugins that provide `notify-channel.v1`.
+A plugin that sends a notification says what happened and to whom. The notifications plugin decides where it goes. This page explains how, and how a team changes it.
 
-## Sent to a group
+| Sent to | Goes to |
+|---|---|
+| A person | Their inbox. Their email too, if they opted in. |
+| A group | Its members' inboxes, and where the group's [policy](#notification-policies) sends it. |
 
-`to: group:default/dev`. The hub asks the catalog for the group's members when it is sent, and routes it by the group's [notification policy](#notification-policies): code in the catalog, reviewed like any other.
-
-| Channel | The group's policy | Who gets it | Each member may override |
-|---|---|---|---|
-| Inbox | On unless the policy turns it off (`inbox: false`) | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
-| Email | A route `to: email`; it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
-| Destinations | A route `to: <channel>/<destination>`, such as `webhook/dev-pager`, to one the channel allows the group, such as the group's own [OutgoingWebhook](../../notify-webhook#outgoing-webhook) | That endpoint, once | No |
-
-A group without a policy has the plugin's `groupDefaults`: inbox copies, and email when `groupDefaults.email` is on.
+Email and webhooks are plugins of their own: [notify-email](../../notify-email/README.md) and [notify-webhook](../../notify-webhook/README.md).
 
 ## Notification policies
 
-A `NotificationPolicy` entity says how one group's notifications are routed. It lives with the team's other catalog entities, so routing is changed by a reviewed change to the catalog's source, not on a preferences page; **Notifications → Preferences** shows it, read-only, with a link to it.
+A `NotificationPolicy` in the catalog says where a group's notifications go. You change it like any other catalog entity, with a reviewed change:
 
 ```yaml
 apiVersion: notify.kigumi/v1
@@ -24,9 +19,8 @@ kind: NotificationPolicy
 metadata: {name: dev}
 spec:
   group: dev
-  minSeverity: info            # what the group takes at all, on every channel
   routes:
-    - to: email                # the group's profile.email
+    - to: email                # the group's profile.email in the catalog
       minSeverity: warning
     - to: webhook/dev-chat     # the OutgoingWebhook dev-chat, in the policy's namespace
       topics: [workflow-dagu/run-failed, workflow-dagu/run-recovered]
@@ -34,69 +28,136 @@ spec:
       minSeverity: danger
       match:
         - {name: label.env, op: "=", value: prod}
-    - to: webhook/dev-pager    # out of hours, warnings page too
-      minSeverity: warning
-      activeDuring: [out-of-hours]
-    - to: webhook/dev-chat
-      mutedDuring: [db-maintenance]   # held back, and recorded, in the window
+```
+
+A merged change applies within a minute of the catalog having it. **Notifications → Preferences** shows the result.
+
+| Field | Default | What it does |
+|---|---|---|
+| `group` | required | The group it is for. |
+| `inbox` | `true` | Members get a copy in their inboxes. |
+| `minSeverity` | `info` | Less severe ones are left out, on every channel. |
+| `topics` | all | Only these topics, as `<plugin>/<topic>`. |
+| `match` | | Only what all these [matchers](using.md#what-it-matches-matchers) match, on `plugin`, `topic`, `severity` and `label.<key>`. |
+| `routes` | none | Where it goes besides inboxes, at most 20. |
+| `mute` | none | [Regular quiet times](#mute-notifications-on-a-schedule), at most 20. |
+
+A route has a `to`, and can have its own `minSeverity`, `topics` and `match`.
+
+- **Every matching route sends,** so an alert can go to the chat and the pager. Two routes to the same place send once.
+- **Required topics** go on every route, whatever its filters or the policy's.
+- **`webhook/<name>`** is an [OutgoingWebhook](../../notify-webhook/README.md#outgoing-webhook) of the group, or one that is shared with it.
+- **One policy per group.** A second one is ignored, and logged.
+- **Without a policy,** the group has the [`groupDefaults`](../README.md#configuration) of the plugin.
+
+The catalog needs this plugin's `schemas` directory in `extraKindSchemas`. See the [quick start](../README.md#quick-start).
+
+### Mute notifications on a schedule
+
+Use a mute for regular quiet times, and a [silence](using.md#silences) for a one-off such as an incident. Both hold notifications back, and [Deliveries](using.md#deliveries) shows what they held.
+
+```yaml
   mute:
-    - during: [jp-holidays]    # Schedule entities, by ref
+    - during: [jp-holidays]
       match:
         - {name: severity, op: "!=", value: danger}
       comment: Holidays; only danger gets through
 ```
 
-| Field | Default | What it does |
+- **`during`** names 1 to 10 [Schedule](../../../kigumi/docs/catalog-entities.md#schedule) entities. The mute works while any of them is active. A name alone is in `default`: write `schedule:ops/maintenance` for another namespace.
+- **`match`** says what to hold back. It can also use `channel`, such as `email` or `webhook`.
+- **`comment`** says why, and is required.
+
+It covers members' inbox copies through the group, and the group's routes. Required topics, and what is sent to a member by name, still come.
+
+### Route by time
+
+```yaml
+  routes:
+    - to: webhook/dev-pager            # out of hours, warnings page too
+      minSeverity: warning
+      activeDuring: [out-of-hours]
+    - to: webhook/dev-chat
+      mutedDuring: [db-maintenance]    # held back in the window
+```
+
+| Field | While the schedule is active | Otherwise |
 |---|---|---|
-| `group` | | The group it routes. One policy a group; a second for the same group is ignored, and logged. |
-| `inbox` | `true` | Members get it in their inboxes. |
-| `minSeverity` | `info` | Less severe is left out on every channel. |
-| `topics` | all | When set, the only topics (`<plugin>/<topic>`) the group takes. |
-| `match` | | Matchers that must all match, as in a [silence](using.md#what-it-matches-matchers), on `plugin`, `topic`, `severity` and `label.<key>`. |
-| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`, and may have `activeDuring`, schedules it sends during, and `mutedDuring`, schedules it is held back during. |
-| `mute` | none | Recurring silences of the group's, at most 20: each holds back what its `match` matches while any schedule of `during` is active, and says why (`comment`). |
+| `activeDuring` | The route sends. | The route doesn't exist: nothing is sent or recorded, required topics included. |
+| `mutedDuring` | What it would send is held back and recorded. Required topics are sent. | The route sends. |
 
-- **Every matching route sends**, once each: a danger alert can go to the chat and the pager. Two routes to the same destination send once.
-- **Required topics** go on every route, whatever its filter or the policy's.
-- **Who may use a destination** is its channel's to say: an OutgoingWebhook is its owner's and those it is `sharedWith`. A route to another group's, or to one that is gone, is a failed delivery with the reason, and shows as a problem on the preferences page.
-- **A broken policy**, one the hub cannot read, such as a matcher on `recipient`, is ignored, and logged: the group has the defaults until it is fixed.
-- **Caught in review.** The hub checks policies for the catalog (`entity-validator.v1`) with the same code it routes with: a broken policy, a second one for a group, a route to a channel that is not installed, to a destination that does not exist or that the group may not use, a schedule that cannot be used. The catalog shows these against the entity on its Problems page, and `kigumi catalog validate --server` fails on them before a change merges; there, a destination or schedule not known yet is only a warning, since it may come with the same change.
-- **Schedules** are [`Schedule`](../../catalog/docs/kinds.md#schedule) entities, named by ref: `jp-holidays`, or `schedule:ops/maintenance` in another namespace. One schedule serves every policy that names it, so a team's holidays or business hours are written once.
-- **Mutes** hold back, while their schedules are active, what matches of what reaches members' inboxes through the group and of the group's routes, as a silence of the group's would; a mute's matchers may also name the `channel`, such as `email` or `webhook`. The delivery record says which mute held it back. A person named directly is not muted by their group. Required topics are never muted. A silence is for the one-off: an incident, a deploy; a mute is the rule, reviewed with the policy.
-- **`activeDuring`** sends a route only while one of its schedules is active, such as chat in business hours and the pager outside them; required topics too, since they go on every route that is active. Out of its schedules the route does not apply, and nothing is recorded for it.
-- **`mutedDuring`** holds back what a route would send while one of its schedules is active, such as the chat during a maintenance window, and records each delivery held back, with the route; never a required topic. As Alertmanager's `active_time_intervals` and `mute_time_intervals`: one says when the route applies, the other when what it sends is kept quiet.
-- **Schedules make relations**: the policy is `usesSchedule` each schedule it names, and the Schedule's page lists what uses it (`scheduleOf`), so whoever changes or removes it sees what it affects.
-- **A schedule that cannot be used**, one the catalog does not have or says is wrong, mutes nothing, and a route that names it sends at any time: nothing is lost to a mistake. It shows as a problem on the preferences page and against the policy in the catalog.
-- **Each delivery records its route**, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`, under Details.
-- The hub reads policies and schedules every 30 seconds, so a merged change applies within a minute of the catalog having it.
-- **Only a complete catalog is routed by.** The catalog may answer before every source has, such as while a git source still clones after a restart, and says so (catalog.v1 `complete`). Until the hub has read policies and schedules from a complete catalog, and every channel has said what it is with every destination it has (notify-channel.v1 `complete`; a webhook channel reads its destinations from the catalog too), a send is answered `503` with `Retry-After`, so no group falls back to the defaults, and no mute is skipped, only because its policy or schedule is in a source not read yet; senders try again. Two minutes after the plugin starts it routes with what the catalog has, and logs that it does. A complete answer is kept while the catalog answers incompletely again, such as when the catalog restarts. Meanwhile the preferences page says the catalog has not read every source, and a route or mute whose schedule is not listed yet shows *Not known yet* rather than a problem.
+They work like Alertmanager's `active_time_intervals` and `mute_time_intervals`.
 
-The catalog loads the kind from this plugin's `schemas` directory with `extraKindSchemas`.
+Several policies can use one Schedule. Its page lists them (`scheduleOf`), so you see what a change to it affects.
+
+### When something is wrong
+
+| Problem | What happens |
+|---|---|
+| The policy can't be read, such as a wrong matcher | It is ignored, and the group has the defaults. |
+| A route goes to a destination that is gone, or that the group may not use | The delivery fails, with the reason. |
+| A schedule doesn't exist or can't be used | Nothing is muted, and the route sends at any time. So a mistake loses nothing. |
+
+You see problems in several places:
+
+- **Before you merge,** with `kigumi catalog validate --server`. A destination or schedule that isn't there yet is only a warning, because the same change may add it.
+- **On the catalog's Problems page,** and under your group in **Preferences**. A policy that can't be read shows only in the catalog.
+- **On the policy's own page.**
+
+| Condition | Reasons |
+|---|---|
+| `Ready` | `InEffect`, or `Ignored`, `RouteBroken`, `ScheduleProblem`, `Invalid` |
+| `Muting` | `WindowOpen` while something is held back, with what does it. `Idle` otherwise. |
+
+A Schedule's page shows `Active`: whether it is on now.
+
+### See mutes and routes on the calendar
+
+With the [calendar](../../calendar/README.md) plugin, turn on the layers **Notification mutes** and **Notification routes**. They show when mutes hold back and when time-bound routes send. You see only the policies and schedules you can read in the catalog, and never the notifications.
+
+## Sent to a group
+
+| Channel | Used when | Who gets it | Can a member change it? |
+|---|---|---|---|
+| Inbox | Unless the policy has `inbox: false` | Each direct member | Yes, for themselves: all of the group, or per topic |
+| Email | The policy has a route `to: email` | The group's own address (`profile.email`), once | No |
+| Destination | The policy has a route to it, such as `webhook/dev-pager` | That endpoint, once | No |
+
+**Direct members only.** Members of the groups below don't get it. A sender that wants several groups names each.
 
 ## Sent to a person
 
-`to: user:default/alice`.
-
-| Channel | Who gets it | The person may override |
+| Channel | Used when | Can they change it? |
 |---|---|---|
-| Inbox | Their inbox | Yes: any topic off, but required ones |
-| Email | Nobody, unless they opt in or `personalEmail` is on; it goes to their `profile.email` in the catalog | Yes: per topic |
+| Inbox | Always | Yes, per topic |
+| Email | They opted in, or `personalEmail` is on. It goes to their `profile.email` in the catalog. | Yes, per topic |
 
-## Everywhere
+## For everyone
 
-- **Required topics.** A topic its sender declares `required`, such as a leaked API token, ignores every setting: it reaches each person's inbox and their own email, and a group's channels whatever the group takes. Only a silence for everyone holds it back.
-- **One copy each.** A person can be reached more than one way: named directly, through a group, or through two groups. They get one inbox copy, kept if any of those ways would deliver it. Its `reason` says why it reached them: `{"type":"direct"}` when named, `{"type":"group","ref":"group:default/dev"}` through a group.
-- **Direct members only.** A group reaches its direct members, not those of groups nested under it, plus its policy's routes. A sender that wants several groups names each.
-- **No double email.** Personal email goes only for what names the person. What reaches them through a group goes to the group's mailbox, which the person reads already.
-- **Silences** hold back what they match, within their scope ([using](using.md#silences)). A person reached two ways, one silenced, still gets it the other way.
-- **Who is skipped.** Service accounts and guests get no notifications. A person without `profile.email` gets no email, and the delivery record says so.
+- **Required topics,** such as a leaked API token, ignore these settings. They go to each person's inbox and own email, and on a group's active routes. Only a silence for everyone holds them back.
+- **One copy each.** If you are reached by name and through two groups, you get one inbox copy. It comes if any of these ways would deliver it, and shows which one did.
+- **No double email.** Personal email is only for what is sent to you by name, except for required topics. The rest goes to the group's address.
+- **Service accounts and guests** get no notifications.
+- **No address:** someone without `profile.email` gets no email. If they had asked for it, the delivery record shows that.
 
 ## Order of decisions
 
-For each person or group a notification reaches, per channel:
+For each person or group, and each channel:
 
-1. Required topic: deliver, unless a silence for everyone holds it back.
-2. The group's policy: inbox on, the policy takes it, and for each other channel a route that matches and is active.
-3. The person's choices: their topic choice, then their choice for that group.
-4. Silences, the person's, the group's and everyone's, each within its scope; then the group's mutes.
-5. Deliver: the inbox at once; other channels through the [delivery record](administration.md#the-delivery-record).
+1. A required topic is delivered, unless a silence for everyone holds it back. On a route, `activeDuring` still counts.
+2. The group's policy must take it. For anything but the inbox, a route must match and be active.
+3. The person's choices apply: the topic, then the group.
+4. Silences can hold it back: the person's, the group's or everyone's. Then a route's `mutedDuring`, then the group's mutes.
+5. It goes to the inbox at once, and to other channels through the [delivery record](administration.md#the-delivery-record).
+
+Each delivery records its route, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`. **Details** shows it.
+
+## While kigumi starts
+
+After a restart, the catalog may not have read every source yet, such as a git repository. The plugin then can't tell whether a group has a policy or a mute. So it waits:
+
+- **Senders get `503` with `Retry-After`,** until the catalog has read everything and every channel has listed its destinations. They try again.
+- **After two minutes** it routes with what the catalog has, and logs that.
+- **Later,** when the catalog restarts, the last complete answer stays in use.
+
+Meanwhile **Preferences** says that the catalog isn't complete. A route or mute whose schedule isn't listed yet shows *Not known yet*.

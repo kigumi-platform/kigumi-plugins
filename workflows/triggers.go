@@ -107,7 +107,7 @@ var reasonText = map[string]string{
 	reasonWorkflowNotReady:  "The Workflow isn't ready",
 }
 
-// reasons is every reason, in the order the README lists them.
+// reasons is every reason, in the order docs/triggers.md lists them.
 var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonLabels, reasonDraft,
 	reasonFork, reasonForkApproval, reasonApprovalRefused, reasonSkipMarker, reasonPaths, reasonUnknownPaths,
 	reasonCondition, reasonConditionFailed, reasonRunStatus, reasonEntities, reasonEntityNotReadable, reasonEventNotReadable, reasonNoEntities, reasonFanOut, reasonPaused,

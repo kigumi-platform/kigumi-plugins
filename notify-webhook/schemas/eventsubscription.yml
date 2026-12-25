@@ -62,7 +62,7 @@ properties:
   entities:
     description: >
       Only events about entities this selector selects, as the account reads
-      them, such as `{kinds: [component], within: [group:default/dev]}`.
+      them, such as `{kinds: [component], owners: [group:default/dev]}`.
       Without it, events about any entity the account may read.
     $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
   include:

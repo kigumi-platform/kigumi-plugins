@@ -304,7 +304,7 @@ func conflict(ctx context.Context, tx *sql.Tx, instance string, seq uint64, raw 
 	}
 	if json.Unmarshal(raw, &e) != nil || e.Hash != had {
 		return "a different event with this seq was received before: core's audit log was replaced, such as restored from an older backup; " +
-			"start core under a new audit.instance (operations.md, Backup and restore)", nil
+			"start core under a new audit.instance (see docs/operations/backup.md in kigumi)", nil
 	}
 	return "", nil
 }

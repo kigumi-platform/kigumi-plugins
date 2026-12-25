@@ -1,18 +1,24 @@
 # Backing up the plugins
 
-What each plugin keeps on disk, whether to back it up, and what losing it costs. Core's own state, its audit log above all, is in core's [operations guide](../../kigumi/docs/operations.md#backup-and-restore).
+What each plugin keeps on disk, whether to back it up, and what happens if you lose it. For core's own files, above all its audit log, see core's [backup guide](../../kigumi/docs/operations/backup.md).
 
-Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plugin>` (`server.dataDir` in kigumi.yml, `data` by default), mode `0700`, each file `0600`. A plugin core does not run gets one from `KIGUMI_DATA_DIR`. Plugins not listed keep nothing.
+Each plugin has its own folder, `<dataDir>/<plugin>`. `server.dataDir` in kigumi.yml sets `dataDir`, which is `data` by default. For a plugin that core doesn't run, you set the folder with `KIGUMI_DATA_DIR`.
+
+Plugins that aren't listed here keep nothing.
 
 ## What to back up
 
-- **Back up:** losing it loses something nobody can rebuild, such as users or decisions people made.
-- **Keys:** a secret. Back it up apart from the data it opens, or not at all where the table says losing it is harmless, so one stolen backup does not hold both.
-- **Cache:** rebuilt by itself, at the cost the table says. Leave it out.
+| In the table | Means |
+|---|---|
+| Yes | Nobody can rebuild it, such as users or people's choices. |
+| Yes, while it runs | It also holds work that isn't done yet, such as events not yet passed on. |
+| Key | A secret. Keep it apart from the data it opens, so that one stolen backup doesn't have both. You can leave it out if you accept the cost in the table. |
+| Cache | It is rebuilt by itself. Leave it out. |
+| No | You can lose it, at the cost in the table. |
 
 | Plugin | File | Holds | Back up | If lost |
 |---|---|---|---|---|
-| `audit` | `audit.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes: `sqlite3 audit.db ".backup x.db"` | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until placed again, and `RestrictionsKept` says so |
+| `audit` | `audit.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes: `sqlite3 audit.db ".backup x.db"` | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until you place them again. `RestrictionsKept` turns false |
 | `auth-basic` | `users.json` | Users and their password hashes | Yes | Nobody can sign in with a password |
 | `auth-basic` | `session.key` | Ties each session to the password it signed in with | Key | Everyone signed in with a password signs in again |
 | `auth-guest` | `guest.key` | Signs guest sessions | No | Guest sessions end |
@@ -47,9 +53,16 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `workflow-dagu` | `pauses.json` | Who paused each schedule, why and until when | Yes | Paused schedules stay paused in Dagu, without who or why |
 | `workflow-dagu` | `watched-runs.json` | The runs already told of | No | Runs finished while it was lost may be told twice |
 
-## How
+## Make a backup
 
-- **Consistent:** stop kigumi, or copy each file whole: every plugin writes a file to a temporary one and renames it, so a copy never holds half a write. SQLite files (`audit.db`) need `.backup`, not a copy, while kigumi runs.
-- **Together with core's:** back up the data directories with core's audit directory, at the same time, so a restore puts them back to one moment.
-- **Restoring:** stop kigumi, put the files back with their modes (`0700` directories, `0600` files) and owner, start it. Then check the Status page: each plugin reports what it found, such as `RestrictionsKept`.
-- **Keys:** in production, give the plugins that take one a key file from your secret store (`auth-token`'s `keyFile`, core's `audit.signingKeyFile`), so the data directory holds no key at all.
+1. **Stop kigumi, or copy while it runs.** Copies are safe, because plugins replace a file as a whole. Only SQLite files (`audit.db`) need `.backup` while kigumi runs.
+2. **Copy core's audit directory at the same time,** so that a restore brings both back to one moment.
+
+In production, give plugins their keys from your secret store, with `auth-token`'s `keyFile` and core's `audit.signingKeyFile`. Those keys are then not in the data directory.
+
+## Restore one
+
+1. Stop kigumi.
+2. Put the files back, with their owner and modes: `0700` for directories and `0600` for files.
+3. Start kigumi.
+4. Look at the Status page. Plugins report what they found, such as `RestrictionsKept`.

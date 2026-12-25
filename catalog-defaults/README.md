@@ -1,33 +1,12 @@
 # catalog-defaults
 
-Fills in catalog entity fields their authors left out, by rules the
-platform and teams write as code: an `env` label taken from the namespace
-(`payments-prod` gives `prod`), a default lifecycle, a runbook link made
-from the name. A rule is a `DefaultRule` entity, reviewed like any other
-change. The plugin provides `entity-defaults.v1`, so every source, git,
-files or another plugin's, gets the same defaults without each writing
-them.
+Fills in what the authors of catalog entities left out, by rules you write as code. A rule can take an `env` label from the namespace (`payments-prod` gives `prod`), set a default lifecycle, or make a runbook link from the name.
 
-## What it does and does not do
-
-- **It only fills gaps.** The catalog fills a field in only where the
-  entity has no value, and records which plugin and rule set it, so an
-  entity's page says so. A value the entity has always stays: a rule is a
-  default, never an override.
-- **The source keeps the entity as written.** Validation, relations,
-  permission checks and queries see the filled-in entity; the file in git
-  does not change.
-- **It never fills in configuration.** Kinds of a group ending in
-  `.kigumi`, such as `ValidationRule`, `Policy` and `DefaultRule` itself,
-  stay exactly as written: the catalog does not send them, and the plugin
-  leaves them alone if it does.
-- **Rules are the catalog's.** The catalog sends every DefaultRule with
-  each request, so a merged rule takes effect in the same load, and the
-  answer depends on nothing else. Which namespaces' rules apply
-  everywhere is the catalog's `globalNamespaces`, sent with each request
-  too, so there is one list; the plugin takes no configuration.
+A rule is a `DefaultRule` entity, reviewed like any other change. It works for every source: git, files or another plugin's.
 
 ## Quick start
+
+Add the plugin, and tell the catalog about the kind:
 
 ```yaml
 plugins:
@@ -38,6 +17,8 @@ plugins:
   - name: catalog-defaults
     run: ./catalog-defaults/bin/catalog-defaults
 ```
+
+Then add a rule to your catalog:
 
 ```yaml
 apiVersion: defaults.kigumi/v1
@@ -58,47 +39,61 @@ spec:
       lifecycle: production
 ```
 
-A component `receipts` in `payments-prod` without an `env` label gets
-`env: prod`, and `lifecycle: production` unless it says otherwise; one in
-`default` gets neither, since its namespace has no `-`.
+A component `receipts` in `payments-prod` now gets `env: prod` and `lifecycle: production`, where its file has neither. One in `default` gets nothing, since that namespace has no `-`.
+
+## What it does and doesn't do
+
+- **It only fills gaps.** A value in the file always stays. A rule is a default, never an override.
+- **People can see it.** The entity's page marks each filled-in field, with the plugin and rule. The file in git doesn't change.
+- **It never fills in rules or policies.** Kinds in a group ending in `.kigumi`, such as `Policy` and `DefaultRule` itself, stay as written.
+
+What the catalog does with the answers, and what happens when this plugin is down, is in [Entity defaults](../catalog/docs/defaults-and-checks.md#entity-defaults).
 
 ## DefaultRule
 
 | Field | Description |
 |---|---|
 | `spec.owner` | Who answers for the rule, a group or a user (`user:<name>`). Required. |
-| `spec.match` | The entities it fills in: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` to leave entities out. Not a `filter` (the CEL of a rule is its `when`), nor `me` and `my-groups` (a rule is applied for no user), `tiers`, `problems`, `owners`, `systems`, `environments`, `within` or `relations` (defaults are filled in before the catalog knows an entity's tier, problems or what it is inside, and entity-defaults.v1 sends entities without relations, which a default may add; match a ref field with `fields`, such as `fields: {spec.owner: "group:default/payments"}`), nor a key a selector does not have, which would fill in more than meant: such a rule is not applied, with a problem saying so. Required. |
-| `spec.match.kinds` | Kinds, as lowercase kind refs: `component`, `resource`, or another group's with its group; one without its group would fill in nothing, so the rule is not applied. Configuration kinds, of a group ending in `.kigumi`, are never filled in: a rule that names them gets a warning. 1 to 20. Required. |
-| `spec.when` | A CEL expression, true when the rule fills the entity in. Up to 2000 characters. Not `tier` or `within`: defaults are filled in before the catalog knows an entity's Environment or what it is inside, and may set them; read the ref fields instead, such as `entity.spec.system`. |
-| `spec.set` | The fields to fill in, as a map in the shape of the entity: a map recurses, a string is a [template](#templates), any other value, a number, a bool or a list, is filled in as written. Up to 100 fields. Required. |
-| `spec.set.metadata` | `labels` and `annotations`, each a map of strings, `title` and `description`, strings, `tags`, a list of strings, `links`, a list, and `access`, a map. Never the entity's name or namespace. |
-| `spec.set.spec` | Any field of the entity's spec, at any depth: `lifecycle`, `system`, `profile.email`. |
+| `spec.match` | Which entities it fills in: an [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors), with [some fields left out](#what-a-match-cant-use). Required. |
+| `spec.match.kinds` | 1 to 20 kinds, in lower case. Write a kind that isn't built in with its group. Required. |
+| `spec.when` | A [condition](#conditions) in CEL. The rule fills in only entities it is true for. Up to 2000 characters. |
+| `spec.set` | What to fill in, in the shape of the entity. Up to 100 fields. Required. |
+| `spec.set.metadata` | `labels`, `annotations`, `title`, `description`, `tags`, `links` and `access`. |
+| `spec.set.spec` | Any field of the spec, at any depth, such as `lifecycle` or `profile.email`. |
 
-A field `set` names outside these, such as `kind`, `apiVersion`,
-`metadata.name` or `metadata.namespace`, is an error on the rule, and is
-not filled in; the rule's other fields are. So is a label or annotation
-that is not a string, and `null`.
+In `set`, a map goes a level deeper, and a string is a [template](#templates). A number, a bool or a list is filled in as written.
 
-A rule that cannot be applied, such as one whose template does not parse
-or whose `when` does not compile, has a problem saying why, and fills in
-nothing until it is fixed.
+### When a rule is wrong
+
+The problem shows on the rule, in the catalog.
+
+- **The whole rule isn't applied** when a template doesn't parse, `when` doesn't compile, or `match` is wrong. It fills in nothing until you fix it.
+- **Only that field is left out** when `set` names one that can't be filled in, such as `kind`, `metadata.name` or `metadata.namespace`. The same goes for a `null`, and for a label or annotation that isn't a string.
+
+### What a match can't use
+
+A rule is applied before the catalog has worked out relations, and for no one in particular. So `match` can't have:
+
+- `me` or `my-groups`;
+- `tiers`, `problems` or `within`;
+- `owners`, `systems`, `environments` or `relations`;
+- `filter`: use `when` instead.
+
+A rule with one of these, or with a field a selector doesn't have, isn't applied.
+
+To match a ref field, use `fields` with the full ref:
+
+```yaml
+match:
+  kinds: [component]
+  fields: {spec.owner: "group:default/payments"}
+```
+
+A kind without its group would match nothing, so that rule isn't applied either. Naming a kind of rules or policies gives a warning.
 
 ## Templates
 
-A string in `set` is a field template, the same as a Workflow's `prefill`
-and workflow-dagu's labels: text with fields of the entity in braces,
-each with optional pipes, such as `{namespace|afterlast:-}` or
-`https://runbooks.example.com/{name}`. The fields are `name`, `namespace`,
-`kind`, `spec.<path>`, `labels.<key>` and `annotations.<key>`; the pipes
-and what each gives are in [Templates](../guides/expressions.md#templates).
-Write no spaces around `|`: `{namespace | afterlast:-}` does not parse.
-
-A template reads the entity as its source has it, not as other rules fill
-it in. One that names a field the entity does not have, or has empty or
-not as a string, fills in nothing for that entity, which is not an error:
-`{labels.team}` sets nothing on an entity without a `team` label. A string
-has no way to write a brace as text, so a value with `{` or `}` is a
-template, and one that does not parse is an error on the rule.
+A string in `set` can hold fields of the entity in braces, each with optional pipes:
 
 ```yaml
 apiVersion: defaults.kigumi/v1
@@ -119,29 +114,24 @@ spec:
       tier: 2
 ```
 
-A service `payments-api` of the system `payments` gets the title
-`Payments Api`, the runbook `https://runbooks.example.com/payments/payments-api`,
-the tag `service` and `tier: 2` (each where it has none); one in no system
-gets no runbook, the rest still.
+A service `payments-api` in the system `payments` gets these, each only where it has none:
+
+- the title `Payments Api`;
+- the runbook `https://runbooks.example.com/payments/payments-api`;
+- the tag `service`, and `tier: 2`.
+
+A service in no system gets no runbook, but still gets the rest.
+
+You can use `name`, `namespace`, `kind`, `spec.<path>`, `labels.<key>` and `annotations.<key>`. [Templates](../guides/expressions.md#templates) lists the pipes.
+
+- **A field the entity lacks fills in nothing.** `{labels.team}` sets nothing on an entity without a `team` label. That is no error. An empty value, or one that isn't a string, counts as lacking.
+- **Templates read the file's values,** not what other rules fill in.
+- **Write no spaces around `|`:** `{namespace | afterlast:-}` does not parse.
+- **You can't write a brace as text.** Any string with `{` or `}` is a template.
 
 ## Conditions
 
-`when` has one variable, `entity`: the entity as its source has it, refs
-full, without relations. It has the functions every kigumi expression has,
-from [`sdk/go/celx`](../sdk/README.md#celx), listed in
-[Functions](../guides/expressions.md#functions), except `tier`: defaults
-are filled in before the catalog knows an entity's Environment, and its
-Environment may itself come from a default. Read
-`entity.spec.?environment` instead. A `when` that calls it is not applied.
-
-Optional types are on. Reading a field that is not there is an error, not
-`null`: write `has(entity.spec.system)` or
-`entity.spec.?lifecycle.orValue("")`. When `when` errors, or gives no bool,
-on an entity, the rule leaves that entity alone, and says so in a warning
-that names how, such as `a field it reads is missing`, but neither the
-entity nor how many: the catalog sends a load in batches, and a warning
-every batch words alike shows once. Evaluation is limited to a cost of
-10000.
+`when` is a [CEL](https://cel.dev) expression over `entity`, the entity as its file has it, with full refs and no relations:
 
 ```cel
 // Only what lives in a <team>-<env> namespace.
@@ -154,72 +144,61 @@ entity.metadata.namespace.contains("-")
 entity.spec.?owner.orValue("") == "group:default/payments"
 ```
 
-## Scope and who may set what
+It has [the functions every kigumi expression has](../guides/expressions.md#functions), except `tier` and `within`. The catalog doesn't know yet where an entity runs or what it is inside, and a default can still set that. Read `entity.spec.?environment` or `entity.spec.?system` instead. A `when` that calls one of the two isn't applied.
 
-A rule fills in the entities in its own namespace. A rule in one of the
-catalog's `globalNamespaces` fills in every namespace: put the platform's rules
-there, and let only the platform's owners write it, as permission-rbac's
-policies. So a team can give its own entities defaults, but never another
-team's. A team's rule that names other namespaces in `match.namespaces`
-gets a warning, since it never fills them in.
+Reading a field that isn't there is an error. Write `has(entity.spec.system)`, or `entity.spec.?lifecycle.orValue("")`.
 
-`spec.owner` and `metadata.access` decide who may see an entity, so only
-a rule in a global namespace may set them: a team's rule that does gets an
-error, and those fields are not filled in, its others are. The catalog
-refuses them from any rule outside its global namespaces as well, and with
-them every field that makes an ownership, membership, system or
-environment relation, as the kind's schema says (a group's `spec.members`,
-`spec.parent` and `spec.children`, a user's `spec.memberOf`, a
-component's `spec.system` and `spec.environment`): those give access
-across authors too, or decide which tier a change freeze checks. Labels
-are not guarded: a team's rule fills only its own namespace, where the
-team could write them anyway.
+When `when` errors for an entity, or gives no bool, the rule leaves that entity alone. A warning on the rule tells how it failed, but not for which entities. An expression can cost at most 10000.
+
+## Who can fill in what
+
+A rule fills in the entities of its own namespace. A rule in one of the catalog's [`globalNamespaces`](../catalog/README.md#global-namespaces) fills in every namespace. Put the platform's rules there, and let only the platform's owners write to it.
+
+So a team can give its own entities defaults, but never another team's. A team's rule that names other namespaces in `match.namespaces` gets a warning.
+
+Only a global rule can set the fields that decide who can see or own an entity:
+
+- **`spec.owner` and `metadata.access`** are an error on a team's rule. Its other fields still apply.
+- **Other refs that give access or decide a tier,** such as a group's `spec.members` or a component's `spec.environment`, are refused by the catalog. The problem shows on the entity. See [the full list](../catalog/docs/defaults-and-checks.md#fields-only-global-rules-can-fill-in).
 
 ## Which rule wins
 
-When several rules would fill in the same field of an entity, or one a
-field within the other's (`spec.links` and `spec.links.docs`), one wins:
+Two rules can fill in the same field, or one a field inside the other's, such as `spec.links` and `spec.links.docs`. One wins:
 
-1. rules in the entity's own namespace, then the global ones, so a team
-   refines the platform's defaults for its own entities;
-2. within each, by the rule's ref, `defaultrule.defaults.kigumi:<namespace>/<name>`,
-   in order.
+1. A rule in the entity's own namespace beats a global one. A team can refine the platform's defaults.
+2. Within each, the first by ref wins, `defaultrule.defaults.kigumi:<namespace>/<name>`.
 
-Only the winner's value is answered. Each rule that loses gets one warning
-per field and winner, naming neither the entities nor how many, since the
-catalog sends a load in batches, such as
-`spec.lifecycle comes from rule defaultrule.defaults.kigumi:team-a/lifecycle instead, on the entities both fill in`.
-Leave the field out of one of them, or narrow its match. A field the
-entity has itself is not a loss: the catalog keeps it, whichever rule
-would fill it in.
+The rule that loses gets a warning for each field and winner:
 
-## When rules apply
-
-The catalog asks the plugin whenever it loads, with every DefaultRule as
-`inputs`, and keeps the answer while the entity and the rules do not
-change, so a merged rule shows on the entities it fills in with the next
-load. Checking a change (`kigumi catalog validate --server`) asks it the
-same way, for the proposed entities. When the change holds a rule, the
-catalog's other entities are asked about too, and the check notes what
-each rule would change of them before it merges:
-
+```text
+spec.lifecycle comes from rule defaultrule.defaults.kigumi:team-a/lifecycle instead, on the entities both fill in
 ```
+
+Leave the field out of one of them, or narrow its match. A field the entity has itself is not a loss.
+
+Warnings never name or count the entities. The catalog sends them in batches, and shows a warning that every batch repeats only once.
+
+## See what a rule would change
+
+A merged rule applies with the catalog's next load. To see its effect first, check the file:
+
+```sh
+kigumi catalog validate --server https://kigumi.example.com rules.yaml
+```
+
+```text
 rules.yaml:9: note: defaultrule.defaults.kigumi:kigumi-system/team-label (catalog-defaults) would fill 12 fields and stop filling 3 on 8 entities in the catalog, such as component:default/a, component:default/b, component:default/c and 5 more
 ```
 
-A note never fails the check; it shows a reviewer how far the rule
-reaches, counting only entities the token may read.
+The note never fails the check. It counts only entities your token can read.
 
 ## Configuration
 
-None. The rules are catalog entities, and the namespaces whose rules apply
-everywhere are the catalog's `globalNamespaces`, which it sends with each
-request. Any key under the plugin's `config` in kigumi.yml, such as a
-`globalNamespaces` left from an older version, fails at start.
+None. The rules are catalog entities, and `globalNamespaces` is set on the catalog, which sends it along. Any key under this plugin's `config` fails at start.
 
 ## Metrics
 
-The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="catalog-defaults"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` with `plugin="catalog-defaults"`. It also serves [the SDK's](../sdk/README.md#the-sdks-metrics).
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -227,7 +206,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `catalog_defaults_request_duration_seconds` | histogram | `mode` | How long a request takes, its templates and whens included |
 | `catalog_defaults_entities_total` | counter | `mode` | Entities sent to be filled in |
 | `catalog_defaults_fields_filled_total` | counter | `mode` | Fields the rules filled in |
-| `catalog_defaults_when_errors_total` | counter | `mode` | Rules whose `when` could not be told, each once a request and way it failed; such a rule fills nothing in there |
+| `catalog_defaults_when_errors_total` | counter | `mode` | Rules whose `when` failed, once for each request and way of failing. Such a rule fills in nothing there |
 | `catalog_defaults_problems_total` | counter | `mode` | Problems answered, such as a rule not applied or a field another rule fills first |
 
 ## Development

@@ -1,54 +1,90 @@
 # Using notifications
 
-What everyone signed in to kigumi sees under **Notifications**: the inbox, their preferences, their silences and what was delivered to them. Administrators have the same pages for everyone, under [administration](administration.md).
+The bell in the top bar shows how many unread notifications you have, and the latest ones. **See all notifications** opens your inbox.
+
+| You want to | Go to |
+|---|---|
+| Choose what reaches you, and how | [Preferences](#preferences) |
+| Stop some notifications for a while | [Silences](#silences) |
+| See whether an email was sent | [Deliveries](#deliveries) |
+| Change where your team's notifications go | [Notification policies](routing.md#notification-policies) |
+
+Administrators have the same pages for everyone: see [Administration](administration.md).
 
 ## The inbox
 
-The bell in the top bar counts unread notifications and lists the latest. It checks every minute while the page is open, and when you come back to the tab. **See all notifications** opens the inbox page.
+Nobody else can read your inbox, administrators included.
 
-Unread notifications come first, the most severe of them first (danger, then warning, then info), each newest first; read ones follow, greyed out, newest first. Each notification has:
+Unread notifications come first, the most severe on top. Read ones follow, greyed out. Each notification has:
 
-- **A dot:** filled while unread, in its severity's colour (blue for info, amber for warning, red for danger). Once read, a warning or danger keeps a ring in its colour. Hover it to see which.
-- **A title:** when the notification is about a page in kigumi, the title opens it and marks the notification read. Open it in a new tab to keep it unread.
-- **Where it came from:** when, its topic, the plugin that sent it, and "to dev" when it reached you through a group.
-- **Actions:** **Mark read**, **Silence** (see [below](#silence-one-like-this)) and **Dismiss**, which removes it from your inbox.
+- **A dot,** filled while unread: blue for info, amber for warning, red for danger. A warning or danger keeps a ring once read. Hover over it to see which.
+- **A title.** If it links to a page, clicking it opens the page and marks the notification read. Open it in a new tab to keep it unread.
+- **Where it came from:** the time, topic and plugin, and the group if it reached you through one.
+- **Actions:** **Mark read**, [**Silence**](#silence-one-like-this), and **Dismiss** to remove it.
 
-The filters (status, severity, sender, topic and whom it was sent to) and the search box narrow the list. They stay in the address, so a filtered inbox can be bookmarked.
+You can filter by status, severity, sender, topic and recipient, and search. The filters stay in the address, so you can bookmark a filtered inbox.
 
-A notification stays in your inbox for `retentionDays` (90 by default), read or not, and the inbox keeps the newest `maxPerUser` (500). A sender that repeats one, such as a daily reminder, replaces the earlier copy, unread again, so reminders do not pile up.
+**Notifications don't stay forever.** By default your inbox keeps them for 90 days, read or not, and at most the newest 500. A repeated one, such as a daily reminder, replaces the earlier copy and is unread again.
 
-Nobody else reads your inbox, administrators included.
+The bell updates at once when something new arrives. It also checks every minute while the page is open, and when you come back to the tab.
 
 ## Preferences
 
-**Notifications → Preferences** has three parts.
+Open **Notifications → Preferences**.
 
-**Topics.** Each topic plugins send on, with where it reaches you: your inbox, and your email when an email channel is installed. Email goes only for what is sent to you by name, to the address in your catalog profile; what reaches you through a group goes to the group's own address, if it has one. A topic marked **Required**, such as a leaked API token, reaches you whatever you choose.
+### Pop-ups
 
-**From your groups.** For each group you are in, whether you get an inbox copy of what is sent to the group, as the group has it unless you choose otherwise, all of it or per topic. Turning a topic off under Topics turns it off here too.
+New notifications can pop up while kigumi is open: urgent ones only (danger, the default), all, or none.
 
-**Your groups' routing.** How what is sent to each of your groups is routed: members' inboxes, what the group receives at all (**Receives**), and its routes to the group's email and destinations such as webhooks, each with what it lets through: the group's address for email, and for a webhook its entity in the catalog, linked, where its URL is. It comes from the group's NotificationPolicy in the catalog, linked from the card, and is changed there, as code ([routing](routing.md#notification-policies)). A group without one has the defaults your administrator set. Problems, such as a route to a webhook the group may not use, show on the card.
+You can also turn on desktop notifications there, for each browser. The same notifications then show on your desktop while kigumi is open but in the background.
+
+### Topics
+
+Choose for each topic whether it reaches your inbox and, if email is installed, your email.
+
+- **Email is only for what is sent to you by name.** It goes to the address in your catalog profile. What reaches you through a group goes to the group's own address, if it has one.
+- **Required topics always reach you,** such as a leaked API token.
+
+### From your groups
+
+Choose for each of your groups whether you get a copy of what is sent to it: for everything, or per topic. Until you choose, the group's own setting applies. A topic you turned off under **Topics** is off here too.
+
+### Your groups' routing
+
+This shows where each group's notifications go, and what is let through. It is read-only: change it in the group's [NotificationPolicy](routing.md#notification-policies), which the card links to. A group without one has your administrator's defaults. A card also shows problems, such as a route to a webhook the group may not use.
 
 ## Silences
 
-A silence holds back, for a while, the notifications it matches, like an [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/#silences) silence: for maintenance, a noisy migration, or a holiday. It ends at the time you pick, at most 90 days on, or when you end it, and needs a reason.
+A silence holds back matching notifications for a while, for example during maintenance or a holiday. It is like a silence in [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/#silences).
+
+Every silence needs a reason and an end, at most 90 days away. You can end it sooner.
+
+### Silence one like this
+
+Select **Silence** on a notification. The new silence matches everything about it: its plugin, topic, severity, group and labels.
+
+That is narrow on purpose. A more severe notification on the same topic still comes, and so does one that reaches you another way. Remove matchers to hold back more.
+
+It holds back every copy, the email too. To stop only the emails, add the matcher Channel is `email`.
 
 ### Whose it is: For
 
-**For** says whose silence it is. That sets three things: what it can hold back, who sees it and may end it, and whether it can hold back required topics.
-
-| For | Holds back | Seen and ended by | Required topics |
+| For | Holds back | Who can see it | Who can end it |
 |---|---|---|---|
-| Just me | What would reach you | You | Never held back |
-| A group of yours | What reaches the group: its members' copies, its email and destinations | Its members who may silence for it | Never held back |
-| A person (administrators) | What would reach them | Them, and administrators | Never held back |
-| Everyone (administrators) | Anything | Administrators | Held back, and logged with a warning |
+| Just me | What would reach you | You | You |
+| A group of yours | What reaches the group: members' copies, its email and its destinations | Its members | Its members who may silence for it |
+| A person (administrators) | What would reach them | They | They |
+| Everyone (administrators) | Anything | Everyone | Administrators |
 
-You silence for yourself (**Just me**), or for one of your groups (**A group of yours**, then find it by name) when you may (`notifications.groups.manage`; every member without a permission plugin). Only groups you can silence for are offered; with just one, it is filled in. Silences for another person and for everyone are made under [administration](administration.md).
+Administrators can see and end all of them.
+
+**Required topics get through,** except with a silence for everyone.
+
+You can silence for a group you are in if you have `notifications.groups.manage`. The starter policies give it to everyone. Only administrators make [silences for others](administration.md#silences).
 
 ### What it matches: matchers
 
-Matchers narrow what the silence holds back, within what **For** allows. All of them must match.
+All matchers of a silence must match.
 
 | Field | Matches | Such as |
 |---|---|---|
@@ -60,53 +96,45 @@ Matchers narrow what the silence holds back, within what **For** allows. All of 
 | Through group | The group it came through | `group:default/dev` |
 | Label | A label the sender added, by key | `entity` = `component:default/receipts` |
 
-Each matcher compares with an operator:
-
 | Operator | Means |
 |---|---|
 | is (`=`) | Exactly this value |
 | is not (`!=`) | Anything but this value |
-| matches (`=~`) | A regular expression that matches the whole value |
-| does not match (`!~`) | A regular expression that does not match the whole value |
+| matches (`=~`) | The whole value matches this regular expression |
+| does not match (`!~`) | It doesn't |
 
-Wildcards are regular expressions ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)), and they match the whole value, so `token` alone matches only `token`:
+Regular expressions ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)) must match the whole value, so `token` matches only `token`:
 
 | Matcher | Holds back |
 |---|---|
-| topic matches `token-.*` | Every topic starting with `token-` |
+| topic matches `token-.*` | Every topic that starts with `token-` |
 | severity matches `info\|warning` | Everything but danger |
-| label `env` does not match `prod.*` | Everything whose `env` does not start with `prod` |
-| channel is `email` | The emails, keeping the inbox copies |
+| label `env` does not match `prod.*` | Everything whose `env` doesn't start with `prod` |
+| channel is `email` | The emails. The inbox copies still come. |
 
-**Recipient** narrows by who gets the copy, inside what **For** allows. It is not offered for a silence just for you, which covers only you anyway. Through a group, it holds back only some members' copies; for everyone, it holds back anything to one person, such as someone who has left.
-
-### Silence one like this
-
-**Silence** on a notification opens a new silence with a matcher for everything the notification has: its plugin, topic, severity, the group it came through and each of its labels. Unchanged, the silence is narrow: a more severe notification on the same topic, or one sent to you another way, still comes. Remove matchers to widen it. It has no **Channel** matcher, so it holds back every copy of such a notification, its email as well as its inbox copy; add Channel is `email` to stop only the emails.
+**Recipient** picks out some people within a silence for a group or for everyone, such as someone who has left. It isn't offered for a silence that is just for you.
 
 ### How silences behave
 
-- A silence for a group tells its other members, in their inboxes and on the group's own channels: who made it, until when, what it holds back and why. One an administrator makes for a person tells that person. Silences just for yourself, and for everyone, tell nobody. The topic is **Silence made for you or your group**, which you can turn off like any other.
-- A person reached two ways, one silenced, still gets it the other way.
-- What a silence holds back is recorded as **Silenced** in [deliveries](#deliveries), naming the silence.
-- Ended silences stay listed, marked Ended, for a week unless your administrator chose otherwise (`silenceHistoryDays`).
-- Making and ending a silence is logged.
+- **Others are told.** Members hear about a silence for their group, and a person about one an administrator made for them: who made it, until when, what it holds back and why. The group's own channels get it too.
+- **Nobody is told** about a silence just for yourself, or for everyone.
+- **You can turn that notice off.** Its topic is **Silence made for you or your group**.
+- **Another way in stays open.** If a notification reaches you in two ways and one is silenced, you still get it.
+- **What was held back** is listed as **Silenced** in [Deliveries](#deliveries), with the silence's name.
+- **Ended silences** stay listed for a week by default.
+- **Making and ending a silence is logged.**
 
 ## Deliveries
 
-**Notifications → Deliveries** lists what went to you and your groups outside the inbox, newest first: emails and other channels, to you by name or to a group you may change, and inbox copies a silence held back.
+**Notifications → Deliveries** lists what went to you outside your inbox, such as emails, and inbox copies a silence held back. It also lists what went to your groups, if you may silence for them.
 
 | Status | Means |
 |---|---|
-| **Sent** | The channel took it, such as the mail server accepting the email. |
-| **Pending** | Not sent yet: waiting to be tried, or to be tried again, with when and the last error. |
-| **Failed** | It will not be tried again: the channel refused it, or every try failed. The error says why. |
-| **Silenced** | A silence held it back. |
+| **Sent** | The channel took it. For email, the mail server accepted it. |
+| **Pending** | It waits for its first or next try. The last error shows why. |
+| **Failed** | It won't be tried again: the channel refused it, or every try failed. |
+| **Silenced** | A silence or a group's mute held it back. |
 
-Hover the status for how many tries it took, and the last error. The channel's reply, such as the mail server's, is under Details.
-
-**Details** opens the message as it went out, like a mail client: subject, from, to and the text. Its **details** toggle shows the rest: the topic, why it went, severity, labels, the recipient, the channel, the tries, the server's reply, when it was recorded and its id.
-
-**Try again** sends a failed delivery once more, with every try again.
-
-How retries work is under [administration](administration.md#retries).
+- **Hover over the status** for the number of tries and the last error.
+- **Details** shows the message as it was sent. Its **details** toggle shows the rest, such as why it was sent and the mail server's reply.
+- **Try again** sends a failed one again, with all its tries. See [Retries](administration.md#retries).

@@ -82,11 +82,17 @@ func TestMatch(t *testing.T) {
 	}
 }
 
-// The README lists every reason, in order.
+// docs/triggers.md lists every reason, in order.
 func TestReasonsDocumented(t *testing.T) {
-	b, _ := os.ReadFile("README.md")
+	b, err := os.ReadFile("docs/triggers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := string(b)
 	i, j := strings.Index(s, "<!-- reasons:"), strings.Index(s, "<!-- /reasons -->")
+	if i < 0 || j < i {
+		t.Fatal("docs/triggers.md has no reasons table")
+	}
 	var got []string
 	for _, line := range strings.Split(s[i:j], "\n") {
 		if strings.HasPrefix(line, "| `") {
@@ -94,12 +100,12 @@ func TestReasonsDocumented(t *testing.T) {
 			reason := strings.Trim(strings.TrimSpace(cells[1]), "`")
 			got = append(got, reason)
 			if res := strings.TrimSpace(cells[2]); res != resultOf(reason) {
-				t.Errorf("%s: README says %s, the plugin %s", reason, res, resultOf(reason))
+				t.Errorf("%s: docs/triggers.md says %s, the plugin %s", reason, res, resultOf(reason))
 			}
 		}
 	}
 	if !slices.Equal(got, reasons) {
-		t.Errorf("README reasons %v, want %v", got, reasons)
+		t.Errorf("docs/triggers.md reasons %v, want %v", got, reasons)
 	}
 }
 

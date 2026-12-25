@@ -1,0 +1,228 @@
+# Run a plugin
+
+These packages make a plugin run well under core: where it listens, how it reports health, and how you follow what it does. What core expects is in [Running a plugin](../../../kigumi/docs/plugins/running.md).
+
+## `listener`
+
+Never fix an address in your code: another plugin could have the same. Core gives a managed plugin its own socket in `KIGUMI_LISTEN`. Someone who runs the plugin alone gives `-listen`.
+
+```go
+listen := flags.String("listen", "", "address to serve on when run on its own; core gives a managed plugin a socket of its own")
+probe := flags.Bool("probe", false, "ask this plugin, serving on its address, whether it is ready, and exit 0 if so; for container health checks")
+// ...
+addr, err := listener.Address(*listen, getenv) // an error when neither is set
+if err != nil {
+	fmt.Fprintf(stderr, "myplugin: %v\n", err)
+	return 2
+}
+if *probe {
+	return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr) // 0 ready, 1 not, and why on stderr
+}
+ln, cleanup, err := listener.Open(addr) // a socket only its owner can read, or TCP
+if err != nil {
+	fmt.Fprintf(stderr, "myplugin: %v\n", err)
+	return 1
+}
+defer cleanup()
+slog.Info("listening", "addr", ln.Addr().String()) // the port chosen for :0
+```
+
+- **`KIGUMI_LISTEN`** wins over `-listen`.
+- **`-listen 127.0.0.1:0`** takes any free port.
+- **`-probe`** is for a container's health check. That check can't ask `/_kigumi/health` itself, since it has no token. The plugin's own binary asks the running plugin instead.
+
+The SDK's tests fail a plugin in this repository that has a default for `-listen`, opens its own listener, or lacks `-probe`.
+
+## `envfile`
+
+Platforms hand secrets to a container as files, and many forbid them in the environment. Wrap `os.Getenv` once, in `main`:
+
+```go
+func main() {
+	os.Exit(realMain(os.Args[1:], envfile.Getenv(os.Getenv), os.Stdout, os.Stderr))
+}
+```
+
+When `KIGUMI_TOKEN` is not set, it is now read from the file that `KIGUMI_TOKEN_FILE` names, without its trailing newline. Only the token is read this way. A variable set directly wins.
+
+The SDK's tests fail a plugin in this repository without it.
+
+## `health`
+
+Set a condition when something changes, and answer core's health check with them. [Health](../../../kigumi/docs/plugins/health.md) explains what to report and when to be ready.
+
+```go
+// in newServer: only these decide whether the plugin gets traffic.
+s.health.ReadyWhen(health.Configured, "SourcesListed")
+
+// wherever the state changes, such as after a sync:
+s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources")
+```
+
+```go
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.health.SetConfigured(s.cfg.Load() != nil)
+	s.health.Write(w) // 200 or 503, with the conditions
+}
+```
+
+### Set conditions
+
+- **`SetConfigured`:** every plugin reports `Configured`. One that only serves pages, such as `api-docs`, reports nothing else. A test checks this for every plugin here.
+- **`Set`:** `True` or `False`, with a reason and a message.
+- **`SetResult(type, err, okReason, failReason)`:** from how the latest try went, such as a fetch.
+- **`SetStatus`:** any status. Use `Unknown` before the first try, with a reason such as `NothingSentYet`.
+- **`SetSeverity`:** how bad `False` is. Set it once, at the start. `SeverityInfo` is for what is no problem.
+
+`Set` moves `lastTransitionTime` only when the status changes. It panics on what core would drop: a type or reason that isn't CamelCase, or a 17th condition.
+
+### Choose when you are ready
+
+| Call | The plugin is ready when |
+|---|---|
+| none of these | No condition is `False`, except those of `SeverityInfo`. |
+| `ReadyWhen(types...)` | Each of these is `True`. |
+| `ReadyWhenTried(types...)` | It is configured, and each of these is `True` or `False`, no longer `Unknown`. |
+
+Use `ReadyWhen` for what you can't serve without, such as a permission plugin's `PoliciesLoaded`. Use `ReadyWhenTried` for a source that serves what it has once its first fetch has ended.
+
+The zero value is ready to use, from any goroutine. In `handleHealth`, never wait on a lock your work holds. Core restarts a plugin that doesn't answer.
+
+## `logs`
+
+Set it up once, and log with the request's context:
+
+```go
+logs.Setup(os.Stderr, os.Getenv)         // JSON lines at KIGUMI_LOG_LEVEL, as the default logger
+logs.Propagate(os.Getenv("KIGUMI_CORE")) // for Transport: where core is
+client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)}
+hs := &http.Server{Handler: logs.Middleware(handler)}
+```
+
+```go
+slog.InfoContext(r.Context(), "entity saved", "ref", ref) // logged with request_id, trace_id and span_id
+req, err := http.NewRequestWithContext(r.Context(), "GET", core+"/_kigumi/cap/catalog.v1/entities", nil)
+```
+
+You can now follow a request from core's log into the plugin's, and into the calls it makes to core.
+
+- **`Middleware`** puts the request's id and trace in its context.
+- **`Transport`** sends them on with calls to core. It adds nothing to calls to anywhere else, so one client can do both. Give it to every client that can call core.
+- **`WithTraceParent`** puts a trace in a context, for work that starts elsewhere, such as an event.
+
+The SDK's own clients use `Transport` already. `http.DefaultTransport` stays as it is.
+
+## `tracing`
+
+Send your plugin's own spans, in the traces core started:
+
+```go
+logs.Setup(stderr, getenv)
+logs.Propagate(getenv("KIGUMI_CORE"))
+shutdown, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
+if err != nil {
+	slog.Warn("cannot send spans; going on without", "err", err) // tracing never stops a plugin
+}
+defer func() { // sends the last spans
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	shutdown(ctx)
+}()
+```
+
+You get a span for:
+
+- each request that `logs.Middleware` serves, named for its [route](#route)
+- each call through `logs.Transport`; give it to your other clients too, such as those for an engine or a webhook
+- each `controller` reconcile
+
+Core gives a managed plugin the `OTEL_*` settings while its own tracing is on. Operators change them with `plugins[].telemetry.tracing`, or override them with `plugins[].env`. Set them yourself for an external plugin.
+
+`Setup` does nothing without an endpoint, with `OTEL_SDK_DISABLED=true` or with `OTEL_TRACES_EXPORTER=none`. Core's `traceparent` is then passed on as it came.
+
+`tracing_spans_exported_total` and `tracing_spans_failed_total` count the spans. They are served, at 0, also while tracing is off, so an alert on them always works.
+
+## `route`
+
+Tell core which route answered, so that its metrics count by route and not by path. With a `ServeMux`:
+
+```go
+route.Named(s.mux).ServeHTTP(w, r) // in ServeHTTP, after the token check
+```
+
+When you route your pages and API by hand, behind a catch-all, name the API's routes from your OpenAPI document:
+
+```go
+// in server.go
+var apiRoutes = openapiroute.MustPaths(openapiDoc) // route/openapi
+```
+
+```go
+route.Hand(s.mux, apiRoutes, mountPrefix).ServeHTTP(w, r)
+// or, where ServeHTTP dispatches by hand:
+route.Page(w, r, mountPrefix(r), apiRoutes)
+```
+
+| Request | Name |
+|---|---|
+| `/api<mount>/...` | Its OpenAPI path, such as `GET /workflows/{namespace}/{name}/gate`. |
+| `<mount>/assets/...`, `<mount>/-/assets/...` | `GET /assets/{file...}` |
+| Any other page | `GET /{page...}` |
+
+`route.Set(w, name)` names a request yourself. In a test, `openapi.Check` lists the operations you name differently from the document. [`workflows/routes_test.go`](../../workflows/routes_test.go) shows how.
+
+Core's side of this, with its limit of 64 routes, is in [Requests](../../../kigumi/docs/plugins/requests.md#name-the-route).
+
+## `metrics`
+
+```go
+// in newServer:
+s.metrics = metrics.New("workflows") // names start with workflows_
+s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason.", "reason")
+s.gateSeconds = s.metrics.Histogram("gate_seconds", "How long the gate takes to answer.", nil)
+s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
+```
+
+```go
+// as it happens:
+s.gateAnswers.WithLabelValues(reason).Inc()
+metrics.Observe(r.Context(), s.gateSeconds.WithLabelValues(), time.Since(start).Seconds())
+```
+
+Declare them in the manifest, with a prefix that stays the same when the plugin runs under another name:
+
+```go
+"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix("workflows")}},
+```
+
+No metrics of your own? Serve `metrics.Handler()`, and still declare `telemetry.metrics`. You then get [the SDK's metrics](../README.md#the-sdks-metrics).
+
+### Rules
+
+- **Keep labels small:** a reason or a kind, never a user, an entity or a run.
+- **Count as things happen.** The handler only answers what is already counted.
+- **`GaugeFunc`** is the exception, for a level kept elsewhere, such as a queue's depth. Core's every read calls it, so make it quick and hold no lock for long.
+- **Use `metrics.Observe`** for histograms, with the context of the request or event. A slow bucket on a dashboard then opens its trace. Plain `Observe` is for work in no trace, such as a queue's own wait.
+
+`New` and the functions that make metrics panic on what core would drop or rename:
+
+- a plugin name that could be a shared or reserved one, such as `workflow` or `http`
+- a name or label that isn't lower-case words joined by `_`
+- a label named `plugin`
+- a name registered twice
+
+[Metrics and traces](../../../kigumi/docs/plugins/telemetry.md#metrics) has the reserved names and what core drops. Tests with `plugintest` fail on a name your plugin can't serve.
+
+### List them in your README
+
+Give each metric a table row that starts with its name in backticks, and test it:
+
+```go
+func TestMetricsDocumented(t *testing.T) {
+	readme, _ := os.ReadFile("README.md")
+	missing, extra := metrics.Undocumented(newServer("t").metrics, string(readme))
+	if len(missing)+len(extra) > 0 {
+		t.Errorf("README.md: no row for %v; a row but no metric for %v", missing, extra)
+	}
+}
+```

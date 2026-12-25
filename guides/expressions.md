@@ -1,41 +1,79 @@
 # Expressions
 
-What you write in config and catalog files that kigumi works out for you, and in which language. There are two: CEL conditions, which decide, and field templates, which fill text in from an entity. kigumi has no scripting language: no Python or JavaScript runs on the server for you.
+Some config and catalog fields take a small expression. There are two kinds:
+
+- **A condition** decides something, such as whether a rule applies. It is written in [CEL](https://cel.dev): `entity.spec.owner == "dev"`.
+- **A template** fills in text from an entity: `{namespace}/{name}`.
+
+kigumi runs no Python or JavaScript of yours on the server. For more than this, use a workflow.
+
+## Where you can use them
 
 | Where | What it does | Language |
 |---|---|---|
-| permission-rbac `when` on a RoleBinding or a Policy's rule | decides whether the rule applies | [CEL](#conditions-cel) |
-| catalog-validation a ValidationRule's `spec.expression` | decides whether an entity passes the rule | [CEL](#conditions-cel) |
-| catalog-defaults a DefaultRule's `spec.when` | decides whether the rule fills an entity in | [CEL](#conditions-cel) |
-| catalog-defaults a string in a DefaultRule's `spec.set` | the value a field the entity left out gets | [template](#templates) |
-| workflow-dagu `labels` in config, a Workflow's `spec.labels` | the labels a run gets, so its entity can find it | [template](#templates) |
-| a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
-| a selector's `filter`: an entity tab's, page layout's or tone's `match`, a Workflow's entity field, and catalog.v1 `queryEntities` | decides whether an entity the selector's other fields pick is selected | [CEL](#selector-filters) |
-| what a workflow writes, such as a new repository | your tool, such as gomplate or cookiecutter, run by the workflow | [your own](../workflow-dagu/README.md#templates) |
+| A policy or role binding's `when` (permission-rbac) | Decides whether the rule applies | [CEL](#conditions-cel) |
+| A ValidationRule's `spec.expression` (catalog-validation) | Decides whether an entity passes | [CEL](#conditions-cel) |
+| A DefaultRule's `spec.when` (catalog-defaults) | Decides whether the rule fills an entity in | [CEL](#conditions-cel) |
+| A trigger's `when` (workflows) | Decides whether a change starts a run | [CEL](#conditions-cel) |
+| A selector's `filter`, such as in an entity tab's `match` or a Workflow's entity field | Decides whether an entity is selected | [CEL](#selector-filters) |
+| A DefaultRule's `spec.set` | The value of a field that was left out | [Template](#templates) |
+| A Workflow's `spec.labels`, and workflow-dagu's `labels` | The labels of a run, so that its entity can find it | [Template](#templates) |
+| A Workflow's `spec.prefill`, a field's `where` and `params`, and a trigger's `with` | Form fields filled in, or what they offer | [Template](#templates) |
+| What a workflow writes, such as a new repository | Your own tool, such as gomplate or cookiecutter | [Your own](../workflow-dagu/docs/writing-dags.md#templates) |
 
-Which entities something applies to, such as an entity tab's `match` or a Workflow's `spec.targets`, is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), not an expression; [Pickers](pickers.md#the-entity-selector) has examples of them.
+To say which entities something is about, such as in `match` or `targets`, use an [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors). [Pickers](pickers.md#the-entity-selector) has examples.
 
 ## Conditions (CEL)
 
-A `when` is a [CEL](https://cel.dev) expression that returns a bool, such as `ref(resource.spec.owner, "group") in user.groups`, `ownerDepth >= 0` or `activeDuring("kigumi-system/change-freeze")`, true while that [Schedule](../../kigumi/docs/catalog-entities.md#schedule) is. Its variables, its functions, its cost limit and how a missing field behaves are in [Conditions](../permission-rbac/docs/policies.md#conditions-cel) of the policy reference.
+A condition gives true or false:
 
-A ValidationRule's `expression` is CEL too, over the one variable `entity`, true when the entity passes, such as `has(entity.spec.environment)`; see [catalog-validation](../catalog-validation/README.md#expressions). The functions the two share, `ref` and `tier`, are one implementation, [`sdk/go/celx`](../sdk/README.md#celx), so they mean the same in both.
+```
+ref(resource.spec.owner, "group") in user.groups     a policy: the user's group owns it
+activeDuring("kigumi-system/change-freeze")          a policy: during a Schedule
+has(entity.spec.environment)                         a validation rule
+```
+
+The [functions](#functions) are the same everywhere, except that DefaultRules don't have `tier` and `within`. The variables depend on where you write it:
+
+| Where | Variables, and what happens on an error |
+|---|---|
+| Policies | [Conditions](../permission-rbac/docs/conditions.md). They also have `activeDuring`. |
+| Validation rules | `entity`. See [catalog-validation](../catalog-validation/README.md#expressions). |
+| Default rules | `entity`. See [catalog-defaults](../catalog-defaults/README.md#conditions). |
+| Triggers | `trigger` and `entity`. See [Triggers](../workflows/docs/triggers.md#choose-which-changes-count). |
+| Selector filters | `entity` and `user`. See [below](#selector-filters). |
+
+An expression that costs too much to run fails.
 
 ### Functions
 
-Every CEL expression kigumi takes, a policy's `when` or a ValidationRule's `expression`, has the same functions: CEL's [standard ones](https://github.com/google/cel-spec/blob/master/doc/langdef.md#list-of-standard-definitions), its [strings extension](https://pkg.go.dev/cel.dev/cel-go/ext#Strings) and kigumi's `ref` and `tier`, one implementation for every plugin ([`sdk/go/celx`](../sdk/README.md#celx)). The examples below are true of a component `payments-prod`, in namespace `default`, owned by `dev`, tagged `go` and `pci`, labelled `cost-center: cc-42` and in the Environment `prod`, a production one; a test runs each.
+These are CEL's [standard functions](https://github.com/google/cel-spec/blob/master/doc/langdef.md#list-of-standard-definitions), its [string functions](https://pkg.go.dev/cel.dev/cel-go/ext#Strings), and kigumi's own `ref`, `tier` and `within`.
+
+Every example is true of this component:
+
+```yaml
+kind: Component
+metadata:
+  name: payments-prod
+  namespace: default
+  labels: {cost-center: cc-42}
+  tags: [go, pci]
+spec:
+  owner: dev
+  environment: prod      # an Environment of tier production
+```
 
 <!-- functions: each example is run by go test in sdk/go/celx -->
 | Function | Gives | Example |
 |---|---|---|
-| `has(x.f)` | whether a field is there; reading one that is not is an error | `has(entity.spec.environment)` |
+| `has(x.f)` | whether a field is there. Reading one that isn't is an error | `has(entity.spec.environment)` |
 | `x.?f.orValue(d)` | a field, or `d` when it is not there | `entity.spec.?lifecycle.orValue("none") == "none"` |
 | `in` | whether a list has a value, or a map a key | `"pci" in entity.metadata.tags && "cost-center" in entity.metadata.labels` |
 | `size(x)` | the length of a string, list or map | `size(entity.metadata.name) <= 63` |
 | `startsWith(s)` | whether a string starts with `s` | `entity.metadata.name.startsWith("payments-")` |
 | `endsWith(s)` | whether a string ends with `s` | `entity.metadata.name.endsWith("-prod")` |
 | `contains(s)` | whether a string has `s` in it | `entity.spec.owner.contains("dev")` |
-| `matches(re)` | whether a string matches an [RE2](https://github.com/google/re2/wiki/Syntax) regular expression anywhere; anchor it with `^` and `$` for all of it | `entity.metadata.name.matches("^[a-z][a-z0-9-]*-prod$")` |
+| `matches(re)` | whether a string has a match of an [RE2](https://github.com/google/re2/wiki/Syntax) regular expression. Use `^` and `$` to match all of it | `entity.metadata.name.matches("^[a-z][a-z0-9-]*-prod$")` |
 | `exists(v, p)`, `all(v, p)`, `exists_one(v, p)` | whether `p` holds for some, every or exactly one item of a list, or key of a map | `entity.metadata.tags.all(t, t.matches("^[a-z]+$"))` |
 | `filter(v, p)`, `map(v, f)` | the items for which `p` holds; each item made into `f` | `entity.metadata.tags.filter(t, t != "go").map(t, t.upperAscii()) == ["PCI"]` |
 | `lowerAscii()`, `upperAscii()` | a string in lower or upper case | `entity.kind.lowerAscii() == "component"` |
@@ -46,19 +84,21 @@ Every CEL expression kigumi takes, a policy's `when` or a ValidationRule's `expr
 | `format(list)` | a string with `%s`, `%d` and the like filled in, in order | `"%s/%s".format([entity.metadata.namespace, entity.metadata.name]) == "default/payments-prod"` |
 | `strings.quote(s)`, `reverse()` | a string quoted as CEL writes it; a string backwards | `size(strings.quote("prod")) == 6 && "prod".reverse() == "dorp"` |
 | `int(x)`, `string(x)`, `double(x)` | a value converted | `int("42") + 1 == 43` |
-| `timestamp(s)`, `duration(s)` | a time, from RFC 3339; a length of time, such as `"90m"`; compare and add them | `timestamp("2027-01-01T00:00:00Z") + duration("24h") == timestamp("2027-01-02T00:00:00Z")` |
-| `ref(s, defaultKind)` | an entity ref as catalog.v1 writes it in full: a ref without a kind takes `defaultKind`, without a namespace `default` | `ref(entity.spec.owner, "group") == "group:default/dev"` |
-| `tier(e)`, `tier(s)` | an entity's tier, `production`, `staging`, `testing`, `development` or `other`: an Environment's own, else that of the Environment its `spec.environment` names, else `""`; or that of the Environment a ref names | `tier(entity) == "production" && tier("prod") == "production"` |
-| `within(e, s)`, `within(r, s)` | whether an entity, or the entity a ref names, is inside the entity `s` names at any depth: what its `partOf` and `childOf` relations reach (`domain`, `system`, `subdomainOf`, `subsystemOf`, `subcomponentOf`, a group's `parent`), followed to the top; not itself. Refs name their kind; for a boundary rule, ask it of what an entity depends on | `within(entity, "domain:commerce") && !within("system:billing", "domain:other")` |
+| `timestamp(s)`, `duration(s)` | a time, as in RFC 3339; a length of time, such as `"90m"`. You can compare and add them | `timestamp("2027-01-01T00:00:00Z") + duration("24h") == timestamp("2027-01-02T00:00:00Z")` |
+| `ref(s, defaultKind)` | a ref [in full](#ref-tier-and-within) | `ref(entity.spec.owner, "group") == "group:default/dev"` |
+| `tier(e)`, `tier(s)` | the [tier](#ref-tier-and-within) of an entity, or of the Environment a ref names | `tier(entity) == "production" && tier("prod") == "production"` |
+| `within(e, s)`, `within(r, s)` | whether an entity, or the one a ref names, is [inside](#ref-tier-and-within) the entity `s` names, at any depth | `within(entity, "domain:commerce") && !within("system:billing", "domain:other")` |
 <!-- /functions -->
 
-Each plugin adds its own: permission-rbac `activeDuring` and the variables of [its conditions](../permission-rbac/docs/policies.md#conditions-cel), catalog-validation the variable `entity` ([rules](../catalog-validation/README.md#expressions)).
+### `ref`, `tier` and `within`
+
+- **`ref(s, defaultKind)`** writes a ref in full, so that you can compare it. `dev` becomes `group:default/dev`. A missing kind becomes `defaultKind`, and a missing namespace becomes `default`.
+- **`tier`** is `production`, `staging`, `testing`, `development` or `other`. An Environment has its own tier. Any other entity has that of the Environment in its `spec.environment`, or `""` without one.
+- **`within`** follows what an entity is part of, up to the top: `domain`, `system`, `subdomainOf`, `subsystemOf`, `subcomponentOf`, and a group's `parent`. An entity isn't inside itself. Write refs with their kind. For a boundary rule, ask it of what an entity depends on.
 
 ### Selector filters
 
-An [entity selector](pickers.md#the-entity-selector) may have a `filter`, a CEL expression for what its other fields cannot say: a field's value compared with another, a count, a test on a list. It must be true of the entity, as well as every other field of the selector. It has the [functions](#functions) above and two variables: `entity`, the entity as catalog.v1 answers it, as the user making the request may see it, so what a closed catalog hides from them is not there, and `user`, `{ref, groups}` of the verified caller, the groups as `my-groups` takes them (`groupDepth` widens them), or `null` for a call without a user or for a guest, so write `user != null && ...` where that matters. Its cost is limited to 10000, as every expression here is.
-
-A filter fails closed. When it errors for an entity, as reading a field the entity does not have does, costs too much or is not a bool, that entity is not selected; the query is still answered, with the entities it did select. One that does not compile, or whose type is not a bool, is refused where the selector is read: `bad_selector` for catalog.v1, and a problem with the Workflow, the layout or the extension. A filter may be in an entry of `not`. It is part of a selector in a body or a file, never of its query-string form, which a page or a link can write: a `<kigumi-picker>` has no attribute for one.
+When the fields of an [entity selector](pickers.md#the-entity-selector) can't say what you need, add a `filter`. The entity must then match the other fields, and the filter must be true:
 
 <!-- filters: each example is run by go test in sdk/go/entitymatch -->
 | Selects | `filter` |
@@ -66,15 +106,31 @@ A filter fails closed. When it errors for an entity, as reading a field the enti
 | a service in the EU | `entity.spec.type == "service" && entity.spec.region.startsWith("eu-")` |
 | one with a dependency | `entity.relations.exists(r, r.type == "dependsOn")` |
 | one in a production environment | `tier(entity) == "production"` |
-| one whose dependencies all stay in commerce, a boundary | `entity.relations.filter(r, r.type == "dependsOn").all(r, within(r.targetRef, "domain:commerce"))` |
-| one my groups own, whoever the catalog calls them | `user != null && ref(entity.spec.owner, "group") in user.groups` |
+| one whose dependencies are all in the domain commerce | `entity.relations.filter(r, r.type == "dependsOn").all(r, within(r.targetRef, "domain:commerce"))` |
+| one my groups own | `user != null && ref(entity.spec.owner, "group") in user.groups` |
 <!-- /filters -->
 
-Where a plugin cannot show the user's view of an entity, it refuses a selector that has a filter: catalog-validation's ValidationRule `match` (its `expression` is the place for CEL), catalog-defaults' DefaultRule `match` (its `when` is), the entity tabs of docs, catalog-api-docs and calendar, and workflows' own `match`es, and workflow-dagu's `match`. Each says so in its README.
+It has two variables:
+
+- **`entity`** is the entity as the user can see it. What a closed catalog hides from them isn't there.
+- **`user`** is `{ref, groups}`. It is `null` for guests, and when there is no user, so write `user != null && ...`. The groups are those of `my-groups`, and `groupDepth` adds their parents.
+
+**A filter fails closed.** An entity isn't selected when the filter fails on it, such as by reading a field it doesn't have. The other entities still are. The cost of a filter is limited to 10000.
+
+**A filter that can't work is refused.** This is one that doesn't compile, or doesn't give true or false. The catalog answers `bad_selector`. In a Workflow, layout or extension, it shows as a problem.
+
+You can also use a filter inside `not`. You can't use one in a URL, so `<kigumi-picker>` has no attribute for it.
+
+**Some places refuse filters,** because they can't tell what the user sees:
+
+- `match` of a ValidationRule. Use its `expression`.
+- `match` of a DefaultRule. Use its `when`.
+- The entity tabs of docs, catalog-api-docs and calendar.
+- `match` in the config of workflows and workflow-dagu.
 
 ## Templates
 
-A template is text with fields in braces, filled in from a catalog entity: `{name}`, `{namespace}/{name}`, `svc-{spec.type}`.
+A template is text with fields in braces: `{name}`, `{namespace}/{name}`, `svc-{spec.type}`.
 
 <!-- fields: made by go test -update in sdk/go/entitytemplate -->
 | Field | Value |
@@ -82,42 +138,92 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{name}` | the entity's name |
 | `{namespace}` | its namespace, `default` when it has none |
 | `{kind}` | its kind, lowercase, such as `component` |
-| `{spec.<path>}` | a string in its spec, with dots into nested maps: `spec.type`, `spec.profile.email` |
+| `{spec.<path>}` | text in its spec, with dots to go deeper: `spec.type`, `spec.profile.email` |
 | `{labels.<key>}` | a label's value |
 | `{annotations.<key>}` | an annotation's value, such as `annotations.kigumi/created-by` |
-| `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
-| `{trigger.<field>}` | what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest, tag, image, workflowRun or a delivery event's type, such as service.deployed; `trigger.number`, a pull request's; `trigger.actor`, the git host's login; for a delivery event, `trigger.entity`, the entity it is about, `trigger.outcome`, `trigger.name`, `trigger.environment`, `trigger.artifactId`, `trigger.url` |
-| `{entities.<field>.<field above>}` | a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover |
+| `{values.<field>}` | what a form has in a field |
+| `{trigger.<field>}` | what a Workflow's trigger tells its run, such as [`trigger.sha`](#trigger-fields) |
+| `{entities.<field>.<field above>}` | a field above, of the entity picked in a form's field: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team` |
 <!-- /fields -->
 
-A field may be followed by pipes, each after a `|`, that change its value in turn, left to right: `{values.SERVICE|name}` is `receipts` of `component:default/receipts`, `{values.SERVICE|name|slug}` a name Kubernetes takes, `{values.TEAM|name|snakecase|uppercase}` an environment variable's name. `name`, `namespace` and `kind` take a part of the entity ref the value is; a short ref (`dev`, `team-a/payments`) has its parts too, but no kind.
+`values`, `entities` and `trigger` work only in some places:
+
+| Field | Where |
+|---|---|
+| `values` | Workflow and workflow-dagu labels, and a Workflow field's `where` |
+| `entities` | The same places. The field must take one entity, and not `discover`. |
+| `trigger` | A trigger's `with` |
+
+`{entities.SERVICE.spec.system}` reads the entity picked in `SERVICE`, as the person sees it. It never reads on from there to another entity. See [Fields that depend on others](workflow-fields.md#fields-that-depend-on-others).
+
+### Trigger fields
+
+| Field | Is |
+|---|---|
+| `trigger.event` | `push`, `pullRequest`, `tag`, `image`, `workflowRun`, or the type of a delivery event, such as `service.deployed` |
+| `trigger.repository` | The Repository's ref |
+| `trigger.ref` | The branch or tag |
+| `trigger.sha`, `trigger.before` | The commit, and the one before the push |
+| `trigger.number` | The pull request's number |
+| `trigger.actor` | Who did it: their login on the git host |
+
+Delivery events, images and other Workflows have [their own fields](../workflows/docs/triggers.md#what-a-run-is-told), such as `trigger.entity` and `trigger.environment`.
+
+### Pipes
+
+A pipe changes the value. You can use several, from left to right:
+
+| Template | Gives |
+|---|---|
+| `{values.SERVICE\|name}` | `receipts` from `component:default/receipts` |
+| `{values.SERVICE\|name\|slug}` | A name that Kubernetes takes |
+| `{values.TEAM\|name\|snakecase\|uppercase}` | A name for an environment variable |
 
 <!-- pipes: made by go test -update in sdk/go/entitytemplate -->
 | Pipe | Value |
 |---|---|
-| `\|name` | the name of the entity ref the value is: `receipts` of `component:default/receipts` |
+| `\|name` | the name in an entity ref: `receipts` of `component:default/receipts` |
 | `\|namespace` | its namespace, `default` when it has none |
-| `\|kind` | its kind, lowercase; no value when the ref has none, such as `dev` |
+| `\|kind` | its kind, lowercase, and no value when the ref has none, such as `dev` |
 | `\|trim` | the value without spaces at either end |
 | `\|lowercase` | the value in lowercase |
 | `\|uppercase` | the value in uppercase |
-| `\|titlecase` | words split at `-`, `_`, `.` and spaces, each with a capital first letter, joined by one space: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway` |
-| `\|snakecase` | lowercase, every run of characters other than `a-z` and `0-9` one `_`, none at either end: `payments-api` is `payments_api`, and `{x\|snakecase\|uppercase}` is `PAYMENTS_API` |
-| `\|slug` | lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2` |
-| `\|first:<n>` | the first n characters, all of a shorter value: `{x\|first:3}` of `payments` is `pay`; n is 1 to 1000 |
-| `\|last:<n>` | the last n characters: `{x\|last:4}` of `payments` is `ents`, and `{x\|first:5\|last:3}` is `yme`, the letters 3 to 5 |
-| `\|before:<text>` | what comes before the first text in the value, no value when it has none: `{x\|before:@}` of `alice@corp.com` is `alice`; text is 1 to 64 characters, with no `{`, `}` or `\|` |
-| `\|after:<text>` | what comes after the first text in the value, no value when it has none: `{x\|after:@}` of `alice@corp.com` is `corp.com`, `{x\|after:/}` of `org/repo` is `repo` |
-| `\|beforelast:<text>` | what comes before the last text in the value, no value when it has none: `{x\|beforelast:/}` of `org/sub/repo` is `org/sub` |
-| `\|afterlast:<text>` | what comes after the last text in the value, no value when it has none: `{x\|afterlast:/}` of `org/sub/repo` is `repo`, `{x\|afterlast:.}` of `report.tar.gz` is `gz` |
+| `\|titlecase` | words, split at `-`, `_`, `.` and spaces, each with a capital first letter: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway` |
+| `\|snakecase` | lowercase, with `_` in place of anything but letters and digits, and none at either end: `payments-api` is `payments_api` |
+| `\|slug` | the same with `-`, at most 63 characters, as names in Kubernetes: `Payments API v2` is `payments-api-v2` |
+| `\|first:<n>` | the first n characters: `{x\|first:3}` of `payments` is `pay` |
+| `\|last:<n>` | the last n characters: `{x\|last:4}` of `payments` is `ents` |
+| `\|before:<text>` | what is before the first `<text>`, and no value when it isn't there: `{x\|before:@}` of `alice@corp.com` is `alice` |
+| `\|after:<text>` | what is after the first: `{x\|after:@}` of `alice@corp.com` is `corp.com` |
+| `\|beforelast:<text>` | what is before the last: `{x\|beforelast:/}` of `org/sub/repo` is `org/sub` |
+| `\|afterlast:<text>` | what is after the last: `{x\|afterlast:.}` of `report.tar.gz` is `gz` |
 <!-- /pipes -->
 
-- A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.
-- `spec.<path>` reads a string only; a number, list or map is no value.
-- `entities.<field>.…` reads the entity a form's entity field holds, one hop and as the person sees it: `{entities.SERVICE.spec.system}`. It is offered where `values` are and the plugin reads those entities: a Workflow field's `where` ([Pickers](pickers.md#fields-that-depend-on-others)) and workflow-dagu's labels. The field must take one entity and not discover; an entity they may not read, or a field it lacks, is no value.
-- `name`, `namespace` and `kind` are no value when the value is anything but one ref: an empty value, a multiple field's refs, or text that is not a ref. A pipe that leaves no value, such as `slug` of `--`, leaves the template without one.
-- Pipes take no argument but the count of `first` and `last` and the literal text of `before`, `after`, `beforelast` and `afterlast`, and read nothing but the value. `before` and `after` cut at the first match, `beforelast` and `afterlast` at the last; together they reach one in between: `{x|beforelast:/|afterlast:/}` of `org/sub/repo` is `sub`. There are no defaults, replacements, lists (join, split), conditions or lookups: what needs them belongs in [CEL](#conditions-cel) or in the engine's own tools, which have the run's values (`KIGUMI_VALUES`).
-- A field that is not one of these, a `{` without its `}` and a `}` without its `{` are errors, as is a template longer than 1000 characters. There is no escape: a template cannot hold a literal brace.
-- Dagu lowercases label values, and takes only letters, digits, `_`, `.`, `/` and `-`: a label whose value has anything else is an error.
+- **`<n>`** is 1 to 1000. **`<text>`** is 1 to 64 characters, without `{`, `}` or `|`.
+- **`before` and `after`** cut at the first match, and `beforelast` and `afterlast` at the last. For the part in between, use two: `{x|beforelast:/|afterlast:/}` of `org/sub/repo` is `sub`.
+- **`name`, `namespace` and `kind`** need the value to be one ref. A short one, such as `dev` or `team-a/payments`, works too, but has no kind.
 
-Plugins written in Go use the same templates through [`sdk/go/entitytemplate`](../sdk/README.md#entitytemplate).
+There are no defaults, conditions, lists or lookups. For those, use [CEL](#conditions-cel), or your engine's own tools with the run's values (`KIGUMI_VALUES`).
+
+### When a field has no value
+
+The whole template then has no value. A run leaves such a label out, and a form leaves the field for the user to fill in.
+
+These count as no value:
+
+- a field that isn't there, or is empty
+- a number, list or map: `spec.<path>` reads only text
+- an entity the person can't read
+- a pipe that leaves nothing, such as `slug` of `--`
+- `name`, `namespace` or `kind` of something that isn't one ref, such as several values
+
+### What isn't allowed
+
+- An unknown field or pipe
+- A `{` or `}` without the other. A template can't contain a brace as text.
+- More than 1000 characters
+- For a label in Dagu, anything but letters, digits, `_`, `.`, `/` and `-`. Dagu makes labels lowercase.
+
+## In your own plugin
+
+In Go, use [`celx`](../sdk/docs/catalog.md#celx) for conditions and [`entitytemplate`](../sdk/docs/catalog.md#entitytemplate) for templates.

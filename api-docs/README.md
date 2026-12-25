@@ -7,7 +7,7 @@ Interactive docs for kigumi's own APIs, at `/api-docs`. Developers find every AP
 - **Core, plugin and capability APIs** in one list, rendered with [Scalar](https://scalar.com).
 - **Try it out** with your own session, so a request does exactly what you're allowed to do.
 - **Zero setup:** a plugin that publishes an OpenAPI document shows up on its own.
-- **Per-user:** people see only the plugins they may use.
+- **Per-user:** people see only the plugins they can use.
 - Self-contained: nothing loads from other sites. Follows your branding and theme.
 
 ## Quick start

@@ -14,7 +14,10 @@ import (
 
 const pickersGuide = "../guides/pickers.md"
 
-// guideBlock is a fenced example of guides/pickers.md that has this module's
+// guidePages are the pages of the pickers guide, sdk/go/internal/guide's Pages.
+var guidePages = []string{pickersGuide, "../guides/workflow-fields.md", "../guides/writing-pickers.md"}
+
+// guideBlock is a fenced example of the pickers guide that has this module's
 // marker. It is the few lines sdk/go/internal/guide has, which this module
 // cannot import: a yaml, json, html, js or go block is preceded by a line
 // <!-- test: <directory> [<what>] -->, and the tests of the directory read it.
@@ -25,7 +28,16 @@ type guideBlock struct {
 
 func guideBlocks(t *testing.T, dir string) []guideBlock {
 	t.Helper()
-	b, err := os.ReadFile(pickersGuide)
+	var out []guideBlock
+	for _, page := range guidePages {
+		out = append(out, pageBlocks(t, page, dir)...)
+	}
+	return out
+}
+
+func pageBlocks(t *testing.T, page, dir string) []guideBlock {
+	t.Helper()
+	b, err := os.ReadFile(page)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +200,7 @@ func TestGuidePickerHTML(t *testing.T) {
 	}
 }
 
-// The attributes table of the guide is the element's ATTRS, as the one of
-// docs/plugin-pages.md is.
+// The attributes table of the guide is the element's ATTRS.
 func TestGuideAttributesTable(t *testing.T) {
 	b, err := os.ReadFile(pickersGuide)
 	if err != nil {

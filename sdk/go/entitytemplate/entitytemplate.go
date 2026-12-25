@@ -50,12 +50,12 @@ var Fields = []Field{
 	{Name: "name", Means: "the entity's name"},
 	{Name: "namespace", Means: "its namespace, `default` when it has none"},
 	{Name: "kind", Means: "its kind, lowercase, such as `component`"},
-	{Name: "spec.<path>", Means: "a string in its spec, with dots into nested maps: `spec.type`, `spec.profile.email`", group: "spec"},
+	{Name: "spec.<path>", Means: "text in its spec, with dots to go deeper: `spec.type`, `spec.profile.email`", group: "spec"},
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
-	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
-	{Name: "trigger.<field>", Means: "what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest, tag, image, workflowRun or a delivery event's type, such as service.deployed; `trigger.number`, a pull request's; `trigger.actor`, the git host's login; for a delivery event, `trigger.entity`, the entity it is about, `trigger.outcome`, `trigger.name`, `trigger.environment`, `trigger.artifactId`, `trigger.url`", group: Trigger},
-	{Name: "entities.<field>.<field above>", Means: "a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover", group: Entities},
+	{Name: "values.<field>", Means: "what a form has in a field", group: Values},
+	{Name: "trigger.<field>", Means: "what a Workflow's trigger tells its run, such as [`trigger.sha`](#trigger-fields)", group: Trigger},
+	{Name: "entities.<field>.<field above>", Means: "a field above, of the entity picked in a form's field: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`", group: Entities},
 }
 
 // Pipe is what may follow a field after "|": it changes the value, and
@@ -77,21 +77,21 @@ type arg struct {
 // but the value, and takes no argument but a count or a literal text:
 // templates are not a language.
 var Pipes = []Pipe{
-	{"name", "", "the name of the entity ref the value is: `receipts` of `component:default/receipts`", ref("name")},
+	{"name", "", "the name in an entity ref: `receipts` of `component:default/receipts`", ref("name")},
 	{"namespace", "", "its namespace, `default` when it has none", ref("namespace")},
-	{"kind", "", "its kind, lowercase; no value when the ref has none, such as `dev`", ref("kind")},
+	{"kind", "", "its kind, lowercase, and no value when the ref has none, such as `dev`", ref("kind")},
 	{"trim", "", "the value without spaces at either end", plain(strings.TrimSpace)},
 	{"lowercase", "", "the value in lowercase", plain(strings.ToLower)},
 	{"uppercase", "", "the value in uppercase", plain(strings.ToUpper)},
-	{"titlecase", "", "words split at `-`, `_`, `.` and spaces, each with a capital first letter, joined by one space: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway`", plain(titleCase)},
-	{"snakecase", "", "lowercase, every run of characters other than `a-z` and `0-9` one `_`, none at either end: `payments-api` is `payments_api`, and `{x|snakecase|uppercase}` is `PAYMENTS_API`", plain(snakeCase)},
-	{"slug", "", "lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2`", plain(slug)},
-	{"first", "<n>", "the first n characters, all of a shorter value: `{x|first:3}` of `payments` is `pay`; n is 1 to 1000", first},
-	{"last", "<n>", "the last n characters: `{x|last:4}` of `payments` is `ents`, and `{x|first:5|last:3}` is `yme`, the letters 3 to 5", last},
-	{"before", "<text>", "what comes before the first text in the value, no value when it has none: `{x|before:@}` of `alice@corp.com` is `alice`; text is 1 to 64 characters, with no `{`, `}` or `|`", before},
-	{"after", "<text>", "what comes after the first text in the value, no value when it has none: `{x|after:@}` of `alice@corp.com` is `corp.com`, `{x|after:/}` of `org/repo` is `repo`", after},
-	{"beforelast", "<text>", "what comes before the last text in the value, no value when it has none: `{x|beforelast:/}` of `org/sub/repo` is `org/sub`", beforeLast},
-	{"afterlast", "<text>", "what comes after the last text in the value, no value when it has none: `{x|afterlast:/}` of `org/sub/repo` is `repo`, `{x|afterlast:.}` of `report.tar.gz` is `gz`", afterLast},
+	{"titlecase", "", "words, split at `-`, `_`, `.` and spaces, each with a capital first letter: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway`", plain(titleCase)},
+	{"snakecase", "", "lowercase, with `_` in place of anything but letters and digits, and none at either end: `payments-api` is `payments_api`", plain(snakeCase)},
+	{"slug", "", "the same with `-`, at most 63 characters, as names in Kubernetes: `Payments API v2` is `payments-api-v2`", plain(slug)},
+	{"first", "<n>", "the first n characters: `{x|first:3}` of `payments` is `pay`", first},
+	{"last", "<n>", "the last n characters: `{x|last:4}` of `payments` is `ents`", last},
+	{"before", "<text>", "what is before the first `<text>`, and no value when it isn't there: `{x|before:@}` of `alice@corp.com` is `alice`", before},
+	{"after", "<text>", "what is after the first: `{x|after:@}` of `alice@corp.com` is `corp.com`", after},
+	{"beforelast", "<text>", "what is before the last: `{x|beforelast:/}` of `org/sub/repo` is `org/sub`", beforeLast},
+	{"afterlast", "<text>", "what is after the last: `{x|afterlast:.}` of `report.tar.gz` is `gz`", afterLast},
 }
 
 const (

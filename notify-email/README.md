@@ -1,17 +1,6 @@
 # notify-email
 
-kigumi's email channel. With it installed, the [notifications](../notifications/README.md) hub sends notifications by email, over SMTP: to people for what is sent to them by name (opt-in per topic, or on by default with the hub's `personalEmail`), to everyone for required topics such as a leaked API token, and to groups that turn email on, at the group's own address.
-
-## What it does and does not do
-
-- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `email`. The hub decides who gets what, and the address: a person's or group's `profile.email` in the catalog. This plugin only sends.
-- Plain text, never HTML: a notification cannot carry markup or tracking into a mailbox. The subject is the title, after `subjectPrefix` and `Warning:` or `Urgent:` for those severities; the body has the text, a link to kigumi, and why it came (sent to you, or to a group). Control characters are taken out of every header, so a title cannot add headers or recipients.
-- Each email says it is automatic (`Auto-Submitted: auto-generated`), so out-of-office replies stay away. Its `Message-ID` is the delivery's.
-- Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each email as sent, From, To, Subject and text, without sending anything.
-- Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
-- What the mail server refuses for good (a `5xx` to the recipient or the message) is `422`, and the hub does not try it again. Anything else (the server down or busy, a `4xx`, signing in failing) is `503`, and the hub tries again later, with backoff. Past `sendsPerMinute`, `429` with `Retry-After`.
-- TLS by default: `starttls` refuses a server that cannot upgrade, and certificates are checked. Unencrypted mail (`tls: none`) goes only to a server on the same host, and never with a password. The password is read from a file and never logged.
-- Not a mailing list: no HTML, attachments, digests or unsubscribe links. People choose what reaches them under **Notifications → Preferences** in kigumi.
+Sends kigumi's [notifications](../notifications/README.md) by email, over SMTP.
 
 ## Quick start
 
@@ -29,21 +18,66 @@ plugins:
         passwordFile: /run/secrets/smtp-password
 ```
 
+To check that it works, open **Notifications → Deliveries** in kigumi. Each email is there with its status and the mail server's reply.
+
+## Who gets email
+
+The notifications plugin decides this, not this one. It sends:
+
+- **To a person,** what is sent to them by name. They opt in per topic, unless `personalEmail` is on for everyone.
+- **To everyone it concerns,** required topics such as a leaked API token.
+- **To a group's own address,** if the group [routes to email](../notifications/docs/routing.md#notification-policies).
+
+Addresses are the `profile.email` of the person or group in the catalog. People choose under **Notifications → Preferences**.
+
+## What an email looks like
+
+- **Subject:** `subjectPrefix`, then `Warning:` or `Urgent:` for those severities, then the title.
+- **Text:** the notification, a link to kigumi, and why the reader got it.
+- **Plain text only.** There is no HTML, tracking or attachment, and there are no digests or unsubscribe links.
+- **Marked as automatic** (`Auto-Submitted: auto-generated`), so out-of-office replies stay away.
+
+A title can't add headers or recipients, because control characters are removed from every header.
+
+## Security
+
+- **TLS by default.** With `starttls`, a mail server that can't upgrade is refused. Certificates are checked.
+- **Without encryption** (`tls: none`), it sends only to a mail server on the same host, and never with a password.
+- **The password** is read from a file, and never logged.
+
+## If an email can't be sent
+
+| What happened | The channel answers | Then |
+|---|---|---|
+| The mail server refuses the recipient or the message for good (`5xx`) | `422` | It has failed. |
+| The mail server is down or busy, answers `4xx`, or refuses the sign-in | `503` | It is tried again later. |
+| More than `sendsPerMinute` | `429` | It is tried again later. |
+| The plugin isn't configured yet | `503` | It is tried again later. |
+
+See [Retries](../notifications/docs/administration.md#retries). A retry after a lost answer isn't sent twice: the plugin remembers what it sent for a week, in `sent.json` in its data directory (mode 0600). The `Message-ID` is the delivery's id.
+
+The health condition `MailServerReachable` turns false when the latest email couldn't be sent.
+
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `from` | — | Who the emails are from, such as `kigumi <kigumi@example.com>`. Required. |
-| `subjectPrefix` | `[kigumi]` | Put before each subject, so people can filter the emails; empty for none. |
-| `smtp` | — | The mail server: `host` (required), `port` (`587`), `tls` (`starttls`, `tls` for TLS from the start as on port 465, or `none`), and `username` with `passwordFile`, a file holding the password. |
-| `timeout` | `30s` | The longest one email may take to hand to the mail server, as a Go duration from `1s` to `5m`. |
-| `sendsPerMinute` | `60` | How many emails it sends a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |
+| `from` | required | The sender, such as `kigumi <kigumi@example.com>`. |
+| `subjectPrefix` | `[kigumi]` | Put before each subject, so people can filter. Empty for none. |
+| `smtp` | required | The mail server: `host`, `port`, `tls`, `username` and `passwordFile`. See below. |
+| `timeout` | `30s` | How long one email may take, `1s` to `5m`. |
+| `sendsPerMinute` | `60` | Emails a minute, 1 to 6000. It can send that many at once. |
 
-Until it is configured, deliveries are `503` and the hub keeps them for later.
+In `smtp`:
+
+- **`host`** is required.
+- **`port`** is `587` by default.
+- **`tls`** is `starttls` by default. Use `tls` for TLS from the start, as on port 465, or `none`.
+- **`username`** and **`passwordFile`** go together. The file holds the password.
 
 ## Metrics
 
-The plugin serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) at `GET /_kigumi/metrics`, and no metrics of its own. Among them, as every notify-channel.v1 channel does, `notify_channel_deliveries_total` counts each delivery by result (`sent`, `duplicate`, `rate_limited`, `retry`, `rejected`) and `notify_channel_send_duration_seconds` how long sending to the mail server takes.
+The plugin has no metrics of its own, only [the SDK's](../sdk/README.md#the-sdks-metrics). Two of them are about its emails: `notify_channel_deliveries_total` counts them by result (`sent`, `duplicate`, `rate_limited`, `retry`, `rejected`), and `notify_channel_send_duration_seconds` is how long the mail server takes.
 
 ## Development
 

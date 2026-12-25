@@ -1,14 +1,14 @@
 # diagram-d2
 
-Draws [D2](https://d2lang.com) diagrams for kigumi. With it installed, a ```` ```d2 ```` block in a [docs](../docs/README.md) page is a diagram, drawn on the server in kigumi's colours, in pages and in the Docs tab on entities.
+Draws [D2](https://d2lang.com) diagrams in your [docs](../docs/README.md). A ```` ```d2 ```` block becomes a diagram, on pages and in the Docs tab of entities.
 
 ## Features
 
-- Provides `diagram.v1`: any plugin that shows diagrams can ask it for one, as SVG.
-- kigumi's look: the kit's colours, Inter, rounded cards with a soft shadow, as in the catalog's relation graph; drawn once for light pages and once for dark ones. A diagram that sets its own `theme-id` or `theme-overrides` keeps them.
-- Both of D2's layouts that run in-process: dagre (the default) and ELK, chosen in the diagram with `vars: {d2-config: {layout-engine: elk}}`.
-- One program: D2 is a Go library, so there is nothing else to install (no Java, Node or browser).
-- Safe with untrusted diagrams: each is drawn by a child process of its own with only `GOMEMLIMIT` in its environment, killed after `timeout`; imports (`...@file`) find nothing, so a diagram cannot read the host's files; at most half the CPUs draw at once. The SVG has no scripts; the docs plugin shows it as an image.
+- **kigumi's look:** its colours, font and rounded cards, for the light and the dark theme. A diagram with its own `theme-id` or `theme-overrides` keeps them.
+- **Two layouts:** dagre, which is the default, and ELK. Choose ELK in the diagram with `vars: {d2-config: {layout-engine: elk}}`.
+- **Nothing else to install:** no Java, Node or browser.
+- **Safe with diagrams from anyone:** see [Security](#security).
+- **For other plugins too:** it provides `diagram.v1`, so any plugin can ask it for a drawing, as SVG.
 
 ## Quick start
 
@@ -30,15 +30,25 @@ api -> db: writes
 
 ## Configuration
 
+You don't need any.
+
 | Key | Default | Description |
 |---|---|---|
-| `timeout` | `15s` | The longest one diagram may take to draw, as a Go duration from `1s` to `5m`. A diagram that takes longer is not drawn, and its page says so |
+| `timeout` | `15s` | The longest one diagram can take to draw, from `1s` to `5m`. After that it isn't drawn, and its page shows why |
 
-No configuration is needed.
+## Security
 
-## How it draws
+Each diagram is drawn by a process of its own, so a bad one can't harm the plugin:
 
-`diagram-d2 --render` reads a render request (`{"language", "source", "theme"}`) on stdin and writes the SVG to stdout, exiting 3 with the reason on stderr when the source cannot be drawn. The server runs it once per diagram; the docs plugin keeps what it draws, so a page's diagrams are drawn once per theme until they change.
+- It is stopped after `timeout`.
+- It can't read files of the host: imports (`...@file`) find nothing.
+- Its environment has only `GOMEMLIMIT`.
+- At most half the CPUs draw at the same time.
+- The SVG has no scripts, and the docs plugin shows it as an image.
+
+To draw one by hand, run `diagram-d2 --render`. It reads `{"language", "source", "theme"}` on stdin, and writes the SVG to stdout. When the source has a mistake, it exits with 3 and the reason on stderr.
+
+The docs plugin keeps the drawings, so a diagram is drawn once for each theme until it changes.
 
 ## Metrics
 
@@ -46,10 +56,21 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `diagram_d2_renders_total` | counter | `result` (`success`, `bad_source`, `timeout`, `too_large`, `failed`, `busy`) | Diagrams asked to be drawn: `timeout` was killed at `timeout`, `too_large` was over the SVG limit, `failed` crashed, `busy` waited for a slot until its deadline and was not drawn |
-| `diagram_d2_render_duration_seconds` | histogram | `result` | How long drawing a diagram takes, in its own process; `busy` is not timed |
+| `diagram_d2_renders_total` | counter | `result` | Diagrams asked for, by [result](#results) |
+| `diagram_d2_render_duration_seconds` | histogram | `result` | How long drawing a diagram takes, in its own process. `busy` isn't timed |
 | `diagram_d2_render_slots` | gauge | | Diagrams that can be drawn at once: half the CPUs, at least one |
-| `diagram_d2_render_slots_busy` | gauge | | Diagrams being drawn now; at `render_slots` for long, more ask than can be drawn |
+| `diagram_d2_render_slots_busy` | gauge | | Diagrams being drawn now. When this stays at `diagram_d2_render_slots`, more are asked for than can be drawn |
+
+### Results
+
+| `result` | When |
+|---|---|
+| `success` | It was drawn. |
+| `bad_source` | The diagram has a mistake. |
+| `timeout` | It took longer than `timeout`. |
+| `too_large` | The SVG was too big. |
+| `failed` | The drawing process crashed. |
+| `busy` | It waited too long for its turn, and wasn't drawn. |
 
 ## Development
 

@@ -13,11 +13,11 @@ CI, git host, deploy tool ──▶ event-intake ──▶ a Workflow's trigger 
 | Take a tool's own webhook | An [IncomingWebhook](#from-a-tools-own-webhook) |
 | Start a workflow on an event | A Workflow's [event trigger](#start-a-workflow) |
 | Call another tool on an event | An [EventSubscription](../notify-webhook/README.md#event-subscriptions) and an OutgoingWebhook |
-| Start a workflow on a push or pull request | A [repository trigger](../workflows/README.md#triggers), not an event |
+| Start a workflow on a push or pull request | A [repository trigger](../workflows/docs/triggers.md), not an event |
 
 ## From a CI job
 
-The job sends a [CDEvent](https://cdevents.dev) as a service account of the team. In GitHub Actions the job's own OIDC token is exchanged for one, so there is no secret to keep ([CI jobs](../auth-token/README.md)):
+The job sends a [CDEvent](https://cdevents.dev) as a service account of the team. In GitHub Actions the job's own OIDC token is exchanged for one, so there is no secret to keep ([CI jobs](../auth-token/docs/ci-tokens.md)):
 
 ```yaml
 permissions: {id-token: write, contents: read}
@@ -169,7 +169,7 @@ spec:
       when: ownerDepth >= 0              # what its own group owns
 ```
 
-All the fields and reasons are in [Event triggers](../workflows/README.md#event-triggers). The demo has the whole chain: see **Verify a deploy** in its [README](../examples/demo/README.md).
+All the fields and reasons are in [Event triggers](../workflows/docs/triggers.md#event-triggers). The demo has the whole chain: see **Verify a deploy** in its [README](../examples/demo/README.md).
 
 ## When nothing happens
 

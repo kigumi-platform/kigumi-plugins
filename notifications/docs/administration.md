@@ -1,22 +1,33 @@
 # Administration
 
-**Notifications** in the admin section of the user menu has everyone's: every delivery, every group's routing and every silence. It uses the same pages as people's own, under `/notifications/admin/`, so administrators keep their own notifications apart from everyone's. **Your own notifications** links back.
+**Notifications** in the admin section of the user menu has everyone's deliveries, group routing and silences. These pages are apart from your own, under `/notifications/admin/`. You can't read anyone's inbox.
+
+| You want to | Read |
+|---|---|
+| Let others see or manage these pages | [Permissions](#permissions) |
+| Find out why someone got no email | [Deliveries](#deliveries) |
+| Stop notifications during an incident | [Silences](#silences) |
+| Hear when a plugin has a problem | [Platform health](#platform-health) |
+| Find who sent or silenced something | [Audit](#audit) |
 
 ## Permissions
 
-With a permission plugin, such as [permission-rbac](../../permission-rbac), each page has a read and a manage permission; manage includes read. Without one, members manage their own groups and nobody has these pages.
-
-| Permission | For | Allows |
+| Permission | For | Lets you |
 |---|---|---|
-| `notifications.groups.manage` | Members | Their own groups: silence for them, see what went to them |
-| `notifications.admin.deliveries.read` | Helpdesk, auditors | Every delivery, and the message each sent |
-| `notifications.admin.deliveries.manage` | Administrators | Try anyone's failed delivery again |
-| `notifications.admin.silences.read` | Helpdesk, auditors | Everyone's silences |
-| `notifications.admin.silences.manage` | Administrators | Silence for everyone, any group or any person, and end anyone's silence |
+| `notifications.groups.manage` | Members | Silence for your own groups, and see what was sent to them |
+| `notifications.admin.deliveries.read` | Helpdesk, auditors | See every delivery, and its message |
+| `notifications.admin.deliveries.manage` | Administrators | Also try anyone's failed delivery again |
+| `notifications.admin.silences.read` | Helpdesk, auditors | See everyone's silences |
+| `notifications.admin.silences.manage` | Administrators | Also silence for everyone, any group or any person, and end any silence |
 
-The menu item shows to holders of any of the `admin` permissions, and each tab to holders of its read or manage permission; Group routing to holders of either read. A reader sees the pages without Try again or New silence. No permission changes a group's routing: that is a change to its NotificationPolicy in the catalog, under the catalog's own review.
+- **Manage includes read.**
+- **You see a tab** if you have its read or manage permission. **Group routing** shows with either read permission.
+- **No permission changes a group's routing.** That is a change to its NotificationPolicy in the catalog.
+- **Without a permission plugin,** members manage their own groups, and nobody has the administration pages.
 
-The [starter policy](../../permission-rbac/examples/policies/starter.yaml) gives every member `notifications.groups.manage` and admins everything. A helpdesk that looks into what went out without changing anything:
+The [starter policy](../../permission-rbac/examples/policies/starter.yaml) gives everyone `notifications.groups.manage`, and admins everything.
+
+### Example: a helpdesk that can only look
 
 ```yaml
 apiVersion: rbac.kigumi/v1
@@ -37,77 +48,140 @@ spec:
 
 ## Deliveries
 
-Every delivery, newest first, filtered by status and channel. **Everyone's** or **Yours and your teams'**; on everyone's, rows to you are marked **you** and rows to a group you are in **your team**. Details and Try again work as on people's own page ([using](using.md#deliveries)).
+Every delivery, newest first. Filter by status and channel, or switch from **Everyone's** to **Yours and your teams'**. Rows to you are marked **you**, and rows to your groups **your team**. The rest works as on [people's own page](using.md#deliveries).
 
 ## Group routing
 
-Every group's NotificationPolicy you may read in the catalog, each linked to its entity, with what is wrong with it as the channels are now, such as a route to a webhook that is gone or the group may not use, and the defaults of groups without one. Read-only: a policy is changed in the catalog's source ([routing](routing.md#notification-policies)). A policy the hub cannot read at all is left out and logged, and its group has the defaults.
+Every group's NotificationPolicy that you can read in the catalog, with its problems, and the defaults for groups without one. It is read-only: [change a policy in the catalog](routing.md#notification-policies).
+
+A policy that can't be read isn't listed. It is logged, and its group has the defaults.
 
 ## Silences
 
-Everyone's silences, to end any. A new silence is for:
+Everyone's silences. You can end any of them, and make one for:
 
-- **Everyone:** holds back anything, required topics too (logged with a warning). For incidents and drills.
-- **A group:** as its members would silence for it. For a team's maintenance window, on their behalf. Its members are told.
-- **A person:** theirs: it shows on their Silences page, made by you, and they may end it, and they are told. Required topics still reach them. To stop everything to someone, such as an account being closed, silence for everyone with a Recipient matcher.
+| For | Use it for | Good to know |
+|---|---|---|
+| Everyone | Incidents and drills | It holds back required topics too, which is logged as a warning. |
+| A group | A team's maintenance, on their behalf | Its members are told. |
+| A person | Someone who asks for it | They are told, and can end it. Required topics still reach them. |
 
-Ended silences stay listed, marked Ended, for `silenceHistoryDays` (7 by default), for looking back, such as in an incident review; then they are forgotten. The [audit log](#audit) keeps every silence made and ended, for as long as your log pipeline does.
+To stop everything to one person, such as someone who has left, silence for everyone with a Recipient matcher.
+
+Ended silences stay listed for `silenceHistoryDays`, 7 by default, such as for an incident review. The [audit log](#audit) keeps a record of all of them.
 
 ## The delivery record
 
-Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom (with the address), the notification, its status, the tries, the next try, the last error and the channel's last answer. The record keeps the newest `maxDeliveries`, each for `retentionDays` at most.
+Every delivery outside the inbox is recorded, and every inbox copy a silence held back. A record has the channel, the recipient and address, the notification, the status, the tries, the last error and the channel's last answer.
+
+The plugin keeps the newest `maxDeliveries`, for at most `retentionDays`.
 
 ### Retries
 
-A worker hands pending deliveries to their channel in the background, four at a time; sending a notification never waits for it.
+Sending a notification never waits for its deliveries. They go out in the background, four at a time.
 
-| The channel answers | The hub |
+| The channel answers | What happens |
 |---|---|
-| `202` | Marks it sent, with the channel's answer, such as the mail server's reply |
-| `429`, `5xx`, or cannot be reached | Tries again after 30 seconds, then twice as long each time up to an hour, honouring `Retry-After`, up to `deliveryAttempts` tries; then failed |
-| Another `4xx` | Marks it failed at once: it never will be sent, such as an address the mail server refuses |
+| `202` | Sent. The record keeps the channel's answer, such as the mail server's reply. |
+| `408`, `429`, `5xx`, or nothing | Tried again. |
+| Another `4xx` | Failed at once, such as for an address the mail server refuses. |
 
-Each delivery has an id the channel keeps, so a retry after a lost answer is not sent twice.
+The next try comes after 30 seconds, then twice as long each time, up to an hour. A longer `Retry-After` from the channel counts, also up to an hour. After `deliveryAttempts` tries, 8 by default, it has failed.
+
+Each delivery has an id that the channel remembers. A retry after a lost answer is therefore not sent twice.
 
 ### What went out
 
-**Details** asks the channel for the message as it sends it (`notify-channel.v1` `preview`): an email's From, To, Subject and text. A channel without it shows the notification's fields.
+**Details** asks the channel for the message as it sends it. For an email, that is From, To, Subject and text. If a channel can't show its messages, you see the notification's fields.
 
 ## Platform health
 
-The hub can tell people when a plugin or core has a problem, for kigumis without Prometheus and Alertmanager, or as well as them. It reads core's status every 30 seconds:
-
-- **A problem** is a plugin core does not see ready (told as the condition `Healthy`), or a condition `False`, a plugin's own or core's (such as `AuditSinksCurrent`). `Error` conditions and plugins unhealthy or stopped are `danger`; `Warning` conditions and plugins degraded or still starting are `warning`; `Info` conditions are never told.
-- **Told** once a problem lasted `delay` (2 minutes), again every `remindEvery` (4 hours) while it lasts, and once it has been gone for `delay`. A problem that gets worse, such as degraded to unhealthy, is told again at once. A problem shorter than `delay` is never told.
-- **One notification a plugin:** its problems together, with a link to the Status page. Each replaces the plugin's last one in an inbox, so an inbox shows where each plugin stands. Labels `plugin`, `state` (`problem`, `reminder`, `resolved`) and `conditions` let a [silence](#silences) hold back one plugin's, such as during maintenance.
-- **Who:** the routes say. Each sends the problems it matches to its users and groups; groups route on by their NotificationPolicy, such as to the on-call team's webhook.
+The plugin can tell people when kigumi or a plugin has a problem, also without Prometheus and Alertmanager:
 
 ```yaml
 platformHealth:
   routes:
-    - to: [group:default/platform]            # everything, as severe as warning
+    - to: [group:default/platform]            # everything
     - plugins: [core, audit*]                 # the audit trail
       to: [group:default/security]
-    - conditions: [Healthy]                   # plugins down
+    - conditions: [Healthy]                   # plugins that are down
       minSeverity: danger
       to: [group:default/on-call]
   delay: 2m
   remindEvery: 4h
 ```
 
-Without routes nothing is told, and the hub's `PlatformHealth` condition says `Off`. When it cannot read core's status it says `StatusUnreadable` (an Error, which Prometheus alerts on); when it cannot route a notification, `SendFailed`, and it tries again 30 seconds later. What it has told is kept in `platform-health.json`, so a restart tells nothing twice.
+> [!WARNING]
+> Messages can name hosts and paths. Send them only to people who may see the Status page (`core.status.read`).
 
-Messages come from the plugins' conditions, which admins see on the Status page. Route them to people who may see the status (`core.status.read`): a message can name hosts or paths.
+**A route** sends the problems it matches to its users and groups. Groups then route them on with their own policy, such as to a pager.
+
+| Field of a route | Default | Means |
+|---|---|---|
+| `to` | required | Users and groups to tell. |
+| `plugins` | all | Plugin names. `core` is kigumi itself. |
+| `conditions` | all | Condition types, such as `AuditSinksCurrent`. `Healthy` is a plugin that isn't ready. |
+| `minSeverity` | `warning` | `warning` or `danger`. |
+
+`plugins` and `conditions` can use `*`. Without routes, nobody is told.
+
+### What counts as a problem
+
+| Severity | Problem |
+|---|---|
+| `danger` | A plugin that is unhealthy or stopped, or a false condition of severity `Error`. |
+| `warning` | A plugin that is degraded or still starting, or a false condition of severity `Warning`. |
+| Not told | A false condition of severity `Info`. |
+
+### When people are told
+
+The plugin reads kigumi's status every 30 seconds.
+
+- **A problem** is told once it has lasted `delay`, 2 minutes by default. A shorter one is never told.
+- **While it lasts,** a reminder comes every `remindEvery`, 4 hours by default.
+- **If it gets worse,** such as from degraded to unhealthy, they are told at once.
+- **When it is over,** they are told once it has been gone for `delay`.
+
+There is one notification per plugin, with all its problems and a link to the Status page. It replaces the earlier one in each inbox. A restart tells nothing twice.
+
+To hold one plugin's back, such as during maintenance, make a [silence](#silences) on its labels: `plugin`, `state` (`problem`, `reminder` or `resolved`) and `conditions`.
+
+### Is it working?
+
+The plugin's own condition `PlatformHealth` shows it on the Status page:
+
+| Reason | Means |
+|---|---|
+| `Watching` | It works. |
+| `Off` | There are no routes. |
+| `StatusUnreadable` | Several reads of kigumi's status in a row failed. This is an error, which Prometheus alerts on. |
+| `SendFailed` | A notification couldn't be routed. It is tried again after 30 seconds. |
 
 ## Audit
 
-Logged with `audit=true`, for a log pipeline or SIEM:
+These log lines have `audit=true`, for your log pipeline or SIEM:
 
-- each send: the sender, topic, `to`, how many people it reached and the `dedupeKey`;
-- each silence made and ended: who, its scope, owner, matchers, times and comment; a silence for everyone with a warning;
-- each delivery tried again: who and which;
-- each platform health notification: the plugin, its state and its routes' users and groups.
+| Event | Has |
+|---|---|
+| A notification is sent | Sender, topic, `to`, number of recipients, `dedupeKey` |
+| A silence is made or ended | Who, its scope, owner, matchers, times and comment |
+| A silence for everyone holds back a required topic | The silence, topic and recipient. A warning. |
+| A delivery fails for good | The delivery, channel, recipient and error. A warning. |
+| Someone tries a delivery again | Who, and which |
+| A platform health notification is sent | The plugin, its state, and who was told |
 
 ## Storage
 
-In its data directory, each file mode 0600: inboxes (`inboxes.json`), people's choices (`preferences.json`), silences (`silences.json`) the delivery record (`deliveries.json`) and what platform health has told (`platform-health.json`). An inbox file that cannot be read is moved to `inboxes.json.corrupt` and the plugin starts empty. One kigumi replica keeps them; several need a shared store, which is not there yet.
+The plugin keeps these files in its data directory, all with mode 0600:
+
+| File | Holds |
+|---|---|
+| `inboxes.json` | Inboxes |
+| `preferences.json` | People's choices |
+| `silences.json` | Silences |
+| `deliveries.json` | The delivery record |
+| `platform-health.json` | What platform health has told |
+
+An `inboxes.json` that can't be read is moved to `inboxes.json.corrupt`, and everyone starts with an empty inbox.
+
+Run one kigumi replica. Several would need a shared store, which doesn't exist yet.

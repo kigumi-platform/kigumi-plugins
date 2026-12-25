@@ -1,38 +1,101 @@
 # How auth-oidc signs users in
 
-The sign-in flow, token checks, sessions and cookies in detail, for security reviews.
+The sign-in flow, token checks, sessions and files in detail, for security reviews. To set the plugin up, read the [README](../README.md).
 
-## How it works
+The plugin signs users in through the provider and hands each sign-in to kigumi, which keeps the session. The plugin sets no cookies.
 
-kigumi keeps the sessions (manifest `auth.sessions: core`); this plugin signs users in through the provider and hands each sign-in to kigumi.
+## The sign-in flow
 
-1. kigumi's sign-in starts at `/_kigumi/login?provider=auth-oidc&next=<path>`, which gives the browser kigumi's login cookie and sends it to `GET <mount>/login?login=<id>` (the manifest's `ui.entry`, default mount `/oidc`; `GET` only, like `/callback`). Reached without a login id, the page sends the browser to kigumi to start one.
-2. The plugin reads the provider's discovery document, remembers a fresh `state`, `nonce` and PKCE verifier (S256) with the login id, and redirects to the provider. It sets no cookie.
-3. The provider sends the browser back to `<mount>/callback`. The plugin takes the sign-in of `state` (one use only, within 10 minutes), redeems the code at the token endpoint with the PKCE verifier and the client credentials, and verifies the ID token:
-   - signature with a key from the provider's JWKS (`RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`; never `none` or HMAC), and an algorithm the provider announces;
-   - `iss` equal to the discovered issuer, `aud` containing `clientId` (and `azp` equal to it when present or when there are several audiences);
-   - `exp`, `iat` and `nbf` with one minute of clock skew;
-   - `nonce` equal to the one sent.
-4. The user name is the `usernameClaim` claim (default `preferred_username`), lowercased, which must match `^[a-z0-9._@-]{1,128}$`. It never contains `:` or `/`, so it cannot pose as another entity ref. A missing or unusable claim shows an error page.
-5. The plugin records the sign-in under a random handle and hands kigumi the user (`sub` the user name, `name` and `email` from the ID token), the handle as `externalId`, and `notAfter` `sessionTTL` from now (`POST /_kigumi/login/tickets`). The browser goes on to kigumi, which redeems the ticket only together with the login cookie of the browser that started the sign-in, so a callback URL from another browser (login CSRF) or a replayed one fails, and then sets its session cookie.
+1. **kigumi starts it** at `/_kigumi/login`. It gives the browser a login cookie and sends it to the plugin's `/oidc/login?login=<id>`. Without a login id, the plugin sends the browser back to kigumi to get one.
+2. **The plugin sends the browser to the provider,** with a fresh `state`, `nonce` and PKCE challenge (S256). It keeps them in memory with the login id.
+3. **The provider sends the browser back** to `/oidc/callback`. The plugin looks up the `state`, which works once and for 10 minutes.
+4. **The plugin redeems the code** at the token endpoint, with the PKCE verifier and the client credentials. It [checks the ID token](#id-token-checks), who [may sign in](../README.md#who-may-sign-in), and that the user name [isn't another account's](../README.md#one-account-per-user-name).
+5. **It hands the user to kigumi** (`POST /_kigumi/login/tickets`), with a random handle for the sign-in and the latest time the session can end (`sessionTTL`).
+6. **kigumi sets its session cookie,** but only in the browser with the login cookie of step 1.
 
-kigumi turns the name into `user:default/<user name>`. Groups do not come from the provider: with `auth.users: catalog` in `kigumi.yml`, kigumi takes them, and the profile, from the matching catalog `User` entity, so add one per person (`metadata.name` = the user name).
+So a callback URL from another browser (login CSRF) fails, and so does a replayed one.
 
-Discovery is cached for an hour and the JWKS until a token names a key id it does not have (key rotation), with refetches for unknown key ids at most every 10 seconds, and at the latest after an hour. Both are fetched on first use, not at start, so the plugin starts, and existing sessions keep working, while the provider is down.
+At most 10,000 sign-ins can be in progress at once.
 
-Errors at the provider (`error=access_denied` when the user cancels, and so on), an expired or unknown `state`, a failed code exchange or a rejected token show a "Sign-in failed" page in the bare kigumi shell, with the same Content-Security-Policy as auth-basic's login page and a "Try again" link. Only fixed messages and well-formed error codes are shown; details go to the log.
+### ID token checks
 
-## Sessions and logout
+- **Signature:** by a key from the provider's JWKS, with an algorithm the provider announces. `RS*`, `PS*` and `ES*` (256, 384, 512) are accepted, never `none` or HMAC.
+- **`iss`:** the discovered issuer.
+- **`aud`:** contains `clientId`. `azp` must equal it when present, or when there are several audiences.
+- **`exp`, `iat`, `nbf`:** with one minute of clock skew.
+- **`nonce`:** the one the plugin sent.
 
-- kigumi keeps the session and its cookie, so its `auth.sessions` policy (idle timeout, maximum age, sessions per user) applies. The plugin answers `authenticate` with no identity for every request: it accepts no bearer tokens, so API clients use another provider, such as auth-basic.
-- Sign-ins are kept in `<data dir>/signins.json` (mode `0600`), rewritten atomically on each change, with each one's user, profile, the provider's `sub` and `sid`, and the ID token (kept for logout). Expired ones are dropped on the next write; a corrupt file is logged and replaced. A `sessions.json` left by an older version is deleted at start.
-- kigumi checks every minute (`auth.revalidate: 1m`) that a session's sign-in still stands here, so deleting `signins.json` signs its users out within a minute.
-- Signing out in kigumi (`POST /_kigumi/logout`) ends the session; kigumi then tells the plugin (`auth.logout`), which drops the sign-in and, if the provider's discovery has an `end_session_endpoint`, has kigumi send the browser there (RP-initiated logout) with `id_token_hint`, `client_id` and `post_logout_redirect_uri`, so the provider session ends too.
-- Back-channel logout: the provider posts a logout token to `POST <mount>/backchannel-logout` when a user signs out there. It is verified as an ID token is (signature, `iss`, `aud`, `iat`, `exp` when present), and must carry the `http://schemas.openid.net/event/backchannel-logout` event, `sub` or `sid`, a `jti` and no `nonce`, so an ID token cannot pass for one. A token without `exp` is accepted for 10 minutes after `iat`, and each `jti` once. The sign-ins it names (by `sid` and `sub`, as far as it names them) end here, and the plugin asks kigumi to end their sessions (`POST /_kigumi/sessions/end`). If kigumi cannot be told, the session ends at its next check, within a minute. A refused token gets `400 {"error":"invalid_request"}`.
-- Sign-ins in progress are in memory, at most 10000 at a time.
+### The user name
 
-## Security notes
+The user name is the `usernameClaim`, lowercased, without its domain when `usernameDomains` is set. It must match:
 
-- Tokens, codes, cookie values and the client secret are never logged; the log names the user on sign-in and sign-out, and provider error codes.
-- `state` is used once, and the sign-in finishes only in the browser holding kigumi's login cookie for it.
-- Protect the data directory: `signins.json` holds ID tokens and profiles.
+```text
+^[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?$
+```
+
+It never contains `:`, `/` or `@`, so it can't pose as another entity. kigumi makes `user:default/<user name>` of it. A missing or unusable claim shows an error page.
+
+By default no groups come from the provider. See [Groups](../README.md#groups).
+
+### Confirming it's you
+
+When kigumi asks someone to confirm it's them, the plugin sends `prompt=login` and `max_age=0`. It gives kigumi the `auth_time` of the ID token. An `auth_time` from before the request is refused, because the provider didn't ask. A provider that sends no `auth_time` is trusted to have asked.
+
+### Errors
+
+A failed sign-in shows a "Sign-in failed" page with a "Try again" link. It shows only fixed messages and well-formed error codes. Details go to the log.
+
+## When the provider is down
+
+Discovery and keys are fetched when first needed, not at start. So the plugin starts without the provider, and open sessions keep working.
+
+- **Discovery** is kept for an hour.
+- **Keys** are kept for up to an hour. A token with an unknown key id makes the plugin fetch them again, at most every 10 seconds.
+
+## Sessions
+
+kigumi keeps the session and its cookie, so its `auth.sessions` rules apply: idle timeout, maximum age and sessions per user.
+
+Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. The plugin reads `signins.json` only when it starts. If you delete the file while kigumi is stopped, everyone is signed out within a minute of the next start.
+
+**The plugin accepts no bearer tokens.** API clients need another plugin, such as auth-token or auth-basic.
+
+## Signing out
+
+### From kigumi
+
+kigumi ends the session, then tells the plugin, which drops the sign-in. If the provider has an `end_session_endpoint`, the browser goes there, so the session at the provider ends too. The request has `id_token_hint`, `client_id` and `post_logout_redirect_uri`.
+
+### From the provider
+
+With back-channel logout, the provider posts a logout token to `/oidc/backchannel-logout`. The plugin checks:
+
+- signature, `iss`, `aud`, `iat`, and `exp` when present, as for an ID token
+- the event `http://schemas.openid.net/event/backchannel-logout`
+- a `sub` or a `sid`, and a `jti`
+- no `nonce`, so an ID token can't pass for a logout token
+
+Each `jti` is accepted once. A token without `exp` works for 10 minutes after its `iat`. A refused token gets `400 {"error": "invalid_request"}`.
+
+The plugin then ends the matching sign-ins, and asks kigumi to end their sessions. If kigumi can't be told, a session ends at its next check, within a minute.
+
+## Files
+
+All are in the data directory. Protect it.
+
+| File | Holds |
+|---|---|
+| `signins.json` | Each sign-in's user, profile, `sub`, `sid` and ID token. |
+| `subjects.json` | Which account at the provider each user name belongs to. |
+| `grants.json` | With `lookup`, each user's refresh token, encrypted with AES-256-GCM. |
+| `grants.key` | The key for `grants.json`. |
+
+All have mode `0600`. Expired sign-ins are dropped from `signins.json` at the next write. A `sessions.json` from an older version is deleted at start.
+
+- A corrupt `signins.json` is logged and replaced. The people in it sign in again.
+- A corrupt `grants.json` is logged and replaced too. Sessions stay, but the plugin can't follow those people at the provider until they next sign in. If they don't, their API tokens stop after `auth.credentials.ownerMaxIdle`.
+- A corrupt `subjects.json` stops the plugin. Starting without it would let any account take any name.
+
+## Logs
+
+Tokens, codes, cookie values and the client secret are never logged. The log has the user at sign-in and sign-out, and the provider's error codes.

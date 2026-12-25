@@ -3,6 +3,7 @@ package sdk_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,19 +18,31 @@ import (
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
-// TestReadmeListsEveryPackage checks that sdk/README.md names every Go
-// package in its table and has a section for it, so a package is not added
-// without saying what it is for.
+// TestReadmeListsEveryPackage checks that sdk/README.md has a row for every
+// Go package, linking its section in one of the pages of sdk/docs, so a
+// package is not added without saying what it is for; and that no row or
+// section is of a package that is gone.
 func TestReadmeListsEveryPackage(t *testing.T) {
 	b, err := os.ReadFile("../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	readme := string(b)
-	row := ""
-	for line := range strings.Lines(readme) {
-		if strings.HasPrefix(line, "| [`go/`]") {
-			row = line
+	rows := map[string]string{} // package to its page
+	for _, m := range regexp.MustCompile("(?m)^\\| \\[`([a-z]+)`\\]\\((docs/[a-z]+\\.md)#([a-z]+)\\) \\| \\S.* \\|$").FindAllStringSubmatch(string(b), -1) {
+		if m[1] != m[3] {
+			t.Errorf("the row of %s in sdk/README.md links to #%s", m[1], m[3])
+		}
+		rows[m[1]] = m[2]
+	}
+	sections := map[string]string{}
+	pages, _ := filepath.Glob("../docs/*.md")
+	for _, p := range pages {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile("(?m)^## `([a-z]+)`$").FindAllStringSubmatch(string(b), -1) {
+			sections[m[1]] = "docs/" + filepath.Base(p)
 		}
 	}
 	dirs, err := os.ReadDir(".")
@@ -41,13 +54,21 @@ func TestReadmeListsEveryPackage(t *testing.T) {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "internal" {
 			continue
 		}
-		name := "`" + d.Name() + "`"
-		if !strings.Contains(row, name+":") {
-			t.Errorf("the go row of sdk/README.md does not say what %s is for", name)
+		name := d.Name()
+		if rows[name] == "" {
+			t.Errorf("sdk/README.md has no row that says what %s is for", name)
 		}
-		if !strings.Contains(readme, "\n## "+name+"\n") {
-			t.Errorf("sdk/README.md has no section ## %s", name)
+		if sections[name] == "" || sections[name] != rows[name] {
+			t.Errorf("the row of %s links to %q, its section is in %q", name, rows[name], sections[name])
 		}
+		delete(rows, name)
+		delete(sections, name)
+	}
+	for name := range rows {
+		t.Errorf("sdk/README.md has a row for %s, which is no package", name)
+	}
+	for name, page := range sections {
+		t.Errorf("sdk/%s has a section for %s, which is no package", page, name)
 	}
 }
 
@@ -58,7 +79,7 @@ func TestReadmeListsSDKMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, table, _ := strings.Cut(string(b), "### The SDK's metrics")
+	_, table, _ := strings.Cut(string(b), "\n## The SDK's metrics\n")
 	table, _, _ = strings.Cut(table, "\n## ")
 	rows := map[string]bool{}
 	for line := range strings.Lines(table) {

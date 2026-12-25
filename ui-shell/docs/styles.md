@@ -1,0 +1,112 @@
+# Styles
+
+`kit.css` styles plain HTML: headings, tables, forms, buttons, `code`, `pre`, `dl` and images need no classes. This page lists the classes for the rest.
+
+Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
+
+## Layout
+
+| Class | Use it for |
+|---|---|
+| `.k-title` | A heading with its actions on the right. |
+| `.k-subhead` | An `h2` or `h3` over a group, such as a grid of cards. |
+| `.k-card` | A box. |
+| `.k-card-foot` | A card's last line, such as its owner. It lines up across cards in a row. |
+| `.k-grid` | Cards side by side. |
+| `.k-split` | A side column beside the main one: `<div class="k-split"><nav>…</nav><div>…</div></div>`. It stays in view. A third child is a column on the right, hidden below 1100 px. |
+| `.k-toolbar` | Controls in a row. |
+
+## Text and badges
+
+| Class | Use it for |
+|---|---|
+| `.k-muted` | Less important text. |
+| `.k-meta` | Small details, such as when or by whom. |
+| `.k-badge` | A short label. |
+| `.k-banner` | A notice about the page. |
+| `.k-error` | An error. |
+| `.k-pulse` | A slow glow, for something that waits for a person. It stays still for people who prefer less motion. |
+| `.k-sr` | Text for screen readers only. |
+
+Colour a badge or a banner by what it means, with `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger`:
+
+```html
+<span class="k-badge k-tone-danger">deprecated</span>
+```
+
+The tone sets `--k-tone`, which your own styles can use too.
+
+## Forms and buttons
+
+| Class | Use it for |
+|---|---|
+| `.k-form` | Fields under each other, full width. Without it, fields don't stack. |
+| `.k-toolbar` in a `.k-form` | Buttons that keep their own width, such as Back and Next. |
+| `button.secondary` | A less important action. |
+| `button.danger` | An action that destroys something or can't be undone. |
+| `.k-small` | Small controls. Put it on one, or on what holds them, such as filters. |
+
+- **`<form data-k-autosubmit>`** submits itself when a `<select>` in it changes. Keep a submit button for people without JavaScript.
+- **`data-k-copy="<id>"`** on a button copies that element's text, and shows that it did.
+- **`data-k-copy-text="<text>"`** copies the text you give. Use it in sandboxed extensions, where ids aren't kept.
+
+## Tables
+
+| Class | Use it for |
+|---|---|
+| `.k-actions` | The last `th` and `td`: a row's actions, only as wide as they need. |
+| `.k-middle` | On a `table` of one-line rows: centres the cells vertically. |
+
+For long lists, use [`pager.js`](plugin-pages.md#pagerjs). It draws `.k-pager` with its parts: `.k-pager-range`, `.k-pager-pages`, `.k-pager-gap` and, for pages that are links, `.k-pager-link`. The current page has `aria-current="page"`. Arrows that lead nowhere are disabled, not hidden.
+
+## Tabs, side links and menus
+
+Mark the current link with `aria-current="page"` in both of these:
+
+| Class | Use it for |
+|---|---|
+| `.k-tabs` | Links as tabs. Those that don't fit go in a More menu, never the current one. |
+| `.k-nav` | Links down the side, in nested lists. For a section without a page, use `<details>` with its title as the `<summary>`. |
+
+`.k-menu` is a menu that opens. It closes with a click elsewhere or `Escape`:
+
+```html
+<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>
+```
+
+## Dialogs
+
+Use a `<dialog class="k-dialog">`, and open it with `showModal()`. To ask only a yes or no, use [`shell.confirm`](plugin-pages.md#ask-before-you-act).
+
+```html
+<dialog class="k-dialog">
+  <form class="k-form">
+    <header><h2>…</h2></header>
+    <p>…</p>
+    <label>…</label>
+    <footer>…</footer>
+  </form>
+</dialog>
+```
+
+- **A form** holds all parts of the dialog, as above. Don't close such a dialog when people click beside it.
+- **`<label class="k-check">`** inside a dialog asks one option.
+- **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body">`, where long code scrolls. Do close this one on a click beside it (`e.target === dialog`).
+
+## Code colours
+
+[`highlight.js`](plugin-pages.md#show-code) colours JSON and YAML for you. To colour other code, wrap each token in a span with one of these: `.k-hl-keyword`, `.k-hl-string`, `.k-hl-number`, `.k-hl-comment`, `.k-hl-function`, `.k-hl-type`, `.k-hl-constant`, `.k-hl-tag`, `.k-hl-attribute`, `.k-hl-variable`, `.k-hl-inserted`, `.k-hl-deleted` and `.k-hl-heading`.
+
+Their colours are the variables `--k-hl-*`, for both themes.
+
+## Your own styles
+
+Use kigumi's variables, so that your page follows the theme and the [branding](branding.md):
+
+- **Page:** `--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`
+- **Main colour:** `--k-primary`, `--k-primary-fg`
+- **Meaning:** `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`
+
+`--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` are there only when the operator set them, so give a fallback. The [token table](branding.md#tokens-and-stylesheet) has them all.
+
+The theme follows the system, or `<html data-theme="light">` or `"dark"` when the person chose. Text is in Inter, and code in JetBrains Mono.

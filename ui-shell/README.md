@@ -4,21 +4,32 @@ The look and feel of [kigumi](https://kigumi.sadman.xyz/kigumi): one top bar, si
 
 ## Features
 
-- **Consistent UI** for every plugin page: navigation, user menu, light and dark themes.
-- **Version at the foot of the sidebar:** signed-in users see which kigumi they are on, for when they ask for help; guests and anyone not signed in never do, and core's `server.hideVersion` keeps it from users altogether. Admins also see it on the Status page.
-- **Your branding:** name, colours, logo and favicon. Text colours and the dark theme are worked out for you, with accessible contrast.
-- **Home page** at `/` with every tool the user may open.
-- **Sign-in page** that lists every way to sign in.
-- **Settings:** each person's own pages in one place, from the user menu: General (account, theme and time zone, which follow them to every browser), each plugin's account pages such as Notifications and API tokens, and Signed-in devices.
-- **Signed-in devices:** users see where they are signed in and sign out any device; admins with `core.sessions.manage` do the same for anyone.
-- **Live events:** one stream of core's event hub per browser, held by one tab and shared with the others, so the bell (and any page, through `shell.events`) hears at once when something changed; polling stays as the safety net. Admins with `core.events.watch` get an **Events** page (user menu, admin): live events with their data, who watches and how far behind, and the event types plugins publish. Users with `core.status.read`, admins by default and anyone it is granted to, get a **Status** page (user menu, help): every plugin's status and since when, the conditions it reports, its restarts (and those after it stopped answering) and its circuit breaker, refreshed every 5 seconds; those with `core.plugins.restart` too may restart a plugin core runs.
-- **Browser telemetry:** with core's [`telemetry.browser`](../../kigumi/docs/operations.md#browser-telemetry) on, every page, each plugin's too, sends its web vitals, page load and script errors, and for a sampled share of page loads its spans, to core, which counts them and passes on what may leave the browser. A sampled page's calls carry `traceparent`, so one trace runs from the click through core to the plugin. The shell loads `telemetry.js` only when `/_kigumi/me` says to, never for a browser that sends Global Privacy Control, and a failure there never breaks the page. Nothing is loaded from elsewhere.
-- **Badges:** a count or a word beside a sidebar entry, such as what waits for the user, from any plugin that serves [badge.v1](../../kigumi/docs/plugins/badges.md); kigumi.yml chooses which (`plugins[].nav.badge`). Pages get the same with `badges.js`, such as the catalog's entity tabs. A slow or failing provider never holds up the page.
-- **Fast navigation:** cached chrome, smooth page transitions and prefetch on hover.
-- **Design kit** (`kit.css`) for plugin authors: plain HTML looks right with no classes.
-- Self-contained: fonts and icons are bundled.
+- **One look for every plugin:** a sidebar, a user menu, and light and dark themes.
+- **Your branding:** name, colours, logo and favicon. The dark theme and readable text colours are worked out for you.
+- **A home page** at `/`, with every tool the user can open.
+- **A sign-in page** that lists every way to sign in.
+- **Settings:** each person's account, theme, time zone, notifications and API tokens in one place.
+- **Signed-in devices:** people see where they are signed in, and can sign out any device.
+- **Notifications** in the bell, as pop-ups, and on the desktop.
+- **Live pages:** the bell and [badges](docs/shell.md#badges) change at once when something happens.
+- **Fast navigation:** pages draw at once, fade into each other, and load ahead when you point at a link.
+- **A design kit** for plugin authors: plain HTML looks right without classes.
 
-Optional. Without it every plugin still works, unstyled.
+Fonts and icons are included, so nothing loads from other sites. The plugin is optional: without it, every plugin works, unstyled.
+
+[What the shell does](docs/shell.md) has the details.
+
+## Pages for administrators
+
+| Page | Who can open it | What it shows |
+|---|---|---|
+| **Status** (user menu, help) | `core.status.read`: administrators by default | Each plugin's status, conditions, restarts and circuit breaker, every 5 seconds. `core.plugins.restart` adds a Restart button. |
+| **Events** (user menu, admin) | `core.events.watch` | Live events with their data, who is listening and how far behind, and the types plugins publish. |
+| **Signed-in devices** of anyone | `core.sessions.manage` | Where a person is signed in, with a way to sign them out. |
+
+Signed-in users see kigumi's version at the foot of the sidebar, for when they ask for help. Guests never do. `server.hideVersion` in kigumi.yml hides it from users. Administrators still see it on the Status page.
+
+With core's [`telemetry.browser`](../../kigumi/docs/operations/telemetry.md#browser-telemetry) on, pages [report their speed and errors](docs/shell.md#browser-telemetry).
 
 ## Quick start
 
@@ -47,15 +58,17 @@ plugins:
 | `css` | none | Extra stylesheet, such as your own font |
 | `header` | all | Plugins' top bar items to show, as `plugin/id`, in this order; `[]` shows none |
 
-Branding files are read when kigumi starts. Everything here is public, since the sign-in page uses it.
+Branding files are read when the config is applied, so restart the plugin after changing one. **Everything here is public,** because the sign-in page uses it.
 
 With plugin access checks on, users need `plugin.access` on `ui-shell` to see the home page.
 
 ## Learn more
 
 - [Branding](docs/branding.md): colours, logo, design tokens and custom CSS
-- [Building plugin pages](docs/plugin-pages.md): using the shell and `kit.css` in a plugin
-- [Login chooser](docs/login-chooser.md): how the sign-in page works
+- [Build plugin pages](docs/plugin-pages.md): use the shell in your plugin
+- [Styles](docs/styles.md): the classes of `kit.css`
+- [What the shell does](docs/shell.md): navigation, settings, notifications and badges
+- [Sign-in chooser](docs/login-chooser.md): the page that lists the ways to sign in
 
 ## Development
 
@@ -65,6 +78,8 @@ make test
 make telemetry   # rebuild web/telemetry.js after changing telemetry/src or a version
 ```
 
-`web/telemetry.js` is built from [`telemetry/src/telemetry.js`](telemetry/src/telemetry.js) with OpenTelemetry for JavaScript and web-vitals, at the exact versions [`telemetry/package-lock.json`](telemetry/package-lock.json) pins, by [`telemetry/build.mjs`](telemetry/build.mjs). The bundle is committed, so building the plugin needs no Node.js; its header lists each package's version and the hash of what it was built from, and a test fails when it is stale or a package is not Apache-2.0 ([`web/LICENSE-telemetry`](web/LICENSE-telemetry)).
+`web/telemetry.js` is built from [`telemetry/src/telemetry.js`](telemetry/src/telemetry.js) by [`telemetry/build.mjs`](telemetry/build.mjs). It uses OpenTelemetry for JavaScript and web-vitals, at the versions in [`telemetry/package-lock.json`](telemetry/package-lock.json).
+
+The built file is committed, so you need no Node.js to build the plugin. Its header lists the versions and a hash of its sources. A test fails when it is out of date, or when a package isn't under [Apache-2.0](web/LICENSE-telemetry).
 
 Icons from [Lucide](https://lucide.dev) (ISC). Inter and JetBrains Mono under the SIL Open Font License. OpenTelemetry for JavaScript and web-vitals under the Apache License 2.0.

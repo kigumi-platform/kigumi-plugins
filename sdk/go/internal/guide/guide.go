@@ -1,5 +1,5 @@
-// Package guide reads the fenced examples of guides/pickers.md for the tests
-// that run them. Each yaml, json, html, js or go block follows a marker
+// Package guide reads the fenced examples of the pickers guide (Pages) for the
+// tests that run them. Each yaml, json, html, js or go block follows a marker
 // line, <!-- test: <directory> [<what>] -->, naming the directory whose tests
 // read it and, as that directory's tests say, what for. Each of those tests
 // reads every block with its directory, so a block no test reads has no
@@ -10,12 +10,17 @@ package guide
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
 
+// Pages are the pages of the pickers guide, in guides/.
+var Pages = []string{"pickers.md", "workflow-fields.md", "writing-pickers.md"}
+
 // Block is a fenced example.
 type Block struct {
+	File string // the page it is in
 	Dir  string // the directory whose tests read it, such as sdk/go/picker
 	Arg  string // what the marker says it is, "" when it says nothing
 	Lang string // yaml, json, html, js or go
@@ -28,6 +33,19 @@ var (
 	// langs are the fenced languages every test must read.
 	langs = map[string]bool{"yaml": true, "json": true, "html": true, "js": true, "go": true}
 )
+
+// ReadAll gives the blocks of every page of the guide, whose folder is dir.
+func ReadAll(dir string) ([]Block, error) {
+	var out []Block
+	for _, p := range Pages {
+		bs, err := Read(filepath.Join(dir, p))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, bs...)
+	}
+	return out, nil
+}
 
 // Read gives the blocks of the markdown file at path in order, those of the
 // languages tests must read. A block without a marker has no Dir.
@@ -54,7 +72,7 @@ func Read(path string) ([]Block, error) {
 		if !langs[lang] {
 			continue
 		}
-		blk := Block{Lang: lang, Text: strings.Join(code, "\n") + "\n", Line: start + 1}
+		blk := Block{File: filepath.Base(path), Lang: lang, Text: strings.Join(code, "\n") + "\n", Line: start + 1}
 		if start > 0 {
 			if m := markerRE.FindStringSubmatch(lines[start-1]); m != nil {
 				blk.Dir, blk.Arg = m[1], m[2]
@@ -77,11 +95,11 @@ func For(blocks []Block, dir string) []Block {
 }
 
 // Unmarked lists the blocks that have no marker, as file:line.
-func Unmarked(path string, blocks []Block) []string {
+func Unmarked(blocks []Block) []string {
 	var out []string
 	for _, b := range blocks {
 		if b.Dir == "" {
-			out = append(out, fmt.Sprintf("%s:%d (%s)", path, b.Line, b.Lang))
+			out = append(out, fmt.Sprintf("%s:%d (%s)", b.File, b.Line, b.Lang))
 		}
 	}
 	return out

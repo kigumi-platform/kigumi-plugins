@@ -62,23 +62,36 @@ func pickerAttrs(t *testing.T) []string {
 	return attrs
 }
 
-// The attributes table of <kigumi-picker> in the docs is the list the
-// element observes and does not send as parameters: every one documented,
-// none documented that the element does not have.
+// The attributes table of <kigumi-picker> is in the pickers guide, and is the
+// list the element observes and does not send as parameters: every one
+// documented, none documented that the element does not have.
+// docs/plugin-pages.md sends its readers there.
 func TestPickerAttributesDocumented(t *testing.T) {
 	attrs := pickerAttrs(t)
-	doc, err := os.ReadFile("docs/plugin-pages.md")
+	page, err := os.ReadFile("docs/plugin-pages.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, ok := strings.Cut(string(doc), pickerHead)
+	_, rest, ok := strings.Cut(string(page), pickerHead)
 	if !ok {
 		t.Fatal("docs/plugin-pages.md has no " + pickerHead + " section")
 	}
-	section, _, _ := strings.Cut(rest, "\n### ")
+	section, _, _ := strings.Cut(rest, "\n## ")
+	if !strings.Contains(section, "(../"+pickersGuide+"#attributes)") {
+		t.Errorf("the picker section of docs/plugin-pages.md does not link to the attributes in %s", pickersGuide)
+	}
+	guide, err := os.ReadFile(pickersGuide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok = strings.Cut(string(guide), "\n### Attributes\n")
+	if !ok {
+		t.Fatal(pickersGuide + " has no Attributes section")
+	}
+	section, _, _ = strings.Cut(rest, "\n### ")
 	_, table, ok := strings.Cut(section, "| Attribute | Meaning |")
 	if !ok {
-		t.Fatal("no attributes table in the picker section")
+		t.Fatal("no attributes table in the Attributes section")
 	}
 	var documented []string
 	for _, m := range attrRowRE.FindAllStringSubmatch(table, -1) {

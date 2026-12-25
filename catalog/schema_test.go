@@ -17,7 +17,7 @@ import (
 )
 
 // The catalogs and docs that show entities must fit the entity contract
-// (kigumi/spec/catalog), and the field tables in the docs are made from it.
+// (kigumi/spec/catalog), and the table of ref fields is made from it.
 
 // TestFilesFitSchema checks the example and demo catalogs and the YAML
 // examples in the docs.
@@ -60,7 +60,8 @@ func TestFilesFitSchema(t *testing.T) {
 		}
 	}
 	block := regexp.MustCompile("(?s)```yaml\n(.*?)```")
-	for _, f := range []string{"README.md", "docs/kinds.md", "docs/file-format.md"} {
+	docs, _ := filepath.Glob("docs/*.md")
+	for _, f := range append([]string{"README.md"}, docs...) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -76,83 +77,90 @@ func TestFilesFitSchema(t *testing.T) {
 	}
 }
 
-var update = flag.Bool("update", false, "write the field tables of docs/kinds.md from the entity contract")
+var update = flag.Bool("update", false, "write the ref fields of docs/file-format.md from the entity contract")
 
-// fieldsRE is a field table docs/kinds.md takes from the contract.
-var fieldsRE = regexp.MustCompile(`(?s)<!-- fields: ([\w.]+) -->\n.*?<!-- /fields -->`)
-
-// TestKindsDocTables checks that the field tables in docs/kinds.md are
-// what the contract says. go test -run TestKindsDocTables -update writes
-// them.
-func TestKindsDocTables(t *testing.T) {
+// TestKindsDoc checks that docs/kinds.md has a section for every built-in
+// kind, with an example of it, and that the section links the kind's
+// fields in core's docs/catalog-entities.md, which is made from the
+// contract.
+func TestKindsDoc(t *testing.T) {
 	const doc = "docs/kinds.md"
-	old, err := os.ReadFile(doc)
+	b, err := os.ReadFile(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := fieldsRE.ReplaceAllStringFunc(string(old), func(m string) string {
-		name := fieldsRE.FindStringSubmatch(m)[1]
-		table, err := catalogspec.FieldTable(name)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			return m
-		}
-		return "<!-- fields: " + name + " -->\n" + table + "<!-- /fields -->"
-	})
-	for _, k := range append([]string{"metadata"}, catalogspec.Kinds...) {
-		if !strings.Contains(string(old), "<!-- fields: "+k+" -->") {
-			t.Errorf("%s has no field table of %s", doc, k)
-		}
+	const fields = "../../../kigumi/docs/catalog-entities.md#"
+	if !strings.Contains(string(b), "("+fields+"metadata)") {
+		t.Errorf("%s does not link the fields of metadata", doc)
 	}
-	if *update {
-		if err := os.WriteFile(doc, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
+	for _, k := range catalogspec.Kinds {
+		_, section, ok := strings.Cut(string(b), "\n## "+k+"\n")
+		if !ok {
+			t.Errorf("%s has no section for %s", doc, k)
+			continue
 		}
-		return
-	}
-	if got != string(old) {
-		t.Errorf("%s is not what the entity contract says: run go test -run TestKindsDocTables -update", doc)
+		section, _, _ = strings.Cut(section, "\n## ")
+		anchor := strings.ToLower(k)
+		if !strings.Contains(section, "("+fields+anchor+")") {
+			t.Errorf("%s: %s does not link its fields, %s%s", doc, k, fields, anchor)
+		}
+		if !strings.Contains(section, "\nkind: "+k+"\n") {
+			t.Errorf("%s: %s has no example", doc, k)
+		}
+		if !strings.Contains(string(b), "| ["+k+"](#"+anchor+") |") {
+			t.Errorf("%s: the table of kinds has no %s", doc, k)
+		}
 	}
 }
 
-var refFieldsRE = regexp.MustCompile(`(?s)<!-- ref-fields -->\n.*?\n<!-- /ref-fields -->`)
+var refFieldsRE = regexp.MustCompile(`(?s)<!-- ref-fields -->\n.*?<!-- /ref-fields -->`)
 
-// TestRefFieldsDoc checks that docs/file-format.md says which kinds have
-// each ref field as the entity contract does. go test -run
-// TestRefFieldsDoc -update writes it.
+// refFieldTable is a table of the entity contract's ref fields: a row for
+// each name, default kind, allowed kinds and relation, with the kinds that
+// have it.
+func refFieldTable() string {
+	type key struct{ name, def, others, rel, inv string }
+	var rows []key
+	kinds := map[key][]string{}
+	for _, f := range catalogspec.RefFields {
+		var others []string
+		for _, a := range f.Allowed {
+			if a != f.DefaultKind {
+				others = append(others, "`"+a+"`")
+			}
+		}
+		k := key{f.Name, f.DefaultKind, strings.Join(others, ", "), f.Relation, f.Inverse}
+		if len(f.Allowed) == 0 {
+			k.others = "any"
+		}
+		if _, ok := kinds[k]; !ok {
+			rows = append(rows, k)
+		}
+		name, _ := catalogspec.KindOf(f.Kind)
+		kinds[k] = append(kinds[k], name)
+	}
+	var b strings.Builder
+	b.WriteString("| Field | On | Kind when left out | Other kinds | Relation | Inverse |\n|---|---|---|---|---|---|\n")
+	for _, k := range rows {
+		b.WriteString("| `" + k.name + "` | " + strings.Join(kinds[k], ", ") + " | `" + k.def + "` | " + k.others +
+			" | `" + k.rel + "` | `" + k.inv + "` |\n")
+	}
+	return b.String()
+}
+
+// TestRefFieldsDoc checks that docs/file-format.md has the ref fields as
+// the entity contract does. go test -run TestRefFieldsDoc -update writes
+// them.
 func TestRefFieldsDoc(t *testing.T) {
 	const doc = "docs/file-format.md"
 	old, err := os.ReadFile(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	kinds := map[string][]string{}
-	for _, f := range catalogspec.RefFields {
-		if _, ok := kinds[f.Name]; !ok {
-			names = append(names, f.Name)
-		}
-		k, _ := catalogspec.KindOf(f.Kind)
-		kinds[f.Name] = append(kinds[f.Name], k)
-	}
-	var parts []string
-	for i, n := range names {
-		verb := " to "
-		if i == 0 {
-			verb = " applies to "
-		}
-		ks := kinds[n]
-		list := strings.Join(ks, "")
-		if len(ks) > 1 {
-			list = strings.Join(ks[:len(ks)-1], ", ") + " and " + ks[len(ks)-1]
-		}
-		parts = append(parts, "`"+n+"`"+verb+list)
-	}
-	text := "<!-- ref-fields -->\n" + strings.Join(parts, "; ") + ".\n<!-- /ref-fields -->"
 	if !refFieldsRE.Match(old) {
 		t.Fatalf("%s has no ref-fields block", doc)
 	}
-	got := refFieldsRE.ReplaceAllLiteralString(string(old), text)
+	got := refFieldsRE.ReplaceAllLiteralString(string(old), "<!-- ref-fields -->\n"+refFieldTable()+"<!-- /ref-fields -->")
 	if *update {
 		if err := os.WriteFile(doc, []byte(got), 0o644); err != nil {
 			t.Fatal(err)

@@ -1,40 +1,8 @@
 # audit
 
-The **Audit** page and an **Audit tab** on catalog entities: core's audit trail of recent weeks, to search, follow and export. The plugin is an audit sink ([`audit-sink.v1`](../../kigumi/docs/operations.md#audit-sinks)): core sends it every event it writes, and it keeps them in a store of its own (SQLite in its data directory) for as long as its retention says, and longer for what core's legal holds cover. The other sinks, such as [audit-sink-s3](../audit-sink-s3/README.md), keep the trail for as long as you must.
+Search who did what in kigumi. You get an **Audit** page, and an **Audit** tab on catalog entities, with the recent weeks of [kigumi's audit log](../../kigumi/docs/operations/audit.md).
 
-## Features
-
-- **The Audit page** (`/audit`): events newest first, filtered by time, type (`core.session.*` for a prefix), activity, outcome, severity, actor, resource, trace id and correlation id. The API and `kigumi audit query` also filter by the resource's owner at the time (`owner`). The filters are in the address, so a search is a link to share. **Live** adds new events that match the filters on top, every 5 seconds, while ticked. **Details** shows every field and the event as core wrote it, to copy:
-  - **Flow:** who acted, each plugin the action came through, and what it was done to.
-  - **Changes:** each field the action changed, before and after; a sensitive field only says it changed.
-  - **Related events:** for an event with a correlation id, such as a workflow run's, every event of that action, oldest first, each with its Details.
-- **The Audit tab** on an entity's page: what was done to it; on a user or service account, what it did too; on a group, what its members did as members (the groups each event recorded then), and what was done to what it owned then.
-- **The chain:** each event is checked as it arrives: its hash, its link to the event before it, and the signature of each checkpoint, with the public keys core sends. Each event says whether it is **signed** (a verified checkpoint after it covers it), **not signed yet**, or **broken**, and why. The page's status line says, per core instance, how far the chain is signed and how many events are broken; the health condition `ChainIntact` turns False at the first.
-- **Exports**: everyone signed in may export what they did themselves (GDPR's right of access, `kigumi audit export --mine`); those with `audit.export.create`, the events a search picks. As JSON lines, as core wrote them; as [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) events in JSON lines, for SIEMs and data lakes; or as CSV; with what restrictions hide hidden; and a **bundle for auditors**: every event of a time range, on to the next checkpoint so they are all signed, as an audit directory with the public keys, a `MANIFEST.json` (who exported it, when, the SHA-256 of each file) and a README. `kigumi audit verify --key <key> audit/<instance>` checks it as it would core's own files.
-- **Retention:** each event is kept for the days of the first rule it matches, by type, class or severity, else the default (see Configuration). Details says until when.
-- **Legal holds** (**Legal holds** on the page): core's holds ([kigumi's operations.md](https://kigumi.sadman.xyz/kigumi), Audit log), which keep the events they cover, in core's log and here, whatever the retention says, until released, such as while a lawsuit or an investigation needs them. The page lists them, for those with `core.audit.hold.read`, and places and releases them through core's API, for those with `core.audit.hold.manage`: on the events of an actor, on a resource (or what it owned), of a type (`core.session.*` for a prefix), of one action (correlation id) and in a time span, each when set; with none, every event. Each has a reason, such as a case number, and may have a review date, after which the list marks it **review overdue**. Holds are released, never deleted. Core sends the active ones with each batch, so the store keeps what they cover, and an event's Details names the holds that keep it, for those with `audit.event.read`.
-- **Restrictions** (**Restrictions** on the page, GDPR Art. 18): when a person asks for their events to be erased but the law has the trail kept (Art. 17(3)), restrict them instead. Nothing is changed or deleted, here, in core's log or in the sinks; retention deletes them in time. What the store answers hides the person in their events up to the restriction's cutoff, and in others' events about them:
-  - **What is hidden:** their ref shows as a pseudonym (`pseudo:` and 16 hex characters, the same for the same person, unguessable without the store's key), and their sessions, addresses, token ids and browsers as `restricted`. Text someone typed that names them otherwise, such as a reason, is not changed.
-  - **Where:** the page, Details, the Audit tabs, searches, the pickers and exports. Searching for the person finds only their events after the cutoff; searching for the pseudonym finds those before it. Details says when an event's values are hidden.
-  - **Not hidden:** the bundle for auditors, which is the evidence the law keeps the trail for; and the person's own events from the person.
-  - **Placing one:** needs `audit.restriction.manage`, a reason (such as the request's ticket), and the person's ref typed again. The page first says how many events it covers. You may not restrict your own events, and a person has one restriction at a time.
-  - **Recorded:** placing and lifting are events of the trail (`audit.restriction.create`, `audit.restriction.lift`), naming the person only by the pseudonym, and refused when the trail cannot record them. Restrictions are lifted, never deleted.
-- **Pickers** ([`picker.v1`](../ui-shell/docs/plugin-pages.md#kigumi-picker)) for the page's filters: `audit/type`, `audit/actor`, `audit/resource` and `audit/trace` offer what the store holds of the last 30 days, newest first, of the events the user may read: everyone's with `audit.event.read`, else only their own. Anything older can still be typed.
-- **`kigumi audit query|tail|export`** call the same API from a terminal.
-
-## Who sees what
-
-| Permission | Resource | Grants |
-|---|---|---|
-| `audit.event.read` | | Every event, on the page and every Audit tab, and the store's status |
-| `audit.export.create` | | Exports of every event and bundles. Without it, people export only what they did themselves |
-| `audit.restriction.manage` | | Restricting and lifting people's events, and seeing who is restricted. Give it to whoever answers data protection requests; nobody has it by default |
-| `audit.entity.read` | the entity | Its Audit tab, such as for the entity's owners. The tab shows only to those who hold it, or `audit.event.read` |
-
-- Everyone else signed in sees, on the page, only what they did themselves, and how long each is kept, but not which holds keep it: a hold's reason may name a case. Guests see nothing.
-- Legal holds are core's, and so are their permissions: `core.audit.hold.read` to see them, `core.audit.hold.manage` to place and release them.
-- The plugin requires a permission provider (`permission.v1`), so it never runs with everything open.
-- Reading other people's events is recorded in the audit trail itself (`audit.events.read`), once in 10 minutes for the same filters, not at every refresh. Every export is recorded (`audit.events.export`) before it is made; when the trail cannot take that, the export is refused.
+The plugin keeps its own copy of the log, for 90 days unless you change it. To keep the log for years, add another sink such as [audit-sink-s3](../audit-sink-s3/README.md).
 
 ## Quick start
 
@@ -44,38 +12,230 @@ plugins:
     run: ./kigumi-plugins/audit/bin/audit
 audit:
   sinks:
-    - plugin: audit
+    - plugin: audit      # without this, the plugin gets no events
 ```
 
-Grant the permissions, such as with [permission-rbac](../permission-rbac/README.md): `audit.event.read` and `audit.export.create` to your security team or auditors, `audit.entity.read` to the owners of what they own.
+It needs a permission plugin, such as [permission-rbac](../permission-rbac/README.md), so it never runs with everything open. Then grant:
 
-Core sends the plugin the whole trail from the first event its files still hold: set up later, it catches up. To fill an emptied store again, delete its cursor (`<audit.dir>/<instance>/sinks/audit.json`) and restart core.
+| To | Permission |
+|---|---|
+| Your security team and auditors | `audit.event.read` and `audit.export.create` |
+| The owners of components and other entities | `audit.entity.read` on what they own |
+| Whoever answers data protection requests | `audit.restriction.manage` |
+
+The plugin gets every event the log files still hold, also when you add it later.
+
+| You want to | Read |
+|---|---|
+| Find an event | [Search](#search) |
+| Know who sees what | [Who sees what](#who-sees-what) |
+| Give events to an auditor or a SIEM | [Exports](#exports) |
+| Keep events longer, or less long | [Retention](#retention) |
+| Hide someone who asked to be erased | [Restrict a person's events](#restrict-a-persons-events) |
+| Run and back up the plugin | [Operations](#operations) |
+
+## Search
+
+### The Audit page
+
+The page at `/audit` lists events, newest first.
+
+- **Filter** by time, type, activity, outcome, severity, actor, resource, trace and correlation id. `core.session.*` finds every type that starts with `core.session.`.
+- **Share a search** by sending its link. The filters are in the address.
+- **Live** adds new events that match, every 5 seconds.
+- **Details** shows every field, the event as kigumi wrote it, and until when it is kept.
+
+Details also shows:
+
+- **Flow:** who acted, through which plugins, and on what.
+- **Changes:** each field that changed, before and after. A sensitive field shows only that it changed.
+- **Related events:** everything with the same correlation id, such as all events of one workflow run, oldest first.
+
+The filters suggest what the store has from the last 30 days, among the events you can read. You can type anything older. They are [pickers](../ui-shell/docs/plugin-pages.md#kigumi-picker): `audit/type`, `audit/actor`, `audit/resource` and `audit/trace`.
+
+### The Audit tab
+
+An entity's tab shows what was done to it. For some entities it shows more:
+
+| Entity | Also shows |
+|---|---|
+| User, service account | What they did. |
+| Group | What its members did, and what was done to what it owned. |
+
+For a group, membership and ownership are those at the time of each event.
+
+### In a terminal
+
+`kigumi audit query`, `kigumi audit tail` and `kigumi audit export` use the same API. They and the API can also filter by who owned the resource at the time (`owner`). See [Work with the audit trail](../../kigumi/docs/cli.md#work-with-the-audit-trail).
+
+### Can you trust an event?
+
+The plugin checks each event as it arrives: its hash, its link to the event before it, and the signature of each checkpoint. Every event has one of these marks:
+
+| Mark | Meaning |
+|---|---|
+| Signed | A checkpoint with a valid signature covers it. |
+| Not signed yet | The next checkpoint will cover it. |
+| Broken | It fails a check. The page shows why. |
+
+The page's status line shows, for each kigumi instance, how far the log is signed and how many events are broken. The health condition `ChainIntact` turns false at the first broken one.
+
+## Who sees what
+
+| Permission | On | Lets you |
+|---|---|---|
+| `audit.event.read` | | Read every event, on the page and every Audit tab, and the store's status. |
+| `audit.entity.read` | An entity | Read its Audit tab. |
+| `audit.export.create` | | Export every event, and make bundles for auditors. |
+| `audit.restriction.manage` | | Restrict people's events, lift restrictions, and see who is restricted. |
+
+- **Everyone who is signed in** sees what they did themselves, and can export it. Guests see nothing.
+- **The Audit tab** shows only to those who can read it.
+- **`audit.export.create` is as strong as `audit.event.read`.** Whoever has it can export every event, even without the other.
+- **Legal holds** have kigumi's own permissions: `core.audit.hold.read` to see them, `core.audit.hold.manage` to place and release them.
+
+### Reading is recorded too
+
+| Type | When |
+|---|---|
+| `audit.events.read` | Someone reads other people's events. Once in 10 minutes for the same filters. |
+| `audit.events.export` | Someone exports events. |
+| `audit.restriction.create`, `audit.restriction.lift` | Someone restricts a person's events, or lifts it. |
+
+An export or a restriction is recorded before it happens. If that fails, it is refused.
+
+## Exports
+
+| Format | For |
+|---|---|
+| JSON lines | Your own tools. Events are as kigumi wrote them. |
+| [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) | SIEMs and data lakes. |
+| CSV | Spreadsheets. |
+| Bundle | Auditors. |
+
+The first three hold what your search finds, with [restricted people](#restrict-a-persons-events) hidden. Without `audit.export.create`, they hold only what you did yourself. This answers a person's request for their own data (GDPR Art. 15), as does `kigumi audit export --mine`.
+
+**The bundle** holds every event of a time range of at most 366 days. It goes on to the next checkpoint, so that all of them are signed. In it are the events, the public keys, a README and a `MANIFEST.json` with who exported it, when, and the SHA-256 of each file. An auditor checks it with:
+
+```sh
+kigumi audit verify --key <key> audit/<instance>
+```
+
+Give auditors the public key yourself, apart from the bundle. A key from inside it proves only that the bundle fits together.
+
+## Retention
+
+By default the store keeps every event for 90 days. Rules can keep some longer, or less long:
+
+```yaml
+config:
+  retention:
+    days: 90
+    rules:
+      - {types: ["core.session.*"], days: 400}
+      - {classes: [account_change], days: 730}
+```
+
+The first rule an event matches decides. If a rule has several of `types`, `classes` and `severities`, all must match. An event that matches no rule is kept for `days`.
+
+This is only about the plugin's copy. kigumi's log and the other sinks have their own retention.
+
+### Legal holds
+
+A [legal hold](../../kigumi/docs/operations/audit.md#legal-holds) keeps events whatever the retention, such as during a lawsuit. The store keeps what it covers, as kigumi's log does.
+
+**Legal holds** on the page lists, places and releases them. A hold can cover an actor, a resource or what it owned, a type, one correlation id and a time span. An event must match all you set. With none, the hold covers every event.
+
+- Each hold has a reason, such as a case number.
+- It can have a review date. After it, the list shows **review overdue**.
+- Holds are released, never deleted.
+
+Details names the holds that keep an event, only for those with `audit.event.read`, because a reason can name a case.
+
+## Restrict a person's events
+
+Someone may ask you to erase their events while the law requires you to keep the log (GDPR Art. 17(3)). Restrict their events instead (Art. 18). The plugin then hides who they are, and deletes nothing. [Privacy](../../kigumi/docs/operations/privacy.md#someone-asks-to-be-erased) explains when to do this.
+
+On the page, open **Restrictions**. You give a reason, such as the request's ticket, and type the person's ref again. The page first shows how many events it covers.
+
+- **It covers events up to a cutoff,** which is now unless you set an earlier time.
+- **You can't restrict your own events.**
+- **A person has one restriction at a time.** To change it, lift it and place a new one.
+- **Restrictions are lifted, never deleted.** The audit log names the person only by the pseudonym.
+
+### What is hidden
+
+In their events, and in others' events about them:
+
+| Value | Shows as |
+|---|---|
+| Their ref | A pseudonym: `pseudo:` and 16 characters, always the same for a person. |
+| Their sessions, addresses, token ids and browsers | `restricted` |
+
+This holds on the page, in Details, in the Audit tabs, in searches, in the filters' suggestions and in exports. Details shows when values are hidden.
+
+**Searching** for the person finds only their events after the cutoff. Searching for the pseudonym finds those before it.
+
+### What is not hidden
+
+- **The bundle for auditors.** It is the evidence the law keeps the log for.
+- **Their own events, from themselves.**
+- **Text someone typed** that names them another way, such as in a reason.
+- **kigumi's log and the other sinks.** Only their retention deletes events.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `retentionDays` | `90` | How many days of events the store keeps, 1 to 3650; older ones are deleted each hour, but for those core's legal holds cover. The same as `retention.days`: set one |
-| `retention` | | How long the store keeps events, by kind |
-| `retention.days` | `90` | Days to keep the events no rule matches, 1 to 3650 |
-| `retention.rules` | none | Up to 50 rules, the first an event matches says its days: `types` (exact, or a prefix ending in `*`), `classes` (such as `authentication`) and `severities`, each of which, when set, must match, and `days`. Such as `[{types: ["core.session.*"], days: 400}, {classes: [account_change], days: 730}]` |
-| `entityTab` | | The Audit tab on catalog entity pages; unset, components, APIs, resources, systems, domains, workflows, instances, users, groups and service accounts |
-| `entityTab.match` | | Entities that get the Audit tab: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` (needs a catalog that applies it). A `filter` (CEL) is refused |
+| `retentionDays` | `90` | Days to keep events, 1 to 3650. The same as `retention.days`: set only one. |
+| `retention` | | How long to keep events, by kind. See [Retention](#retention). |
+| `retention.days` | `90` | Days to keep events that match no rule, 1 to 3650. |
+| `retention.rules` | none | Up to 50 rules. Each has `days` and at least one of `types`, `classes` and `severities`. |
+| `entityTab` | see below | Which entities have the Audit tab. |
+| `entityTab.match` | | An [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors). A `filter` (CEL) is refused. `not` needs a catalog that supports it. |
+
+**A type** in a rule is exact, or a prefix that ends in `*`. **A class** is one of [kigumi's event classes](../../kigumi/docs/audit-events.md#fields), such as `authentication`.
+
+**Without `entityTab`,** these kinds have the tab: component, API, resource, system, domain, workflow, instance, user, group and service account.
 
 ## Operations
 
-- **Store:** `audit.db` in the plugin's data directory (`KIGUMI_DATA_DIR`), SQLite in WAL mode, every batch synced to disk before core hears it was taken. Back it up as any SQLite file (`sqlite3 audit.db ".backup x.db"`). Its events are never the only copy: a store filled again gets them from core's files. Its restrictions and the key their pseudonyms are made with are only here: a store lost without a backup shows restricted people's events unmasked, which `RestrictionsKept` then says, until they are placed again. [Backup](../guides/backup.md)
-- **Health:** `StoreWritable` says whether the last batch was written; `ChainIntact` whether every event received linked and verified, and is `False` too when an event comes with a seq the store already has but other content, as when core's log was restored from an older backup; `RestrictionsKept` whether every restriction the trail records is in the store. None stops the page: core sends a failed batch again.
-- **Size:** about 1 KiB an event. The retention bounds it; holds keep more.
-- **Holds are core's:** the store keeps a copy of those core last sent, so it needs no backup for them; a store filled again gets them with the next batch.
+### Backup
+
+The store is `audit.db` in the plugin's data directory (`KIGUMI_DATA_DIR`), a SQLite database:
+
+```sh
+sqlite3 audit.db ".backup x.db"
+```
+
+- **Events are also in kigumi's log,** so you can fill the store again. Stop kigumi, delete the cursor `<audit.dir>/<instance>/sinks/audit.json`, and start kigumi. While it runs, it writes the cursor again. The legal holds come back with the next batch.
+- **Restrictions are only here,** and so is the key their pseudonyms are made with. Without a backup, a lost store shows restricted people again. The health condition `RestrictionsKept` then turns false. Restore a backup, or place the restrictions again. Placing them hides the people again, but the condition stays false until the old restriction events leave the store.
+
+See [Backup](../guides/backup.md) for all plugins.
+
+### Health
+
+| Condition | False when |
+|---|---|
+| `StoreWritable` | The last batch couldn't be saved. kigumi sends it again. |
+| `ChainIntact` | An event doesn't link or verify. Also when a number the store has comes again with another event, such as after kigumi's log was restored from an older backup. |
+| `RestrictionsKept` | The audit log has a restriction that the store lost. |
+
+The page works in all three cases.
+
+### Size
+
+About 1 KiB per event. The retention limits it, and legal holds add to it. Every batch is synced to disk before kigumi hears it was taken. Old events are deleted every hour.
+
+### Metrics
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `audit_events_received_total` | counter | `instance` | Events taken from core and kept |
-| `audit_chain_problems_total` | counter | `instance` | Events that did not link to the one before, or checkpoints that did not verify. Any is worth a look: an edited or lost event |
+| `audit_chain_problems_total` | counter | `instance` | Events that don't link to the one before, and checkpoints that don't verify. Look into any: an event was edited or lost |
 | `audit_events_pruned_total` | counter | | Events deleted for being past their retention |
-| `audit_events_held` | gauge | | Events past their retention that legal holds keep |
-| `audit_holds_active` | gauge | | Core's active legal holds, as its last batch said |
+| `audit_events_held` | gauge | | Events that only a legal hold still keeps |
+| `audit_holds_active` | gauge | | Active legal holds, as of the last batch |
 | `audit_store_events` | gauge | | Events in the store |
 | `audit_store_bytes` | gauge | | Size of the store's database |
 | `audit_query_duration_seconds` | histogram | `op` (`events`, `export`) | How long reading events took |

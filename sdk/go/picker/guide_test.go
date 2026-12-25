@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	guidePath = "../../../guides/pickers.md"
-	dir       = "sdk/go/picker"
-	base      = "/_kigumi/cap/picker.v1/pickers"
+	guides = "../../../guides"
+	dir    = "sdk/go/picker"
+	base   = "/_kigumi/cap/picker.v1/pickers"
 )
 
 func contractDoc(t *testing.T, file string) *openapitest.Doc {
@@ -41,25 +41,25 @@ func contractDoc(t *testing.T, file string) *openapitest.Doc {
 
 func guideBlocks(t *testing.T) []guide.Block {
 	t.Helper()
-	blocks, err := guide.Read(guidePath)
+	blocks, err := guide.ReadAll(guides)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return blocks
 }
 
-// Every yaml, json, html, js and go block of guides/pickers.md is read by
+// Every yaml, json, html, js and go block of the pickers guide is read by
 // the tests of the directory its marker names, so an example cannot be
 // added without one that runs it.
 func TestGuideBlocksAreAllMarked(t *testing.T) {
 	blocks := guideBlocks(t)
-	for _, u := range guide.Unmarked(guidePath, blocks) {
+	for _, u := range guide.Unmarked(blocks) {
 		t.Errorf("%s has no <!-- test: <directory> --> marker before it", u)
 	}
 	known := []string{dir, "sdk/go/workflowfields", "ui-shell"}
 	for _, b := range blocks {
 		if b.Dir != "" && !slices.Contains(known, b.Dir) {
-			t.Errorf("%s:%d: no tests in %s read the guide", guidePath, b.Line, b.Dir)
+			t.Errorf("%s:%d: no tests in %s read the guide", b.File, b.Line, b.Dir)
 		}
 	}
 	if len(blocks) < 10 {
@@ -70,7 +70,7 @@ func TestGuideBlocksAreAllMarked(t *testing.T) {
 // The guide gives the texts of a row a permission check disables, as the
 // package has them, so the guide and the pickers never say two things.
 func TestGuideDisabledTexts(t *testing.T) {
-	b, err := os.ReadFile(guidePath)
+	b, err := os.ReadFile(filepath.Join(guides, "pickers.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestGuideGoExampleIsTheFile(t *testing.T) {
 		if b.Lang == "go" {
 			n++
 			if b.Arg != "example_test.go" || b.Text != string(src) {
-				t.Errorf("the go block at line %d is not example_test.go: change the guide with the file", b.Line)
+				t.Errorf("%s:%d: the go block is not example_test.go: change the guide with the file", b.File, b.Line)
 			}
 		}
 	}
@@ -134,7 +134,7 @@ func TestGuideExamples(t *testing.T) {
 				status = 400
 			}
 			if err := doc.CheckResponse("GET", path, status, "application/json", []byte(b.Text)); err != nil {
-				t.Errorf("line %d: the %s example: %v", b.Line, b.Arg, err)
+				t.Errorf("%s:%d: the %s example: %v", b.File, b.Line, b.Arg, err)
 			}
 		case "manifest":
 			var m map[string]any
@@ -143,7 +143,7 @@ func TestGuideExamples(t *testing.T) {
 			}
 			js, _ := json.Marshal(m)
 			if err := plugin.CheckResponse("GET", "/_kigumi/manifest", 200, "application/json", js); err != nil {
-				t.Errorf("line %d: the manifest: %v", b.Line, err)
+				t.Errorf("%s:%d: the manifest: %v", b.File, b.Line, err)
 			}
 			if p, _ := m["provides"].([]any); len(p) != 1 || p[0] != picker.Capability {
 				t.Errorf("the manifest provides %v, not %s", m["provides"], picker.Capability)
@@ -153,7 +153,7 @@ func TestGuideExamples(t *testing.T) {
 			config = []byte(b.Text)
 		case "node", "example_test.go":
 		default:
-			t.Errorf("line %d: no test knows what %q is", b.Line, b.Arg)
+			t.Errorf("%s:%d: no test knows what %q is", b.File, b.Line, b.Arg)
 		}
 	}
 	for _, want := range []string{"suggest", "notice", "lookup", "error", "manifest", "config", "node", "example_test.go"} {

@@ -11,7 +11,7 @@ import (
 	"kigumi.sadman.xyz/kigumi/spec/openapitest"
 )
 
-// The example provider, which guides/pickers.md shows, answers as the
+// The example provider, which guides/writing-pickers.md shows, answers as the
 // contract has it: every answer, the errors too, is checked against it.
 func TestExampleProviderFitsTheContract(t *testing.T) {
 	b, err := spec.FS.ReadFile("capabilities/picker.v1/openapi.yml")

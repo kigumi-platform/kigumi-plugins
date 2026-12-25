@@ -482,7 +482,7 @@ func (s *server) manifest() map[string]any {
 				{"type": s.runChangedType(), "visibility": "browser",
 					"description": "A run of a Workflow was queued, started, waited, finished or was deleted; subject is the Workflow, or the entity the run was started for. Browsers ask for the runs again"},
 				{"type": s.triggerChangedType(), "visibility": "browser",
-					"description": "A Workflow's schedule was paused or resumed, in kigumi or in Dagu; subject is the Workflow. Browsers ask for it again"},
+					"description": "A Workflow's schedule was paused or resumed in Dagu; subject is the Workflow. Browsers ask for it again"},
 			},
 		},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1", picker.Capability},

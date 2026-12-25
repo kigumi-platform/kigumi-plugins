@@ -1,6 +1,6 @@
 // Package tracing sends a plugin's own spans to the OpenTelemetry collector
 // core sends its spans to. Core gives a managed plugin the OTEL_* settings
-// for it while telemetry.tracing is on (plugins[].tracing changes them);
+// for it while telemetry.tracing is on (plugins[].telemetry.tracing changes them);
 // an external plugin is given them where it runs. Setup reads them, and
 // makes sdk/go/logs record spans: a server span for each request
 // (logs.Middleware), a client span for each call (logs.Transport) and an

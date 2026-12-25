@@ -1,13 +1,13 @@
 # audit-sink-http
 
-Keeps a copy of core's [audit log](../../kigumi/docs/operations.md#audit-sinks) in a log service over HTTP, away from the host core runs on:
+Sends a copy of [kigumi's audit log](../../kigumi/docs/operations/audit-sinks.md) to a log service over HTTP, away from the host kigumi runs on.
 
-- any endpoint that takes JSON lines (`jsonl`);
-- Splunk, through its HTTP Event Collector (`splunk-hec`);
-- Elasticsearch or OpenSearch, through `_bulk` (`elastic-bulk`);
-- Datadog, through its logs intake (`datadog`).
-
-It provides `audit-sink.v1`. Core sends it events only when `audit.sinks` names it.
+| Service | `format` |
+|---|---|
+| Splunk, through its HTTP Event Collector | `splunk-hec` |
+| Elasticsearch or OpenSearch, through `_bulk` | `elastic-bulk` |
+| Datadog, through its logs intake | `datadog` |
+| Anything that takes JSON lines | `jsonl` |
 
 ## Quick start
 
@@ -22,41 +22,70 @@ plugins:
       index: kigumi_audit
 audit:
   sinks:
-    - plugin: audit-sink-http
+    - plugin: audit-sink-http      # without this, the plugin gets no events
       maxDelay: 30m
 ```
 
-## What it sends
+Then check that events arrive: `kigumi status` shows the condition `SinkReachable`. It is true when the last send worked and the service can be reached.
 
-Each event goes as the line core wrote, unchanged, so its hash still matches. With `schema: ocsf` it goes as an [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) event instead, holding that line whole under `unmapped.kigumi`, in the same format:
+## Formats
 
-- `jsonl`: one event per line, `Content-Type: application/x-ndjson`.
-- `splunk-hec`: one HEC event per audit event, with `time` the event's, `host` the core instance, `source` from `service`, `sourcetype` `kigumi:audit` (`kigumi:audit:ocsf` with `schema: ocsf`), and `index` when set. An answer with a `code` other than 0 is a failure.
-- `elastic-bulk`: a `create` of each event in `index`, with the event's `id` as `_id`, so an event sent twice is indexed once: a `409` for it counts as taken. Any other failed item fails the batch.
-- `datadog`: one log per event, `ddsource: kigumi`, the event as `message` (Datadog parses it), tags `audit_type` and `outcome`.
+| `format` | `url` | The token is sent as |
+|---|---|---|
+| `jsonl` | Your endpoint | `Authorization: Bearer` |
+| `splunk-hec` | The collector's `/services/collector/event` | `Authorization: Splunk` |
+| `elastic-bulk` | The cluster's `/_bulk` | `Authorization: ApiKey` |
+| `datadog` | The intake's `/api/v2/logs`, such as `https://http-intake.logs.datadoghq.eu/api/v2/logs` | `DD-API-KEY` |
 
-For Splunk, Security Lake and Sentinel, see [Sending to a SIEM](../../kigumi/docs/operations.md#sending-to-a-siem).
+**`jsonl`** sends one event per line, as `application/x-ndjson`.
 
-## Delivery
+**`splunk-hec`** sends one HEC event per audit event:
 
-- The plugin answers core only once the service answered `2xx`. Anything else, and core sends the same events again later, until the service takes them: nothing is skipped. Events may arrive twice after a failure; deduplicate on the event's `id`, as `elastic-bulk` does.
-- Redirects are not followed, since they would carry the credential elsewhere.
-- The credential is read from `tokenFile` for each send: replace the file to rotate it, with no restart.
-- `url` must be `https`, except to a loopback address, such as a collector agent on the same host.
-- The health condition `SinkReachable` says whether the last send went through and whether the endpoint can be reached; see it with `kigumi status`.
+| Field | Value |
+|---|---|
+| `time` | The event's time |
+| `host` | The kigumi instance |
+| `source` | `service` from the config |
+| `sourcetype` | `kigumi:audit`, or `kigumi:audit:ocsf` with `schema: ocsf` |
+| `index` | `index` from the config, when set |
+
+An answer with a `code` other than 0 is a failure.
+
+**`elastic-bulk`** creates each event in `index`, with the event's `id` as `_id`. An event sent twice is therefore stored once: a `409` for it counts as taken. Any other failed item fails the batch.
+
+**`datadog`** sends one log per event. The event is the `message`, which Datadog parses. It has `ddsource: kigumi`, the kigumi instance as `hostname`, and the tags `audit_type` and `outcome`.
+
+### Which schema?
+
+- **`schema: kigumi`,** the default, sends each event exactly as kigumi wrote it. `kigumi audit verify` checks the copy from its hashes and checkpoints. Use this for an archive.
+- **`schema: ocsf`** sends [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) events, for SIEMs and data lakes. Each holds the original whole under `unmapped.kigumi`, which `kigumi audit verify` can still check.
+
+[Sending to a SIEM](../../kigumi/docs/operations/audit-sinks.md#sending-to-a-siem) has the settings for each product.
+
+## If a send fails
+
+Only a `2xx` answer counts as taken. After anything else, kigumi sends the same events again until the service takes them, so none is skipped.
+
+Events can arrive twice after a failure. Deduplicate on the event's `id`, as `elastic-bulk` does.
+
+## Security
+
+- **HTTPS only,** except to a loopback address, such as a collector on the same host.
+- **To change the token,** replace the file. It is read for each send, so no restart is needed.
+- **Redirects are not followed.** They would take the token elsewhere.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `url` | | Where events are posted: `https`, or `http` to a loopback address only. For `splunk-hec` the collector's `/services/collector/event`, for `elastic-bulk` the cluster's `/_bulk`, for `datadog` the intake's `/api/v2/logs`, such as `https://http-intake.logs.datadoghq.eu/api/v2/logs` |
-| `format` | `jsonl` | `jsonl`, `splunk-hec`, `elastic-bulk` or `datadog` |
-| `tokenFile` | | A file holding the credential, such as a mounted secret, read for each send. Sent as `Authorization: Bearer` (`jsonl`), `Authorization: Splunk` (`splunk-hec`), `Authorization: ApiKey` (`elastic-bulk`) or `DD-API-KEY` (`datadog`). Unset, none is sent |
-| `index` | | For `elastic-bulk` the index events go in (default `kigumi-audit`); for `splunk-hec` an index the token may write to (default the token's) |
-| `schema` | `kigumi` | `kigumi`: events as core wrote them, whose hashes and checkpoints `kigumi audit verify` checks; `ocsf`: [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) 1.1.0 events, for SIEMs and data lakes that take OCSF, each with the event as core wrote it under `unmapped.kigumi` |
-| `service` | `kigumi` | For `splunk-hec` the `source`, for `datadog` the `service` events are filed under |
-| `caFile` | | A PEM file of the certificate authorities to trust for the endpoint, such as a private CA; default the system's |
-| `timeoutSeconds` | `30` | How long a send may take, 1 to 120 |
+| `url` | required | Where to send events. See [Formats](#formats). |
+| `format` | `jsonl` | `jsonl`, `splunk-hec`, `elastic-bulk` or `datadog`. |
+| `tokenFile` | | A file with the token, on one line, such as a mounted secret. Without it, none is sent. |
+| `index` | | For `elastic-bulk`, the index to write to, `kigumi-audit` by default. For `splunk-hec`, an index the token may write to, the token's own by default. |
+| `schema` | `kigumi` | `kigumi`: events as kigumi wrote them. `ocsf`: [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) 1.1.0 events. See [Which schema?](#which-schema). |
+| `service` | `kigumi` | The `source` in Splunk, or the `service` in Datadog. |
+| `caFile` | the system's | A PEM file of the certificate authorities to trust, such as a private CA. |
+| `timeoutSeconds` | `30` | How long a send may take, 1 to 120. |
 
 ## Development
 

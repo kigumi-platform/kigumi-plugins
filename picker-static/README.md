@@ -2,11 +2,11 @@
 
 Pickers of fixed lists you write in kigumi.yml, such as cloud regions, machine sizes or cost centres. Use them on plugin pages and in Workflow forms, where people pick from the list instead of typing.
 
-It provides `picker.v1`.
+- **Narrow the list** with parameters, such as only the regions of one cloud.
+- **Limit it to groups:** the whole picker, or single items.
+- **Checked when a run starts:** a value that isn't on the list, or that the user can't see, is refused.
 
-- **Narrowed by parameters:** tag items, and a field shows only those that match, such as the regions of one cloud.
-- **Limited to groups:** a whole picker, or single items, for some groups only.
-- **Checked when a run starts:** a Workflow engine asks the picker about each value, so a value that isn't on the list, or that the user can't see, is refused.
+It provides `picker.v1`.
 
 ## Quick start
 
@@ -40,16 +40,31 @@ spec:
           cloud: "{spec.cloud}"   # from the entity the run is for
 ```
 
-Or on a page, `<kigumi-picker source="picker-static/regions" cloud="aws"><input name="region"></kigumi-picker>`. To give a picker a short name everyone uses, add it to kigumi.yml's `pickers`, as in the [pickers guide](../guides/pickers.md).
+Or on a page:
+
+```html
+<kigumi-picker source="picker-static/regions" cloud="aws"><input name="region"></kigumi-picker>
+```
+
+To give a picker a short name that everyone uses, add it to kigumi.yml's `pickers`: see [Named pickers](../guides/pickers.md#named-pickers).
 
 ## What it offers
 
-- Suggestions are the items in their order. What people type matches the value, label, description and group, without case; items whose value or label start with it come first.
-- A parameter takes values comma-separated. An item is offered when, for each parameter given, one of its tags is among them. Without the parameter, every item is offered.
-- `values`, the other fields of a form, doesn't narrow a static list and is ignored.
-- An item someone can't see is missing to them. One that is there but not offered with the parameters given, or one with `disabled`, is listed but can't be picked.
-- People see only the pickers they may use; other pickers answer `404 picker_not_found`. Core, checking kigumi.yml's named pickers, and a plugin asking for itself, such as the workflows plugin checking a Workflow, see every picker in the listing but no items.
-- A change to the configuration applies when core sends it. A bad one is refused, and the pickers stay as they were.
+**Order.** The items come in your order. When people type, items whose value or label starts with the text come first. It is looked for in the value, label, description and group, in any case.
+
+**Parameters.** An item is offered when one of its tags matches, for each parameter given. Several values are separated by commas. Without a parameter, every item is offered.
+
+**What can't be picked.** An item with `disabled` is listed with its reason, but can't be picked. When a field already has an item that doesn't match the parameters, it shows by name, marked as not offered.
+
+**Who sees what.**
+
+- People see only the pickers they can use. Others answer `404 picker_not_found`.
+- An item someone can't see is missing to them, like one that doesn't exist.
+- Core and other plugins, when they check a configuration, see every picker in the listing but no items.
+
+**Other fields of a form** (`depends`) don't narrow these lists.
+
+**Changes** to the configuration apply when core sends them. One with a mistake is refused, and the pickers stay as they were.
 
 ## Configuration
 

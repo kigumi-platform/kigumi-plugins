@@ -2,29 +2,23 @@
 
 kigumi on one host, from container images:
 
-- **`kigumi`:** the bundle image. Core runs the trust root (auth-basic,
-  permission-rbac, catalog) and the UI as plugins it manages, inside its own
-  container.
-- **`api-docs`:** a plugin in a container of its own, as an external plugin.
-  Run any plugin you do not trust as much as core this way.
+- **`kigumi`:** the bundle image. Core runs the sign-in, permission, catalog and UI plugins inside its own container.
+- **`api-docs`:** a plugin in its own container. Run any plugin this way that you don't trust as much as core.
 
-Both are hardened: non-root, read-only root filesystem, no capabilities, no
-privilege escalation. Data lives in the `kigumi-data` volume.
+Both run as a non-root user with a read-only file system, no capabilities and no way to gain privileges. Data is in the `kigumi-data` volume.
 
 ## Run it
 
-1. Build the images, in this repository (kigumi core must be checked out next
-   to it):
+1. Build the images in this repository. The kigumi core repository must be next to it:
 
    ```sh
    make bundle
    make image PLUGIN=api-docs
    ```
 
-   Or use published images: set `KIGUMI_BUNDLE_IMAGE` and
-   `KIGUMI_API_DOCS_IMAGE` to them, pinned by digest.
+   To use published images instead, set `KIGUMI_BUNDLE_IMAGE` and `KIGUMI_API_DOCS_IMAGE`. Pin them by digest.
 
-2. Make the token core and api-docs share:
+2. In this folder, make the token that core and api-docs share:
 
    ```sh
    ./make-secrets.sh
@@ -43,26 +37,15 @@ privilege escalation. Data lives in the `kigumi-data` volume.
      users add admin --groups admins --data-dir /data/auth-basic
    ```
 
-5. Open <http://127.0.0.1:8080> and sign in as `admin`. To use another
-   port, set `KIGUMI_PORT` before `up`.
+5. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
 
-`docker compose ps` shows both containers healthy once every plugin is
-ready.
+`docker compose ps` shows both containers as healthy once every plugin is ready.
 
 ## Make it yours
 
-- **Your catalog:** mount your catalog folder read-only and point
-  `catalog-source-fs`'s `path` at it in `kigumi.yml`.
-- **Your policies:** the example policies make group `admins` all-powerful and
-  let everyone else read what their groups own. Mount your own policy folder
-  and list it under `permission-rbac`'s `sources`.
-- **More plugins:** every plugin is in the bundle, under
-  `/usr/lib/kigumi/plugins/<name>/<name>`. Add one to `kigumi.yml` with that
-  `run` path, or run its own image as `api-docs` is run here, with a token of
-  its own in `make-secrets.sh`.
-- **Expose it:** put a TLS reverse proxy in front and set `server.baseUrl` to
-  the URL people open.
+- **Your catalog:** mount your catalog folder read-only. Point `catalog-source-fs`'s `path` at it in `kigumi.yml`.
+- **Your policies:** mount your policy folder and list it in `permission-rbac`'s `sources`. The example policies let the group `admins` do everything, and everyone else read what their groups own.
+- **More plugins:** every plugin is in the bundle. Add one to `kigumi.yml` with `run: /usr/lib/kigumi/plugins/<name>/<name>`. Or run its own image, as `api-docs` does here, with its own token in `make-secrets.sh`.
+- **Other people:** put a TLS reverse proxy in front, and set `server.baseUrl` to the URL people open.
 
-Every option is in kigumi's `docs/configuration.md` and each plugin's README.
-Running the images elsewhere, such as on Kubernetes, is in kigumi's
-`docs/containers.md`.
+Next: [kigumi's configuration](../../../kigumi/docs/configuration.md), and [containers](../../../kigumi/docs/containers.md) for Kubernetes and other platforms.

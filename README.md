@@ -2,79 +2,153 @@
 
 First-party plugins for [kigumi](https://kigumi.sadman.xyz/kigumi), the plugin-first internal developer platform.
 
-kigumi core only routes, runs plugins and signs identities. Everything people use (sign-in, the software catalog, permissions, workflows, the UI) is a plugin from this repository. Install the ones you need, swap the ones you don't like, and add your own next to them.
+kigumi core only routes requests, runs plugins and signs identities. Everything people use is a plugin from this repository: sign-in, the software catalog, permissions, workflows and the UI. Install the ones you need, swap the ones you don't like, and add your own.
 
 > **Status:** in active development. APIs and config may change.
+
+## Try it
+
+The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. You need Go, git and curl, and kigumi checked out next to this repository. In either repository:
+
+```sh
+make demo
+```
+
+Open http://127.0.0.1:8080 and sign in:
+
+| User | Password | Sees |
+|---|---|---|
+| `alice` | `alicepass` | Everything, as an admin |
+| `bob` | `bobpass1` | What the `dev` group may see |
+| `carol@example.com` | `carolpass` | The same as bob, through single sign-on |
+| Guest | | Home, kigumi's docs and API docs |
+
+The [demo guide](examples/demo/README.md) has what to try, the ports, and how to stop and reset. To run kigumi from container images, see [Compose](examples/compose/README.md).
+
+To build your own portal from an empty folder, follow [Getting started](../kigumi/docs/getting-started.md). [Concepts](../kigumi/docs/concepts.md) explains the words these docs use.
+
+## Install a plugin
+
+Build the plugins, then add the ones you want to `kigumi.yml`:
+
+```sh
+make build    # each plugin goes to <plugin>/bin/<plugin>
+```
+
+```yaml
+apiVersion: kigumi/v1
+
+plugins:
+  - name: catalog
+    run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
+  - name: catalog-source-git
+    run: ./kigumi-plugins/catalog-source-git/bin/catalog-source-git
+    config:
+      url: https://git.example.com/platform/catalog.git
+```
+
+kigumi starts each plugin, restarts it if it fails and gives it a private data directory. Each plugin's README lists its settings. A plugin can also run [as a separate service](../kigumi/docs/plugins/running.md).
+
+**Check the config** before you deploy, such as in CI:
+
+```sh
+kigumi validate -c kigumi.yml
+```
+
+It checks every plugin's settings and dependencies and starts nothing. For completion and errors in your editor, `kigumi schema -c kigumi.yml` prints a JSON Schema. Both read the `bin/plugin.yml` next to each binary, which `make build` writes. A plugin also prints it with `--manifest`.
+
+## Guides
+
+| You want to | Read |
+|---|---|
+| Back up what plugins keep | [Backup](guides/backup.md) |
+| Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
+| Let a form field suggest values | [Pickers](guides/pickers.md) |
+| Connect repositories, and tell CI what a change touches | [Repositories](guides/repositories.md) |
+| Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
 
 ## Plugins
 
 ### Sign-in
 
+Install several at once. People choose on one sign-in page.
+
 | Plugin | What it does |
 |---|---|
-| [auth-oidc](auth-oidc/README.md) | Single sign-on with any OpenID Connect provider: Keycloak, Entra ID, Google, Authentik, Dex |
-| [auth-basic](auth-basic/README.md) | Username and password accounts, managed from the command line |
-| [auth-guest](auth-guest/README.md) | Read-only guest access, opt-in or for everyone |
-| [auth-token](auth-token/README.md) | API tokens: scripts and tools call kigumi's API as the user who made the token, CI pipelines as a service account their team owns |
-
-Install several at once. Users pick on one sign-in page.
+| [auth-oidc](auth-oidc/README.md) | Single sign-on with any OpenID Connect provider, such as Keycloak, Entra ID, Google or Dex |
+| [auth-basic](auth-basic/README.md) | Usernames and passwords, managed from the command line |
+| [auth-guest](auth-guest/README.md) | Read-only guest access |
+| [auth-token](auth-token/README.md) | API tokens for people's scripts, and service accounts for CI |
 
 ### Software catalog
 
-| Plugin | What it does |
-|---|---|
-| [catalog](catalog/README.md) | Catalog of services, APIs, resources, teams and people, with search, filters and a relations graph |
-| [catalog-source-git](catalog-source-git/README.md) | Loads catalog files from a git repository |
-| [catalog-source-fs](catalog-source-fs/README.md) | Loads catalog files from a directory |
-| [catalog-source-signins](catalog-source-signins/README.md) | Lists the users who sign in, and their groups, where your own catalog files do not |
-| [catalog-source-ical](catalog-source-ical/README.md) | Loads calendars, from iCalendar feeds or CalDAV, as schedules: holidays, maintenance windows, freezes |
-| [catalog-api-docs](catalog-api-docs/README.md) | Interactive OpenAPI docs on catalog API pages |
-
 Backstage `catalog-info.yaml` files work as they are.
 
-### Workflows
+| Plugin | What it does |
+|---|---|
+| [catalog](catalog/README.md) | Services, APIs, resources, teams and people, with search and a relations graph |
+| [catalog-source-git](catalog-source-git/README.md) | Loads catalog files from a git repository |
+| [catalog-source-fs](catalog-source-fs/README.md) | Loads catalog files from a directory |
+| [catalog-source-signins](catalog-source-signins/README.md) | Adds the people who sign in, and their groups, when your files don't have them |
+| [catalog-source-ical](catalog-source-ical/README.md) | Loads calendars as schedules: holidays, maintenance windows, freezes |
+| [catalog-api-docs](catalog-api-docs/README.md) | Interactive OpenAPI docs on API pages |
+| [catalog-validation](catalog-validation/README.md) | Your own rules for catalog entities, shown as problems and checked in CI |
+| [catalog-defaults](catalog-defaults/README.md) | Fills in fields that entities leave out, such as an `env` label |
+
+### Workflows and deployments
 
 | Plugin | What it does |
 |---|---|
-| [workflows](workflows/README.md) | Self-service workflows: guided forms that start runs, from a Workflows page or an entity's page, and their runs, graphs and logs on entity pages |
+| [workflows](workflows/README.md) | Guided forms that start runs, and the runs on entity pages |
 | [workflow-dagu](workflow-dagu/README.md) | Runs workflows on [Dagu](https://github.com/dagucloud/dagu) |
-| [deployments](deployments/README.md) | A Deployments tab: what is live in each environment and what went before, from your deploy tools, with a grid of where a component runs |
-| [deployment-source-workflows](deployment-source-workflows/README.md) | Deployments from the runs of deploy Workflows, on any workflow engine |
+| [deployments](deployments/README.md) | A Deployments tab: what is live in each environment, and what was before |
+| [deployment-source-workflows](deployment-source-workflows/README.md) | Shows the runs of deploy Workflows as deployments |
+
+### Repositories, registries and events
+
+| Plugin | What it does |
+|---|---|
+| [scm](scm/README.md) | Connects git hosts: starts workflows on pushes and pull requests, and shows pull requests and branches |
+| [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, and shows images and tags |
+| [event-intake](event-intake/README.md) | Takes in events from CI, deploy, test and incident tools |
 
 ### Docs
 
+TechDocs sites with `mkdocs.yml` work as they are.
+
 | Plugin | What it does |
 |---|---|
-| [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page with search, the pages with their navigation, and a tab on the entities they document |
-| [docs-source-git](docs-source-git/README.md) | Serves documentation pages from git repositories on the hosts you allow |
-| [docs-source-fs](docs-source-fs/README.md) | Serves documentation pages from folders |
-| [diagram-d2](diagram-d2/README.md) | Draws D2 diagrams in docs pages, on the server, in kigumi's colours |
+| [docs](docs/README.md) | A Docs page with search, and a Docs tab on the entities they are about |
+| [docs-source-git](docs-source-git/README.md) | Serves pages from git repositories |
+| [docs-source-fs](docs-source-fs/README.md) | Serves pages from folders |
+| [diagram-d2](diagram-d2/README.md) | Draws D2 diagrams in pages |
 
-TechDocs sites with `mkdocs.yml` work as they are.
+### Notifications and calendar
+
+| Plugin | What it does |
+|---|---|
+| [notifications](notifications/README.md) | Each person's inbox, and routing for teams |
+| [notify-email](notify-email/README.md) | Notifications by email |
+| [notify-webhook](notify-webhook/README.md) | Notifications and events to webhooks that teams declare in the catalog |
+| [calendar](calendar/README.md) | One calendar of schedules and of plugins' events |
 
 ### Audit
 
 | Plugin | What it does |
 |---|---|
-| [audit](audit/README.md) | An Audit page and an Audit tab on catalog entities: core's audit trail of recent weeks to search, follow live and export, each event's place in the signed chain checked, and bundles auditors verify |
-| [audit-sink-s3](audit-sink-s3/README.md) | Keeps core's audit trail in S3 or a compatible store, under Object Lock when asked |
-| [audit-sink-syslog](audit-sink-syslog/README.md) | Sends core's audit trail to syslog (RFC 5424), over TLS by default |
-| [audit-sink-http](audit-sink-http/README.md) | Posts core's audit trail as JSON lines to a log service, such as a SIEM |
+| [audit](audit/README.md) | Search, follow and export the audit trail, and check that nothing in it was changed |
+| [audit-sink-s3](audit-sink-s3/README.md) | Keeps a copy in S3 or a compatible store, locked if you want |
+| [audit-sink-syslog](audit-sink-syslog/README.md) | Sends a copy to syslog |
+| [audit-sink-http](audit-sink-http/README.md) | Sends a copy to a log service, such as a SIEM |
 
 ### Platform
 
 | Plugin | What it does |
 |---|---|
-| [permission-rbac](permission-rbac/README.md) | Roles, bindings and allow/deny policies with conditions. Default deny |
-| [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
-| [picker-static](picker-static/README.md) | Pickers of fixed lists from its configuration, such as cloud regions or machine sizes, for pages and Workflow fields, optionally limited to groups |
-| [catalog-validation](catalog-validation/README.md) | Rules as code: ValidationRule entities, CEL checks every entity they match must pass, shown as problems and failing `kigumi catalog validate` in review |
-| [catalog-defaults](catalog-defaults/README.md) | Defaults as code: DefaultRule entities fill in the fields an entity left out, such as an `env` label from its namespace, the same for every source |
-| [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, teams route theirs as code, and each person's inbox keeps what they were sent |
-| [calendar](calendar/README.md) | One calendar of the catalog's schedules, such as holidays and business hours, and of plugins' events, such as maintenance windows, in layers each person turns on and off |
-| [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |
-| [notify-webhook](notify-webhook/README.md) | Webhooks for notifications: teams declare them as catalog entities and route to them by policy, signed as Standard Webhooks |
-| [event-intake](event-intake/README.md) | Delivery events from CI, deploy, test and incident tools as CDEvents, each tied to its catalog entity and checked against who sent it, for Workflows' triggers and event subscriptions |
+| [permission-rbac](permission-rbac/README.md) | Roles, bindings and policies. What isn't allowed is denied |
+| [ui-shell](ui-shell/README.md) | Look and navigation, your branding, the home page and sign-in page |
+| [picker-static](picker-static/README.md) | Fixed lists to pick from, such as cloud regions |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
 
 ## How they fit together
@@ -168,59 +242,13 @@ flowchart TB
     style external fill:#64748b0a,stroke:#64748b80,stroke-width:1px
 ```
 
-Each arrow is a contract, labelled with its capability, from the plugin that uses it to the ones that provide it. All calls go through core. Most plugins also use `catalog.v1` and `permission.v1`, left out to keep the picture readable.
-
-## Try it
-
-The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl, with kigumi checked out next to this repository. In either repository:
-
-```sh
-make demo
-```
-
-Open http://127.0.0.1:8080 and sign in as:
-
-| User | Password | Sees |
-|---|---|---|
-| `alice` | `alicepass` | Everything, as an admin |
-| `bob` | `bobpass1` | What the `dev` group may see |
-| `carol@example.com` | `carolpass` | Same as bob, through single sign-on (Dex) |
-| Guest | | Only the home page |
-
-Dagu, the workflow engine, is at http://127.0.0.1:8090 (`admin` / `adminpass`).
-
-The [demo guide](examples/demo/README.md) has what to try, ports, and how to stop and reset.
-
-## Install a plugin
-
-Build it, then add it to `kigumi.yml`:
-
-```sh
-make build    # builds every plugin to <plugin>/bin/<plugin>, with its manifest in bin/plugin.yml
-```
-
-```yaml
-apiVersion: kigumi/v1
-
-plugins:
-  - name: catalog
-    run: ./kigumi-plugins/catalog/bin/catalog
-    trustRoot: true
-  - name: catalog-source-git
-    run: ./kigumi-plugins/catalog-source-git/bin/catalog-source-git
-    config:
-      url: https://git.example.com/platform/catalog.git
-```
-
-kigumi starts and supervises each plugin and gives it a private data directory. What each keeps there, and what to back up, is in [Backup](guides/backup.md). Plugins can also run as separate services; see the [kigumi docs](https://kigumi.sadman.xyz/kigumi). Each plugin's README lists its settings. `kigumi validate -c kigumi.yml` checks every plugin's `config` against its schema, its mount and the dependencies, from the `bin/plugin.yml` next to each binary, without starting anything: run it in CI before a deploy. A plugin prints the same manifest with `--manifest`. `kigumi schema -c kigumi.yml` turns the same files into a JSON Schema of `kigumi.yml`, for completion and errors in your editor.
-
-Conditions and templates you write in config and catalog files, CEL in permission-rbac and `{name}`-style field templates in the Dagu plugins and workflows, are in [Expressions](guides/expressions.md). How a form field suggests values, and how to add a picker, is in [Pickers](guides/pickers.md). Declaring repositories, telling CI what a change touches and who owns it, and how tools act on repositories are in [Repositories](guides/repositories.md). Taking events from CI, git hosts and deploy tools, and starting workflows or calling other tools on them, is in [Events](guides/events.md).
+Each arrow is a contract, from the plugin that uses it to the ones that provide it. All calls go through core. The picture shows the main plugins. Most of them also use `catalog.v1` and `permission.v1`.
 
 ## Build your own
 
-A plugin is any HTTP server that speaks the kigumi plugin protocol, in any language. Start with the plugin guide, `docs/plugin-development.md` in the [kigumi repository](https://kigumi.sadman.xyz/kigumi). Go plugins can use the [SDK](sdk/README.md).
+A plugin is an HTTP server that speaks kigumi's plugin protocol, in any language. Start with the [plugin guide](../kigumi/docs/plugin-development.md). In Go, use the [SDK](sdk/README.md).
 
-Every plugin here is a separate Go module with its own README, Makefile and tests, and shares no code with the others. Naming:
+Each plugin here is a Go module of its own, with a README, a Makefile and tests. They share the SDK and no other code. Names follow a pattern:
 
 - `auth-<method>` for sign-in methods
 - `catalog-source-<where>` for catalog sources
@@ -229,14 +257,14 @@ Every plugin here is a separate Go module with its own README, Makefile and test
 ## Contributing
 
 ```sh
-make test     # runs every plugin's tests
-make smoke    # the demo with the contract check in enforce mode, driven through every plugin
-make demo     # the demo, to try a change by hand
+make test     # every plugin's tests
+make smoke    # runs the demo and uses every plugin, checking each API contract
+make demo     # try a change by hand
 ```
 
-`make smoke` and `make demo` build kigumi from the core repository next to this one (`../kigumi`), or use `KIGUMI`. `make smoke` needs the demo's ports (8080, 8090, 5556) free.
+`make smoke` and `make demo` build kigumi from the repository next to this one, `../kigumi`. Set `KIGUMI` to use another binary. Stop the demo before `make smoke`: both use the [same ports](examples/demo/README.md#services-and-ports).
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), scoped by plugin: `feat(auth-basic): add users CLI`.
+A commit message is a sentence with what changes, then a body with the reason. Sign your commits.
 
 ## License
 

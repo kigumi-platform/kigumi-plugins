@@ -2,18 +2,10 @@
 
 Access control for [kigumi](https://kigumi.sadman.xyz/kigumi): roles, role bindings and allow/deny policies, written as YAML and kept in git or in the catalog.
 
-## Features
-
-- **Default deny:** nothing is allowed until a role or policy allows it.
-- **Roles and bindings** for users, groups and service accounts, with optional scope to kinds, namespaces or single entities.
-- **Deny policies** that always win, for guardrails like "nobody deletes production".
-- **Conditions in [CEL](https://cel.dev):** decide on the entity itself, such as its owner, lifecycle or labels.
-- **Group inheritance:** let sub-teams inherit a parent team's access.
-- **Owner-granted access:** entities can share access themselves, within limits you set.
-- **Fails closed:** a broken policy file never opens anything. The last good set stays in force.
-- **In force or not, on each entity's page:** each Role, RoleBinding and Policy entity shows its `Ready` condition (`entity-status.v1`): `InForce`, `Invalid` with its own problem, or `Held` when another document's problem keeps the whole change out, as the plugin loads all documents or none.
-- **Policy page** at `/permissions`: roles, bindings, rules, problems, and every permission core, the contracts and plugins declare.
-- Changes apply within seconds, no restart.
+- **Nothing is allowed until a policy allows it,** and a deny always wins.
+- **Grant access to users, groups, service accounts and plugins,** for everything or only some resources.
+- **Decide on the entity itself,** such as its owner, lifecycle or labels, with [conditions](docs/conditions.md).
+- **Changes apply within seconds.** A broken policy never opens anything: the last good set stays in force.
 
 ## Quick start
 
@@ -27,7 +19,21 @@ plugins:
         - files: {dir: /etc/kigumi/policies}
 ```
 
-Start from [`examples/policies/`](examples/policies), closed by default: admins can do everything; everyone can open plugins, make API tokens, sign command-line tools in and read the directory, reads what their groups and the groups below them own, and can only find the rest of the catalog (its title and owner). Load [`examples/policies-open/`](examples/policies-open) as well for an open catalog. See [Open or closed catalog](docs/policies.md#open-or-closed-catalog).
+Start from [`examples/policies/`](examples/policies): copy it to that directory and put your own admin group in place of `group:default/admins`. Out of the box:
+
+- Admins can do everything.
+- Everyone can open plugins, make API tokens, and see all people and groups.
+- Everyone reads what their groups own, and the groups below them. They can only find the rest of the catalog: its title and owner.
+
+For a catalog everyone can read, also load [`examples/policies-open/`](examples/policies-open). See [Open or closed catalog](docs/policies.md#open-or-closed-catalog).
+
+The policy page at `/permissions` shows the roles, bindings and rules in force, any problems, and every permission there is.
+
+| You want to | Read |
+|---|---|
+| Write policies, or see how a decision is made | [Writing policies](docs/policies.md) |
+| Grant or deny by owner, environment, time and more | [Conditions](docs/conditions.md) |
+| Keep policies in the catalog, or use the API | [Reference](docs/reference.md) |
 
 ## How it works
 
@@ -59,7 +65,7 @@ spec:
 ```
 
 - A **Role** is a set of permissions. `catalog.entity.*` matches every `catalog.entity` permission.
-- A **RoleBinding** gives a role to users, groups and service accounts, optionally only for some resources or under a condition.
+- A **RoleBinding** gives a role to users, groups, service accounts or plugins. It can be only for some resources, or under a condition.
 - A **Policy** is a list of allow and deny rules. Any matching deny wins over every allow.
 
 ```mermaid
@@ -89,13 +95,11 @@ flowchart LR
     class D,D2 deny
 ```
 
-Who may see a plugin at all is the `plugin.access` permission on that plugin. Each plugin's README lists the permissions it checks.
-
-See [Writing policies](docs/policies.md) for the full syntax, decision order, CEL conditions and the starter set.
+Who can open a plugin is the permission `plugin.access` on that plugin. Each plugin's README lists the permissions it checks.
 
 ## Policies in the catalog
 
-Policies can also live in the catalog as entities, managed like everything else:
+You can also manage policies as catalog entities:
 
 ```yaml
 config:
@@ -104,61 +108,70 @@ config:
     - catalog: {namespaces: [kigumi-system]}
 ```
 
-The catalog must load the policy kinds, `Role`, `RoleBinding` and `Policy` in the group `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`): `extraKindSchemas: [<this plugin>/schemas]`. Their refs carry the group, such as `rolebinding.rbac.kigumi:kigumi-system/b`, and so does a resource selector that names them: `kinds: [policy.rbac.kigumi]`. And permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
-
-While the catalog has not read every source (catalog.v1 `complete: false`, such as while a git source clones after a restart), its answer is never loaded: the policies last loaded stay in force, and before the first complete answer there are none, so health and `permission.v1` answer `503` and callers fail closed. See [reference](docs/reference.md#catalog-source).
-
 > [!IMPORTANT]
 > Only list namespaces that few trusted people can write to. Anyone who can create a RoleBinding there can grant themselves access.
 
-### Checking policy files
+The catalog must know these kinds, and permission-rbac must start after it. [Reference](docs/reference.md#policies-in-the-catalog) has the two settings.
 
-[`schemas/`](schemas) holds the JSON Schemas of the `spec` of `Role`, `RoleBinding` and `Policy`, kept to what this plugin loads (a test checks both ways). Check policy files in CI, as files or as catalog entities, with:
+## Checking policies in CI
 
 ```sh
 kigumi catalog validate --strict --extra-kind-schemas permission-rbac/schemas policies/
 ```
 
-`kigumi catalog schema --extra-kind-schemas permission-rbac/schemas > catalog.schema.json` gives editors the same rules, with descriptions on hover. The schemas cannot check all the plugin does: a CEL `when` that does not compile, or a binding to a role that does not exist, shows only when the plugin loads the files.
+This checks policy files and catalog entities against the [schemas](schemas). To get the same rules in your editor, with descriptions on hover, write them to a file:
 
-A permission no one declares (core, a contract or a plugin's manifest; the policy page lists them) grants nothing, since core denies every check of it. So the plugin validates its `Role` and `Policy` entities (`entity-validator.v1`): `kigumi catalog validate --server` fails on a proposed one that names an undeclared permission, a typo such as `catalog.entity.raed`, and the catalog shows a warning on a loaded one, which may name a permission of a plugin that has not started yet. Patterns with `*` are not checked. Policy files show the same as warnings on the policy page.
+```sh
+kigumi catalog schema --extra-kind-schemas permission-rbac/schemas > catalog.schema.json
+```
 
-A role that grants a permission grants what it implies too (`implies` in its declaration, such as `notifications.admin.silences.manage` implying `.read`), as core lists them. A deny names the permission itself: denying `manage` leaves `read` to the role.
+The schemas can't find everything. A condition that doesn't compile, or a binding to a role that doesn't exist, shows only when the plugin loads the policies.
+
+**To catch a typo in a permission,** such as `catalog.entity.raed`, ask a running kigumi with `kigumi catalog validate --server`. It fails on a Role or Policy entity with a name that nothing declares. Such a permission grants nothing, because kigumi denies every check of it.
+
+For policies already loaded, the same is only a warning, in the catalog or on the policy page. The plugin that declares the permission may not have started yet. Patterns with `*` aren't checked.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `sources` | required | Where policies come from: `files: {dir}` and at most one `catalog: {namespaces}` |
-| `pollInterval` | `10s` | How often to check for changes |
-| `resourceGrants.allowedPermissions` | `[]` (off) | Permissions entities may grant through `metadata.access`. Keep it narrow, such as `[catalog.entity.read]` |
+| `sources` | required | Where policies come from: `files: {dir}`, and at most one `catalog: {namespaces}`. |
+| `pollInterval` | `10s` | How often to check for changes. |
+| `resourceGrants.allowedPermissions` | `[]` (off) | Permissions entities can [grant themselves](docs/policies.md#resource-side-grants-metadataaccess), through `metadata.access`. Keep it narrow, such as `[catalog.entity.read]`. |
 
-See the [reference](docs/reference.md) for details, timing and the API.
+See the [reference](docs/reference.md#config) for details.
 
 ## Audit events
 
-The plugin records which policies decide in core's audit trail (see core's `docs/audit-events.md`):
+The plugin records which policies decide, in [kigumi's audit trail](../../kigumi/docs/audit-events.md):
 
 | Type | When |
 |---|---|
-| `permission-rbac.policy.load` | At start, and when the policy files or Policy entities change. A rejected change is a failure, and the last good set stays in force |
+| `permission-rbac.policy.load` | At start, and when the policies change. A rejected change is a failure. |
 
-Each event carries the documents' digest, so an auditor can tell which set decided at any time. The type is named after the plugin.
+Each event has a digest of the documents, so an auditor can tell which policies decided at any time. The type starts with the plugin's name in `kigumi.yml`.
 
 ## Metrics
 
-The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="permission-rbac"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+kigumi adds these to `/_kigumi/metrics` with `plugin="permission-rbac"`, along with [the SDK's metrics](../sdk/README.md#the-sdks-metrics).
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `permission_rbac_decisions_total` | counter | `result` (`allow`, `deny`) | Permission checks answered; one authorize request holds up to 1,000. A jump in `deny` after a change is a policy that took too much away |
-| `permission_rbac_plugin_decisions_total` | counter | `caller` (the plugin), `permission`, `result` (`allow`, `deny`) | Checks answered for a plugin acting for no user (`plugin:default/<name>`), so moving to scoped plugins shows what each needs: a `deny` that broke a plugin is a grant it lacks. Core checks only declared permissions, so the labels stay few |
-| `permission_rbac_entity_reads_total` | counter | `result` (`found`, `missing`, `error`) | Catalog entities read for checks from callers outside the trust root: the provider reads the entity a check is about itself, in full, rather than take the caller's word. `missing` is judged by its ref alone; an `error` answers the request 503 |
-| `permission_rbac_authorize_duration_seconds` | histogram | | How long an authorize request takes to decide all its checks, conditions included |
-| `permission_rbac_reloads_total` | counter | `result` (`applied`, `rejected`) | Reloads that found a change in the files or the catalog; `rejected` keeps the set in force before |
-| `permission_rbac_policy_objects` | gauge | `kind` (`role`, `rolebinding`, `policy`) | Policy objects in force now |
-| `permission_rbac_policy_problems` | gauge | | Problems of the last reload; above 0 with a `rejected` reload, the change is not in force |
-| `permission_rbac_last_reload_success_timestamp_seconds` | gauge | | When the set in force was loaded, as Unix seconds |
+| `permission_rbac_decisions_total` | counter | `result` (`allow`, `deny`) | Permission checks answered. |
+| `permission_rbac_plugin_decisions_total` | counter | `caller` (the plugin), `permission`, `result` (`allow`, `deny`) | Checks answered for a [plugin acting for no user](docs/policies.md#plugins). |
+| `permission_rbac_entity_reads_total` | counter | `result` (`found`, `missing`, `error`) | [Catalog entities read](docs/reference.md#how-entities-are-read) to decide checks. |
+| `permission_rbac_authorize_duration_seconds` | histogram | | How long a request takes to decide all its checks, conditions included. |
+| `permission_rbac_reloads_total` | counter | `result` (`applied`, `rejected`) | Loads that found a change. `rejected` keeps the policies in force. |
+| `permission_rbac_policy_objects` | gauge | `kind` (`role`, `rolebinding`, `policy`) | Policy documents in force now. |
+| `permission_rbac_policy_problems` | gauge | | Problems of the last load. |
+| `permission_rbac_last_reload_success_timestamp_seconds` | gauge | | When the policies in force were loaded, as Unix seconds. |
+
+What to look for:
+
+- **`deny` jumps after a change:** a policy took too much away. One request can hold up to 1,000 checks.
+- **`deny` for a plugin that broke:** it lacks that grant.
+- **Problems above 0 with a `rejected` load:** the change isn't in force.
+- **Entity reads with `error`:** the request was answered `503`, so the caller denied.
 
 ## Development
 

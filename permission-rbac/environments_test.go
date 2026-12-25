@@ -71,16 +71,16 @@ func TestTier(t *testing.T) {
 	}
 }
 
-// The tiers docs/policies.md names are the contract's.
+// The tiers docs/conditions.md names are the contract's.
 func TestTiersDocumented(t *testing.T) {
-	b, err := os.ReadFile("docs/policies.md")
+	b, err := os.ReadFile("docs/conditions.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tiers := catalogspec.Tiers
-	want := "Tiers\nare `" + strings.Join(tiers[:len(tiers)-1], "`, `") + "` and `" + tiers[len(tiers)-1] + "`."
+	want := "Tiers are `" + strings.Join(tiers[:len(tiers)-1], "`, `") + "` and `" + tiers[len(tiers)-1] + "`."
 	if !strings.Contains(string(b), want) {
-		t.Errorf("docs/policies.md does not say %q", want)
+		t.Errorf("docs/conditions.md does not say %q", want)
 	}
 }
 

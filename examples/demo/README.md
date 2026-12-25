@@ -1,78 +1,84 @@
 # kigumi demo
 
-Every first-party plugin running together on your machine: single sign-on, passwords and guest access, a software catalog from files and git, role-based access, self-service workflows with live runs, and documentation.
+Every first-party plugin running together on your machine: sign-in, a software catalog, access rules, workflows with live runs, docs, notifications and an audit trail.
 
 ## Run it
 
-You need Go, git and curl, with kigumi and this repository checked out side by side (`kigumi/` and `kigumi-plugins/`). In either repository:
+You need Go, git and curl. Check out kigumi and this repository side by side, as `kigumi/` and `kigumi-plugins/`. In either one:
 
 ```sh
 make demo
 ```
 
-It builds core and runs [`run.sh`](run.sh). To use a kigumi binary you built elsewhere, set `KIGUMI=/path/to/kigumi`.
+Open **http://127.0.0.1:8080** and sign in as `alice`, password `alicepass`.
 
-The first run builds the plugins and Dex and downloads Dagu and gomplate, so it takes a few minutes. Later runs start in seconds.
+The first run builds the plugins and downloads tools, so it takes a few minutes. Later runs start in seconds. To use a kigumi binary you built elsewhere, set `KIGUMI=/path/to/kigumi`.
 
-Open **http://127.0.0.1:8080**.
+- **Stop:** press Ctrl-C in the terminal.
+- **Start over:** stop the demo and delete `examples/demo/data/`. The next run makes users, repositories and run history again.
 
 ## Users
 
-Sign in on the sign-in page with any of these:
+| User | Password | How | Can |
+|---|---|---|---|
+| `alice` | `alicepass` | Username and password | Everything, as an admin |
+| `bob` | `bobpass1` | Username and password | Read what the group dev owns or what is shared, and start and stop workflows |
+| `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | The same as bob |
+| Guest | none | Continue as guest | See Home, and kigumi's docs and API docs |
 
-| User | Password | Signs in with | Group | Can |
-|---|---|---|---|---|
-| `alice` | `alicepass` | Username and password | admins | Everything, including the Permissions page and restricted components |
-| `bob` | `bobpass1` | Username and password | dev | What dev owns, the directory and what is shared; the rest of the catalog only found (Limited). The problems of what he reads, start and stop workflows |
-| `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | dev | Same as bob |
-| Guest | none | Continue as guest | guest | Home, and kigumi's own docs and API docs |
+Bob can find the rest of the catalog, but not open it. It shows as **Limited**. His groups come from the catalog, where `admins` and `dev` are under `engineering`.
 
-Groups come from the catalog (`admins` and `dev` sit under `engineering`), so this is also what each person's profile shows.
-
-### API tokens
-
-Signed in, open **API tokens** in **Settings** (user menu) to make a token, then call the API as yourself:
-
-```sh
-curl -H "Authorization: Bearer kgm_..." http://127.0.0.1:8080/_kigumi/me
-```
-
-alice also sees everyone's tokens under **Administration** in the user menu.
-
-### Dagu
-
-The demo's workflow engine has its own UI, outside kigumi:
-
-| URL | User | Password |
-|---|---|---|
-| http://127.0.0.1:8090 | `admin` | `adminpass` |
-
-You don't need it for the demo. kigumi shows runs and logs itself.
+**Dagu,** the workflow engine, has its own UI at http://127.0.0.1:8090 (`admin` / `adminpass`). You don't need it: kigumi shows runs and logs itself.
 
 ## What to try
 
-**Catalog** (`/catalog`)
+| Try | To see |
+|---|---|
+| [The catalog](#the-catalog) | Services by environment, and what each user may see |
+| [Workflows](#workflows) | Forms, runs and who may do what |
+| [Repositories and triggers](#repositories-and-triggers) | A push that builds, an image that deploys, an approval |
+| [Docs](#docs) | Pages, search and diagrams |
+| [Notifications](#notifications) | The inbox, email, webhooks and schedules |
+| [Access and tokens](#access-and-tokens) | Policies, API tokens and a CI job without a secret |
+| [The audit trail](#the-audit-trail) | Who did what, and copies elsewhere |
+| [Metrics and logs](#metrics-and-logs) | Dashboards and traces |
 
-- Filter and search entities, then open `receipts` and its **Relations** graph.
-- Open its **Instances** tab: `receipts` is one component, run in production and development, an Instance in each. Compare `receipts-prod` (red, production) with `receipts-dev` (green, dev): pages are coloured by environment. An instance takes its owner from its component (marked **default**, with where it came from), and names what it depends on in its environment, `receipts-db-prod` or `receipts-db-dev`.
-- Open `payments-api` for interactive API docs on the **Definition** tab.
-- Sign in as alice, then bob: the catalog is closed by default. Bob reads what dev owns, the people and teams, `payments-api` (shared with everyone through `metadata.access`) and the holidays; `ledger` and `ledger-api`, owned by admins, he only finds: marked Limited, with their owner and nothing else. The admins group itself he doesn't see.
-- Defaults fill in what entity files leave out: the platform's DefaultRule in [`git-catalog/defaults.yaml`](git-catalog/defaults.yaml) gives each service, resource and API a `team` label from its owner. On `receipts`, the label is marked **default**, with the rule it came from; the **Source** tab still shows the file as written.
+Paths such as `data/` are in `examples/demo`. Run the commands there.
 
-**Workflows** (`/workflows`)
+### The catalog
 
-- Run **Create a service**. The run renders [`templates/service`](templates/service) with [gomplate](https://docs.gomplate.ca) into a git repository of its own in `data/services/<name>`, and the new service shows up in the catalog within a few seconds, with who created it and with which workflow on its **Metadata** card. kigumi hands the run the form's values; any template tool would do.
-- On `receipts-dev`, an instance of receipts, open the **Workflows** tab and run **Restart a service**: a service is restarted where it runs. Service and environment are filled in from the instance, and **View the run** takes you to its **Runs** tab.
-- Open **Restart a service** from the Workflows page, as `bob` (developers) and as `alice` (admin), and open its Environment picker: both may read all three Environments, but Production is listed greyed out for bob, "You may not use this here", because developers may use every Environment but production for that field (`requires: workflows.field.use`, `policies/workflows.yaml`). Starting a run with it is refused all the same.
-- As alice, open **Restart a team's service** from the Workflows page (it is owned by admins, so bob does not see it). Service waits for Team ("Choose Team first"); pick `dev` and it offers only the instances dev owns. Pick a service, then change the team to `admins`: the service is removed from the form, and the page says so. The Workflow's `where` (`owners: ["{values.TEAM}"]`) is what makes Service depend on Team; workflow-dagu fills it in again when the run starts and when it is retried, so a service the team does not own is refused all the same.
-- On `receipts`, open the **Workflows** tab and run **Add a cache**: Regions and Size are picker fields of `picker-static`'s lists (`kigumi.yml`). Regions is the named picker `region`; Hyderabad is listed but can't be picked ("Full until March"). Size offers the sizes for receipts' lifecycle, production, and Large only to admins: as `bob` it isn't there, and starting with it typed in is refused, as the engine asks the picker about each value.
-- Open a run to see its graph, timeline and logs, live while it runs.
-- **Back up receipts** asks kigumi's run gate before each scheduled run ([`dagu/receipts-backup.yaml`](dagu/receipts-backup.yaml)), as the `workflow-gate` service account ([`policies/workflow-gate.yaml`](policies/workflow-gate.yaml)). The token is in `data/gate-token`: the smoke test makes one, or, as bob, make one under **API tokens**, **Service account tokens**, for `workflow-gate`, and save it there; without it the backups go on (`--on-error allow`). Its catalog page's **Admitted** condition says what the gate last answered. A policy denying `workflow.run.start` would skip them; the year-end `change-freeze` does not, as a backup names no production entity or `environment` label.
-- **Report receipts** is suspended in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml) (`spec.suspend`): its page says why, the gate skips the runs Dagu's schedule starts, and you may still start it. Start one in Dagu's own UI instead, and the gate skips it too (the gate account may start only what its schedule starts); the run shows as skipped.
+Open **Catalog**.
 
-**Repositories and triggers**
+- **Relations:** open `receipts` and its **Relations** graph.
+- **Environments:** open its **Instances** tab. `receipts` runs in production and in development. Compare `receipts-prod` (red) with `receipts-dev` (green). Each depends on the database of its own environment, and takes its owner from `receipts`.
+- **API docs:** open `payments-api`, then **Definition**.
+- **Who sees what:** sign in as alice, then as bob. The catalog is closed by default. Bob reads what dev owns, the people and teams, the holidays and `payments-api`, which is shared with everyone (`metadata.access`). `ledger` belongs to admins, so he only finds it. He doesn't see the group admins at all.
+- **Filled-in fields:** `receipts` has a `team` label marked **default**. A rule in [`git-catalog/defaults.yaml`](git-catalog/defaults.yaml) adds it from the owner. The **Source** tab shows the file as written.
 
-forge (`tools/forge`) stands in for a git host and an image registry: the acme/platform monorepo, as GitHub Enterprise answers at `https://127.0.0.1:8097/api/v3`, and receipts' image at `oci://127.0.0.1:8097/acme/receipts`. It sends scm and registry their signed webhooks. Change things with its own endpoints:
+### Workflows
+
+Open **Workflows**.
+
+- **Create a service** makes a git repository from [a template](templates/service), in `data/services/<name>`. The service shows in the catalog a few seconds later. Its **Metadata** card has who created it. The run uses [gomplate](https://docs.gomplate.ca), but any template tool works.
+- **Restart a service:** on `receipts-dev`, open the **Workflows** tab and run it. The service and environment are filled in. **View the run** opens its graph, timeline and logs, live.
+- **A choice bob can't make:** open **Restart a service** from the Workflows page, as bob and as alice. Production is greyed out for bob: "You don't have permission to use this here". A policy decides that ([`policies/workflows.yaml`](policies/workflows.yaml)), and starting a run with it is refused too.
+- **Fields that depend on each other:** as alice, open **Restart a team's service**. Pick the team `dev`, and Service offers only what dev owns. Change the team, and the form removes the service. Bob doesn't see this one, as admins own it.
+- **Lists to pick from:** on `receipts`, run **Add a cache**. Hyderabad can't be picked ("Full until March"). The size Large shows only for admins. The lists are in [`kigumi.yml`](kigumi.yml), under `picker-static`.
+
+#### Hold back scheduled runs
+
+**Back up receipts** runs every five minutes and asks [the run gate](../../workflows/docs/run-gate.md) first. The gate needs a token:
+
+1. As bob, open **API tokens**, then **Service account tokens**, and make one for `workflow-gate`.
+2. Save it in `data/gate-token`. `make smoke` makes one too.
+
+Without the token, backups go on (`--on-error allow`). With it, the condition **Admitted** on the Workflow's page shows the last answer. The year-end `change-freeze` doesn't stop backups, as they name no production entity.
+
+**Report receipts** is suspended in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml). Its page shows why. Its scheduled runs show as skipped, and you can still start it. A run started in Dagu's own UI is skipped too, as the gate's account may start only scheduled runs.
+
+### Repositories and triggers
+
+The demo has a stand-in for a git host and an image registry, called forge. It holds the repository `acme/platform` and the image of receipts, and tells kigumi about changes. Make some:
 
 ```sh
 F="curl -sS --cacert data/forge/cert.pem https://127.0.0.1:8097/-"
@@ -82,91 +88,69 @@ $F/image -d '{"repository": "acme/receipts", "tag": "v1.6.0"}'
 $F/statuses   # the checks kigumi reported on commits
 ```
 
-- A push to main that changes `services/receipts/` runs **Build a service** for receipts only; a change to a Markdown file builds nothing (`build-on-main` in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml)).
-- A pull request runs its check (`check-pull-requests`): the commit gets `kigumi/build` pending, then success or failure.
-- An image tagged `v1.6.0` deploys receipts to development (`deploy-release`); `v1.7.0-rc.1` starts a deploy that waits at its `review` step for approval in Dagu (`deploy-candidate`). Its plan, and a ticket to give, show on the run in **Runs** of receipts-dev, whose badge counts what waits for you; dev hears of it under the bell. Alice or bob approves or rejects it there, but no one approves a run they started themselves (policy `four-eyes`). `latest` deploys nothing.
-- A deploy starts **Verify a deploy** (`after-deploy`), whichever tool made it. dev's CI tells kigumi with its own webhook, which the `dev-ci` IncomingWebhook makes an event of ([`git-catalog/event-intake.yaml`](git-catalog/event-intake.yaml)):
+- **The push** runs **Build a service**, for receipts only. A change to a Markdown file builds nothing.
+- **The pull request** runs its check. The commit gets `kigumi/build`, pending and then success or failure.
+- **The image** `v1.6.0` deploys receipts to development. The tag `latest` deploys nothing.
+- **Why, or why not:** each Workflow's **Triggers** tab shows what each change started. The runs start as `release-bot`, a service account that dev owns ([`policies/triggers.yaml`](policies/triggers.yaml)).
+- **Pull requests and Branches:** `acme-platform` has a tab for each. On `receipts`, **Pull requests** shows only those that change its folder. Bob doesn't see `platform-gitops`, which admins own.
+
+**Approve a deploy.** Push the image tag `v1.7.0-rc.1`. The deploy waits at its `review` step. Open **Runs** on `receipts-dev`: the badge counts it, and the run shows its plan and asks for a ticket. Dev is told under the bell. Alice or bob can approve or reject, but nobody can approve a run they started themselves (the policy `four-eyes`).
+
+**Verify a deploy** starts after every deploy, whichever tool made it. Send one as dev's CI would:
+
+```sh
+curl -sS http://127.0.0.1:8080/api/_cap/cdevents.v1/hooks/default/dev-ci \
+  -H "X-Ci-Token: $(cat data/event-intake-secrets/default/dev/dev-ci-hook)" -H 'Content-Type: application/json' \
+  -d '{"kind": "deploy", "id": "deploy-1", "service": "receipts", "env": "development"}'
+```
+
+Send it again with the same `id`, and nothing more starts. The webhook's **Received** tab shows both. The webhook is an entity in [`git-catalog/event-intake.yaml`](git-catalog/event-intake.yaml).
+
+### Docs
+
+Open **Docs**.
+
+- **kigumi's own docs** come first: the READMEs and `docs/` folders of these repositories.
+- **Search** all docs, or one from its sidebar. Try `restarting`, or a typo such as `databse`.
+- **Docs of a service:** open `receipts`, then **Docs**, for its runbook ([`handbook/`](handbook)). Links to entities go to the catalog.
+- **Diagrams:** the runbook's **Restart the service** has a Mermaid flowchart, and **Database space** a D2 diagram. Switch between light and dark, and they follow.
+- **From a git repository:** open `payments-api`, then **Docs**. It is a TechDocs site with `mkdocs.yml` ([`git-docs/`](git-docs)). Its **Webhooks** page has a Mermaid sequence.
+
+**APIs** has kigumi's own APIs. Requests you send there are made as you.
+
+### Notifications
+
+Open the bell, or **Notifications** in **Settings**.
+
+- **Runs:** you hear how your runs ended. **Back up receipts** fails about one time in three, so dev hears of failures and of the next success.
+- **Choose:** in **Settings**, choose what reaches your inbox and your email. You also see how your teams' notifications are routed.
+- **Silence:** hold back what matches for a while. **Silence** on a notification fills one in.
+- **Deliveries:** as alice, see each email and webhook and how it went. **Details** has the request and the route.
+- **Email** goes to mailsink, a stand-in that sends nothing on. Teams have a mailbox (`dev@example.com`), and people get what names them.
+
+**A team's routes are files:** [`git-catalog/notify-routing.yaml`](git-catalog/notify-routing.yaml).
+
+| What | Goes to |
+|---|---|
+| Warnings | Dev's mailbox and pager |
+| Workflow failures and recoveries | Dev's chat, in business hours |
+| Everything but danger, on Japanese public holidays | Nowhere |
+
+Both webhooks go to hooksink, which checks each signature and logs to `data/hooksink.log`.
+
+**Schedules are files too:** [`git-catalog/schedules.yaml`](git-catalog/schedules.yaml) has dev's business hours and a database maintenance window. `jp-holidays` is worked out by [`tools/jpholidays`](tools/jpholidays/main.go) at each start, from last year to two years ahead. kigumi itself ships no holidays.
+
+### Access and tokens
+
+- **Policies:** as alice, open **Permissions** for roles, bindings and policies. Bob has no such page. They are in [`policies/`](policies) and in the catalog under `kigumi-system`. A change applies in about 10 seconds.
+- **Your own policies** go in `data/policies/`, which git ignores. `make smoke` puts a freeze there for a moment.
+- **API tokens:** make one in **Settings**, **API tokens**, then call the API as yourself. Alice sees everyone's under **Administration**.
 
   ```sh
-  curl -sS http://127.0.0.1:8080/api/_cap/cdevents.v1/hooks/default/dev-ci \
-    -H "X-Ci-Token: $(cat data/event-intake-secrets/default/dev/dev-ci-hook)" -H 'Content-Type: application/json' \
-    -d '{"kind": "deploy", "id": "deploy-1", "service": "receipts", "env": "development"}'
+  curl -H "Authorization: Bearer kgm_..." http://127.0.0.1:8080/_kigumi/me
   ```
 
-  Send it again with the same `id` and nothing more starts. The webhook's **Received** tab shows both.
-- The runs are `release-bot`'s, a service account dev owns that the workflows plugin may act as ([`policies/triggers.yaml`](policies/triggers.yaml)). Each Workflow's **Triggers** tab shows what each change started, and why the others started nothing.
-- Open `acme-platform` in the catalog: its **Pull requests** and **Branches** tabs list forge's. On `receipts`, **Pull requests** shows only those that change its folder. As bob, `platform-gitops` (owned by admins) isn't there.
-
-**Docs** (`/docs`)
-
-- kigumi's own docs are featured first: these repositories' READMEs and `docs/` folders, read as they are.
-- Search every doc from the Docs page, or one doc from its sidebar: try `restarting`, or a typo such as `databse`.
-- Open `receipts` in the catalog, then its **Docs** tab: the receipts runbook, from [`handbook/`](handbook).
-- In the runbook, links to entities go to the catalog, and the diagram is a file next to the page.
-- Diagrams from text: **Restart the service** has a Mermaid flowchart, drawn in your browser; **Database space** a D2 diagram, drawn on the server by `diagram-d2`, which the **Docs** tab shows too; the payments guide's **Webhooks** a Mermaid sequence. Switch between light and dark: they follow.
-- Open `payments-api`, then **Docs**: the Payments API guide, a TechDocs-style site (`mkdocs.yml`) read from a git repository over HTTP, from [`git-docs/`](git-docs).
-
-**Access**
-
-- As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
-- Core's Prometheus metrics are at http://127.0.0.1:9100/metrics (`telemetry.metrics.listen`), not on :8080, so only who reaches that address reads them.
-- `make monitoring`, with podman or docker on Linux, starts an OpenTelemetry Collector on 127.0.0.1:4320, Prometheus at http://127.0.0.1:9090 with kigumi's alert and SLO rules, and Grafana at http://127.0.0.1:3000 on kigumi's dashboard, read-only and without signing in. It runs push mode, as [production can](../../../kigumi/docs/observability.md): core pushes its metrics over OTLP every 10 seconds, tracesink forwards them to the collector, and the collector writes them to Prometheus's OTLP receiver, under the names the scrape at :9100 serves. Nothing scrapes. The rules and dashboard come from core's `monitoring` folder, copied afresh at each start; `make monitoring-stop` ends all three. `PROMETHEUS_PORT` and `GRAFANA_PORT` move them.
-
-  ```mermaid
-  flowchart LR
-    browser["Browser pages"] -- "OTLP: vitals, errors, spans" --> core["kigumi core<br/>counts kigumi_browser_*"]
-    plugins["Plugins"] -- "OTLP: their own spans" --> sink
-    core -- "OTLP: spans, logs, metrics" --> sink["tracesink :4318<br/>keeps spans and logs for smoke"]
-    sink -- "OTLP, with make monitoring" --> otel["OpenTelemetry Collector :4320<br/>stores nothing"]
-    otel -- "OTLP: metrics" --> prom["Prometheus :9090<br/>stores, runs the rules"]
-    otel -. "spans, logs" .-> stores["Tempo, Loki<br/>in production, not in the demo"]
-    prom --> grafana["Grafana :3000"]
-  ```
-
-- Every page sends browser telemetry (`telemetry.browser`, spans of every page load in the demo) to core, which counts it as `kigumi_browser_*` (the dashboard's Browser row) and passes it to tracesink: `curl -s 127.0.0.1:4318/spans | grep kigumi-browser` shows a page's spans, its calls in the same trace as core's.
-- Core's log is on the terminal as text and in `data/logs/kigumi.log` as JSON, plugins' lines included; each request's access line is in `data/logs/access.log`. Both rotate at 10 MB.
-- Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds. Put your own in `data/policies/`, which git ignores: the smoke test briefly freezes two workflows there for all but admins, to check the break glass.
-
-**Notifications** (the bell, and **Notifications** in **Settings**)
-
-- Plugins notify people and teams, such as auth-token when an API token expires soon or is reported leaked.
-- Run a workflow and you hear how it ended. **Back up receipts** also runs on Dagu's schedule every five minutes and fails about one run in three: dev hears of each failure, and of the next success as "works again".
-- Under **Settings**, choose per topic whether it reaches your inbox and your email, and see how your teams' notifications are routed.
-- Each notification goes to the inbox and by email: to a team's mailbox (`dev@example.com`) and to a person's own address for what names them. The emails go to mailsink, a stand-in mail server that sends nothing on.
-- Schedules are code: [`git-catalog/schedules.yaml`](git-catalog/schedules.yaml) has dev's business hours and a database maintenance window. `jp-holidays`, Japan's public holidays from last year to two years ahead, is worked out by [`tools/jpholidays`](tools/jpholidays/main.go) each time `run.sh` runs, so the demo never runs out of dates (kigumi ships no holiday data). They are `Schedule` entities that plugins read by ref.
-- Team routing is code: dev's webhooks and its NotificationPolicy are catalog entities in [`git-catalog/notify-routing.yaml`](git-catalog/notify-routing.yaml). Warnings go to dev's mailbox (`dev@example.com`) and its pager, workflow failures and recoveries to its chat in business hours; on Japanese public holidays (`jp-holidays`) everything but danger is muted; both webhooks are hooksink, which checks each signature and logs to `data/hooksink.log`. **Deliveries → Details** shows the request and the route that sent it. Edit the file and run `./run.sh` again to change it.
-- **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.
-
-**Audit trail**
-
-- Core records who did what in `data/audit`, hash-chained and signed. `kigumi audit verify data/audit` checks it.
-- Three sinks keep a copy elsewhere, as `audit.sinks` in `kigumi.yml` says. auditstore stands in for the places they write, under `data/auditstore`:
-  - audit-sink-http posts JSON lines, as to a log service: `http.jsonl`.
-  - audit-sink-syslog sends RFC 5424 messages, as to a syslog server: `syslog.log`.
-  - audit-sink-s3 puts objects locked in compliance mode, as in a bucket with Object Lock: `s3/kigumi-audit/<instance>/`, each object's lock in a `.lock` file beside it, and the checkpoint keys in `keys/`.
-
-**APIs** (`/api-docs`)
-
-- Browse kigumi's own APIs and send requests as the signed-in user.
-
-## Services and ports
-
-| Service | Address |
-|---|---|
-| kigumi | http://127.0.0.1:8080 |
-| Dex (sign-in provider) | http://127.0.0.1:5556 |
-| Dagu (workflow engine) | http://127.0.0.1:8090 |
-| githttp (git repositories for docs) | http://127.0.0.1:8091 |
-| mailsink (stand-in mail server for notify-email) | SMTP on 127.0.0.1:1025 |
-| hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
-| tracesink (stand-in OpenTelemetry collector for core's spans, logs and metrics) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id`. Forwards to `make monitoring`'s collector on 127.0.0.1:4320 while that runs |
-| ciissuer (stand-in CI platform's OpenID Connect issuer, as GitHub Actions') | http://127.0.0.1:8093; signs a job's ID token at `/token`, as below |
-| auditstore (stand-in log service, syslog server and S3 bucket for the audit sinks) | JSON lines on http://127.0.0.1:8094/audit, syslog on TCP 127.0.0.1:8095, S3 on http://127.0.0.1:8096; writes to `data/auditstore` |
-| forge (stand-in git host and image registry for scm and registry) | https://127.0.0.1:8097, its certificate in `data/forge/cert.pem`; GitHub's API at `/api/v3` |
-
-Dex, Dagu, githttp and mailsink start and stop with the demo.
-
-A CI job acting as the `deploy-bot` service account, with no stored secret: ciissuer signs it an ID token as GitHub Actions would, kigumi checks it against `deploy-bot`'s trust rule (`spec.federation` in `catalog-source-fs/examples/catalog/org.yaml`: acme/payments' main branch and `v*` tags) and gives a token that lasts 30 minutes. It shows under API tokens, Service account tokens, as exchanged by demo-ci.
+**A CI job without a stored secret.** The demo's ciissuer signs an ID token, as GitHub Actions does. kigumi trades it for a token of the service account `deploy-bot` that lasts 30 minutes:
 
 ```sh
 export ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:8093/token ACTIONS_ID_TOKEN_REQUEST_TOKEN=$(cat data/ci-request-token)
@@ -174,42 +158,102 @@ export KIGUMI_API_TOKEN=$(kigumi auth exchange --server http://127.0.0.1:8080 --
 kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:default/deploy-bot
 ```
 
-Add `&repository_id=111` to the request URL, a repository other than acme/payments, and the exchange is refused, even with `&repository=acme/payments` too: the rule pins the repository by id, as the auth-token README advises, so a renamed or recreated repository cannot take it.
+- **Whom it trusts** is in `spec.federation` of `deploy-bot`, in `catalog-source-fs/examples/catalog/org.yaml`: the main branch and `v*` tags of acme/payments.
+- **Where it shows:** under **Service account tokens**, as exchanged by demo-ci.
+- **Another repository is refused.** Add `&repository_id=111` to the request URL. It is refused even with `&repository=acme/payments`: the rule names the repository by id, so a renamed one can't take its place.
 
-## Stop and reset
+### The audit trail
 
-- **Stop:** press Ctrl-C in the terminal running the demo.
-- **Reset:** delete `examples/demo/data/`. Users, services created by workflows, run history and downloaded tools are rebuilt on the next run.
+Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:
 
-## What's inside
+```sh
+kigumi audit verify data/audit
+```
+
+Three plugins keep a copy elsewhere (`audit.sinks` in `kigumi.yml`). Here auditstore stands in for those places, and writes to `data/auditstore`:
+
+| Plugin | As | Written to |
+|---|---|---|
+| audit-sink-http | A log service gets it | `http.jsonl` |
+| audit-sink-syslog | A syslog server gets it | `syslog.log` |
+| audit-sink-s3 | Locked objects in a bucket | `s3/kigumi-audit/<instance>/`, with each lock in a `.lock` file and the checkpoint keys in `keys/` |
+
+### Metrics and logs
+
+- **Metrics:** http://127.0.0.1:9100/metrics. They aren't on the site's own port, so only who reaches that address can read them.
+- **Logs:** on the terminal as text, and in `data/logs/kigumi.log` as JSON, with the plugins' lines. Requests are in `data/logs/access.log`. Both rotate at 10 MB.
+- **Traces:** each log line has a `trace_id`. See its spans at `http://127.0.0.1:4318/spans?trace=<trace id>`.
+- **Browser telemetry:** every page load sends spans. `curl -s 127.0.0.1:4318/spans | grep kigumi-browser` shows them.
+
+**Dashboards.** With podman or docker on Linux, while the demo runs, from the root of this repository:
+
+```sh
+make monitoring         # stop it with make monitoring-stop
+```
+
+Open Grafana at http://127.0.0.1:3000 for kigumi's dashboard, without signing in. Prometheus is at http://127.0.0.1:9090, with kigumi's alerts. `GRAFANA_PORT` and `PROMETHEUS_PORT` move them.
+
+Core pushes its metrics every 10 seconds, as [production can](../../../kigumi/docs/observability.md). Nothing scrapes:
+
+```mermaid
+flowchart LR
+  browser["Browser pages"] -- "OTLP: vitals, errors, spans" --> core["kigumi core<br/>counts kigumi_browser_*"]
+  plugins["Plugins"] -- "OTLP: their own spans" --> sink
+  core -- "OTLP: spans, logs, metrics" --> sink["tracesink :4318<br/>keeps spans and logs for smoke"]
+  sink -- "OTLP, with make monitoring" --> otel["OpenTelemetry Collector :4320<br/>stores nothing"]
+  otel -- "OTLP: metrics" --> prom["Prometheus :9090<br/>stores, runs the rules"]
+  otel -. "spans, logs" .-> stores["Tempo, Loki<br/>in production, not in the demo"]
+  prom --> grafana["Grafana :3000"]
+```
+
+The rules and dashboard come from core's `monitoring` folder, copied at each start.
+
+## Services and ports
+
+All of these start and stop with the demo:
+
+| Service | Stands in for | Address |
+|---|---|---|
+| kigumi | | http://127.0.0.1:8080, metrics on 9100 |
+| Dex | Your identity provider | http://127.0.0.1:5556 |
+| Dagu | | http://127.0.0.1:8090 |
+| githttp | A git server for docs | http://127.0.0.1:8091 |
+| hooksink | Chat and pager webhooks | http://127.0.0.1:8092 |
+| ciissuer | A CI platform's ID tokens | http://127.0.0.1:8093 |
+| auditstore | A log service, syslog and S3 | http://127.0.0.1:8094/audit, TCP 127.0.0.1:8095, http://127.0.0.1:8096 |
+| forge | A git host and image registry | https://127.0.0.1:8097, GitHub's API at `/api/v3`, certificate in `data/forge/cert.pem` |
+| mailsink | A mail server | SMTP on 127.0.0.1:1025 |
+| tracesink | An OpenTelemetry collector | http://127.0.0.1:4318, and on to `make monitoring`'s at 4320 |
+
+## Change it
 
 | Path | What it is |
 |---|---|
-| [`kigumi.yml`](kigumi.yml) | The kigumi config, with comments on every plugin |
-| [`git-catalog/`](git-catalog) | Services, APIs, workflows, docs and schedules, served from a git repository run.sh creates |
-| [`handbook/`](handbook) | The receipts runbook's pages |
-| [`git-docs/`](git-docs) | The Payments API guide, served from a git repository run.sh creates |
-| [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a directory |
-| [`policies/`](policies) | Access policies read from files |
+| [`kigumi.yml`](kigumi.yml) | kigumi's config, with comments on every plugin |
+| [`git-catalog/`](git-catalog) | Services, APIs, workflows, docs and schedules, served from git |
+| [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a folder |
+| [`policies/`](policies) | Access policies |
 | [`dagu/`](dagu) | The Dagu workflows |
-| [`templates/`](templates) | The service template create-service renders: `base` for every service, then a directory for each language |
+| [`templates/`](templates) | The template of **Create a service**: `base`, then a folder for each language |
+| [`handbook/`](handbook) | The receipts runbook |
+| [`git-docs/`](git-docs) | The Payments API guide, served from git |
 | [`run.sh`](run.sh) | Builds, sets up and starts everything |
-| [`smoke.sh`](smoke.sh), [`smoke/`](smoke) | `make smoke`: runs the demo, uses every plugin as each user and fails if any plugin breaks its API contract |
+| [`smoke.sh`](smoke.sh), [`smoke/`](smoke) | The smoke test |
 
-To change the git catalog, edit `git-catalog/`, then restart the demo: `run.sh` commits your changes and the catalog picks them up.
+After a change in `git-catalog/`, restart the demo. `run.sh` commits it to the demo's repository, and the catalog picks it up.
 
 ## Smoke test
 
-With the demo stopped, in either repository:
+Stop the demo first. In either repository:
 
 ```sh
 make smoke
 ```
 
-It starts the demo with `contractCheck: enforce`, signs in as alice, bob and a guest, uses every plugin, starts a workflow run, then stops the demo. It fails on an unexpected answer or any contract violation. The demo's log is in `data/smoke.log`.
+It starts the demo, signs in as alice, bob and a guest, uses every plugin and stops the demo. It fails on an unexpected answer, or when a plugin breaks its API contract (`contractCheck: enforce`). The log is in `data/smoke.log`.
 
 ## Troubleshooting
 
-- **"is port … in use?":** something else is on 8080, 5556 or 8090. Stop it and run again.
-- **Logs:** `data/dex.log` and `data/dagu.log`. kigumi logs to the terminal.
+- **"is port … in use?":** something else uses one of the [ports](#services-and-ports). Stop it and run again.
+- **Dex or Dagu doesn't start:** see `data/dex.log` and `data/dagu.log`. kigumi logs to the terminal.
 - **Something looks off:** stop the demo, delete `data/` and run again.

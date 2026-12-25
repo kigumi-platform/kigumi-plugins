@@ -1,22 +1,10 @@
 # catalog-source-signins
 
-Lists the users who sign in to kigumi in the [catalog](../catalog/README.md), with a `Group` for each of their groups. Users then show in the catalog, the user picker and owner fields without anyone writing their entity first.
+Adds the people who sign in to kigumi to the [catalog](../catalog/README.md), with a `Group` for each of their groups. They then show in the catalog, the user picker and owner fields, and nobody has to write their entities first.
 
-Use it when people sign in through an identity provider, such as Google, Entra ID or a partner's directory, and your catalog does not list them all: with `auth.users: auth`, or `auth.users: catalog` with `auth.unknownUsers: claims`. Without it those users still sign in, with the groups their provider gives them, but the catalog does not know them. Until a directory sync lists everyone, this lists everyone who has signed in.
+Use it when people sign in through an identity provider, such as Google, Entra ID or a partner's directory, and your catalog doesn't list them all. That is with `auth.users: auth`, or with `auth.users: catalog` and `auth.unknownUsers: claims`.
 
-## What it does and does not do
-
-- Core tells it of each sign-in to a session core keeps, and of each session check that confirms one ([signin-observer.v1](../../kigumi/spec/capabilities/signin-observer.v1/openapi.yml)). It lists the user as core took them: the name with any identity prefix (`partner.dave`), groups (mapped `idpGroups` included), display name, email and time zone (`spec.profile.timezone`, from the provider's `zoneinfo` claim).
-- A user who signs in through several auth plugins is one `User`. Each plugin's annotations are added side by side, never in place of another's: `kigumi/synced-at.<plugin>` (when the user last signed in through it) and `kigumi/idp-subject.<plugin>` (the provider's own id of the account, when the auth plugin hands it over). `memberOf` has the groups from every plugin; the profile is from the latest sign-in.
-- Every entity it lists carries `kigumi/managed-by: signin` and the catalog-source.v1 precedence `observed`, so:
-  - an entity of the same name from any other source, such as your files, wins, quietly; this plugin never changes curated entities;
-  - core takes such a `User` as no User entity: it never lets anyone in, never gives anyone groups, and never keeps in a user whose own entity you removed. With `auth.unknownUsers: deny` it changes nothing about who may sign in.
-- A user is listed for each auth plugin until `expireAfter` after their last sign-in through it, then dropped; once no plugin's sign-in is left, so is the user. A group is listed while a listed user is in it.
-- Only core may tell it of sign-ins: a call from anyone else (any other `X-Kigumi-Caller`) is refused with `403`.
-- Core tells it in the background and does not retry: a sign-in while the plugin is down is missed, and the user appears at their next sign-in or session check.
-- API tokens and other credentials checked on each request are not sign-ins: only sign-ins to sessions core keeps (`auth.sessions: core`) are listed.
-
-What it keeps is in `signins.json` in its data directory (mode 0600). It is a cache: if it is lost, users come back as they sign in again. A file that cannot be read is moved to `signins.json.corrupt` and the plugin starts empty.
+It lists only people who have signed in, not everyone in the directory. Without it they can still sign in, with the groups their provider gives them, but the catalog doesn't have them.
 
 ## Quick start
 
@@ -36,12 +24,48 @@ plugins:
       providers: [auth-google]      # only users who sign in with Google
 ```
 
+## What it adds
+
+For each person, a `User` as core took them:
+
+- their name, with any identity prefix, such as `partner.dave`;
+- their groups, with mapped `idpGroups`;
+- their display name, email and time zone (`zoneinfo` at the provider).
+
+Someone who signs in through several plugins is one `User`. They have the groups from all of them, and the profile from the latest sign-in. Each plugin adds its own annotations:
+
+| Annotation | Holds |
+|---|---|
+| `kigumi/synced-at.<plugin>` | When they last signed in through it. |
+| `kigumi/idp-subject.<plugin>` | The provider's own id of the account, if the plugin gives it. |
+
+**How long they stay.** A person is listed for each plugin until `expireAfter` after their last sign-in through it. They go when no plugin is left. A group goes with its last listed member.
+
+## It never changes who can sign in
+
+- **Your own entities win.** One of the same name from any other source comes first, without a problem. This plugin never changes it.
+- **Core ignores the users it lists.** They let nobody in, and give nobody groups. If you remove someone's own entity, this one doesn't keep them in. With `auth.unknownUsers: deny`, it changes nothing about who can sign in.
+
+Its entities have the annotation `kigumi/managed-by: signin` and the precedence `observed` ([the same entity twice](../catalog/docs/reference.md#the-same-entity-twice)).
+
+## Which sign-ins it sees
+
+Core tells it of each sign-in, and of each check that confirms a session ([`signin-observer.v1`](../../kigumi/spec/capabilities/signin-observer.v1/openapi.yml)).
+
+- **Only sessions core keeps** (`auth.sessions: core`) count. API tokens and other credentials checked on each request don't.
+- **A sign-in while the plugin is down is missed,** since core doesn't retry. The person appears at their next sign-in or session check.
+- **Only core can tell it.** Any other caller gets `403`.
+
+## What it stores
+
+`signins.json` in its data directory, with mode 0600. You can lose it: people come back as they sign in again. A file that can't be read is moved to `signins.json.corrupt`, and the plugin starts empty.
+
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
 | `expireAfter` | `720h` | How long after their last sign-in through an auth plugin a user stays listed for it, as a Go duration of at least `1h` |
-| `providers` | `[]` | The auth plugins, by name in `kigumi.yml`, whose sign-ins are listed; empty for all. Leave out a plugin whose users the catalog lists already |
+| `providers` | `[]` | The auth plugins, by name in `kigumi.yml`, whose sign-ins are listed. Empty for all. Leave out a plugin whose users the catalog lists already |
 
 ## Development
 

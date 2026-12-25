@@ -57,16 +57,16 @@ func TestActiveDuring(t *testing.T) {
 	}
 }
 
-// The change-freeze example of docs/policies.md does what it says.
+// The change-freeze example of docs/conditions.md does what it says.
 func TestActiveDuringDocExample(t *testing.T) {
-	b, err := os.ReadFile("docs/policies.md")
+	b, err := os.ReadFile("docs/conditions.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := string(b)
 	i := strings.Index(doc, "kind: Policy\nmetadata: {name: change-freeze}")
 	if i < 0 {
-		t.Fatal("docs/policies.md has no change-freeze example")
+		t.Fatal("docs/conditions.md has no change-freeze example")
 	}
 	start := strings.LastIndex(doc[:i], "```yaml\n") + len("```yaml\n")
 	end := i + strings.Index(doc[i:], "```")

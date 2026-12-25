@@ -1,108 +1,257 @@
 # Catalog reference
 
-How the catalog reads its sources, the `catalog.v1` API, how permissions filter what users see, the UI's pages and the problems it reports.
+How the catalog reads its sources, the `catalog.v1` API, how search works, and the problems it reports.
+
+These have pages of their own:
+
+- [Permissions](permissions.md): what people see, and what happens when permissions can't be checked.
+- [Defaults and checks](defaults-and-checks.md): plugins that fill in and check entities, and checking files in CI.
+- [Entity picker](picker.md)
+- [Entity pages](entity-pages.md) and [their extensions](entity-extensions.md)
 
 ## Sources
 
-On start and every `refresh` the plugin asks core for the providers of `catalog-source.v1` (`GET /_kigumi/providers/catalog-source.v1`) and calls each one's `documents` operation through core (`GET /_kigumi/cap/catalog-source.v1@<plugin>/documents`), as itself, with `If-None-Match` set to the `ETag` of its last answer. Sources are polled in parallel, each with a 30 second timeout.
+A source is a plugin that provides [`catalog-source.v1`](../../../kigumi/spec/capabilities/catalog-source.v1/openapi.yml). On start and every `refresh`, the catalog asks core which are installed. It then asks each for its documents, all at once, with a timeout of 30 seconds. It sends the `ETag` of the last answer, so an unchanged source costs nothing.
 
-- A changed answer replaces that source's documents. After any change the whole index is rebuilt from every source's current documents and swapped in at once, so readers never see a half-loaded catalog. An unchanged source (`304`) costs nothing.
-- A source that fails (an error status such as `503 source_unavailable`, a timeout, a malformed answer) keeps its last good documents and adds the problem `source <plugin> unavailable: <reason>` until it answers again.
-- A source that is no longer listed is dropped with its entities. If the list itself cannot be fetched, the sources already known keep being polled and a `cannot list catalog sources` problem is shown.
-- The plugin is healthy (`200`) once the sources are listed and each has answered once, successfully or with an error turned into a problem, so the first page is not half empty. Until its first poll the API answers `503 not_configured`.
-- A source that answers only with errors, such as a git source still cloning, adds none of its entities until it answers, so an entity not listed may yet exist. The entities list says so: `complete` is `false` until discovery and every source it lists have answered successfully once, and stays `true` while a source that answered fails, since its last documents stay. Callers that act on an entity being absent, such as notifications falling back to a group's default routing, wait for it. `complete` is also `false` while an [entity-defaults provider](#entity-defaults) core lists has not answered since the catalog started, since a field it fills, such as an owner, may decide what they do.
+After a change, the catalog builds its whole index again and swaps it in at once. Nobody sees a half-loaded catalog.
 
-Each entity remembers where it came from, shown as `Source` on its page: `<plugin>:<location>` and the line, for example `catalog-source-git:services/payments.yaml:12`.
+Each entity shows where it came from as `Source`, with the plugin, location and line: `catalog-source-git:services/payments.yaml:12`.
+
+### When a source is down
+
+| What happens | What the catalog does |
+|---|---|
+| A source fails, times out or answers nonsense | Keeps its last good documents, and shows the problem `source <plugin> unavailable: <reason>` until it answers. |
+| Core no longer lists a source | Drops it with its entities. |
+| Core can't list the sources | Keeps asking the ones it had, and shows `cannot list catalog sources`. |
+
+### While the catalog starts
+
+The plugin is healthy once the sources are listed and each has answered once, even with an error. The first page is then not half empty. Until its first load, the API answers `503 not_configured`.
+
+A git source that is still cloning adds no entities yet, so an entity you can't find might still come. `complete` in the API's answers tells you: it is `true` once every source, and every [defaults provider](defaults-and-checks.md#entity-defaults), has answered well once.
+
+- Wait for `complete` before you act on an entity being absent.
+- It stays `true` when a source that has answered fails later, since its documents stay.
+- A source added later makes it `false` until it answers.
+
+### The same entity twice
+
+The definition of the highest precedence wins. A source sets one for its documents:
+
+| Precedence | For |
+|---|---|
+| `curated` (the default) | Files people write. |
+| `synced` | Copies from another tool, such as calendars. |
+| `observed` | What was seen, such as people who signed in. |
+
+A lower one gives way without a problem. Of the same precedence, the first wins, in the order of the sources and then of the locations. The other is a problem that names both places.
 
 ## API (`catalog.v1`)
 
-Served under `/_kigumi/cap/catalog.v1/`; core calls it for other plugins and browsers.
+The [contract](../../../kigumi/spec/capabilities/catalog.v1/openapi.yml) has every field and error. Plugins call it through core at `/_kigumi/cap/catalog.v1/`, and browsers at `/api/_cap/catalog.v1/`.
 
-- `GET entities?kind=&namespace=&owner=&type=&lifecycle=&tag=&label=k=v&annotation=k=v&email=&q=&limit=&offset=` returns `{"items": [...], "total": n}`. Filters combine with AND. `kind` is a kind as a ref names it, in any letter case: `component`, `policy.rbac.kigumi`, or `policy` while one loaded group has a Policy; a kind the catalog does not load, or one several groups have, gives `400 bad_filter`. `owner` takes a full or short group ref; an owner the caller may not read matches nothing. `type` and `lifecycle` match `spec.type` and `spec.lifecycle` exactly but case-insensitively; `tag` is one of `metadata.tags`, exactly. `label` can repeat. `email=<address>` matches `spec.profile.email` case-insensitively (User and Group entities). `annotation=<key>=<value>` matches `metadata.annotations` exactly, splitting on the first `=` after the key, and `annotation=<key>` matches entities that have the annotation with any value; it can repeat, and an empty key gives `400 bad_filter`. Core can use these two to find a person's `User` entity by email or by an annotation such as `github.com/user-login`. `q` is split on spaces, every word must be in the name, title or description (a User's or Group's profile display name and email too), case-insensitively, and the items are then best first, as [searching](#search-and-selectors) ranks them. `limit` defaults to 100 and is at most 1000; a bad `limit`, `offset`, `owner` or `label` gives `400`. Without `q` items are sorted by kind, namespace, name.
-- `POST entities/query` (`queryEntities`) takes `{"selector": {...}, "q": "", "limit": 20, "cursor": "", "starred": false}` and answers `{"items": [...], "nextCursor": "...", "complete": true}`: the entities an [entity selector](../../../kigumi/docs/catalog-entities.md#entity-selectors) picks and `q` finds, that the caller may read, best first, a page at a time; with `"starred": true` the caller's [starred entities](../README.md#starred-entities) first, each item marked `"starred": true`. See [Search and selectors](#search-and-selectors).
-- Every entity answer has the entity with what [entity-defaults providers](#entity-defaults) filled in, and `defaults`, one item for each field filled in: its `path` (one key per step, such as `["metadata", "labels", "env"]`), the `plugin` that filled it, the `rule` that says so when one does (left out when the user may not read it) and `stale: true` when it is the provider's last answer, kept while it cannot be asked. Left out when nothing was filled in.
-- `GET entities/{kind}/{namespace}/{name}` returns the entity, or `404 entity_not_found`. `{kind}` is the kind ref, such as `component` or `policy.rbac.kigumi`; without the group while one loaded group has the kind.
-- `GET ancestors` (`listAncestors`) returns `{"items": [{"ref", "ancestors"}], "complete": true}`: every entity inside another or with another inside it, by its lower-case ref, with the refs of everything it is inside at any depth, nearest first, as a selector's `within` follows them (`[]` for one inside nothing). For what reads the hierarchy on its own, such as permission-rbac's `within` condition function, so all agree. With a user identity, only the entities they may read, and of each only the ancestors they may read. The answer has an `ETag`, and `If-None-Match` with it answers `304` while nothing changed.
-- `GET problems` returns `{"items": [{"source", "line", "severity", "message", "entity", "field", "plugin", "rule"}]}`; see [Problems](#problems).
+| Call | Gives |
+|---|---|
+| [`GET entities`](#list-entities) | Entities, by filters |
+| [`POST entities/query`](#query-entities) | Entities, by selector and search text |
+| [`GET entities/{kind}/{namespace}/{name}`](#get-one-entity) | One entity |
+| `GET ancestors` | What each entity is inside, at any depth, nearest first |
+| `GET problems` | [Problems](#problems) |
+| `POST repositories/lookup` | The entities kept in a repository, and [which ones a change touches](../../guides/repositories.md#what-a-change-touches-in-ci) |
+| `POST check` | What files would load as, and [what is wrong with them](defaults-and-checks.md#check-files) |
+| `GET kinds`, `GET schema` | [The kinds it loads](#kinds-and-schema) |
+
+`ancestors` follows the hierarchy as a selector's `within` does, so plugins that read it agree with the catalog. permission-rbac's `within` uses it. It has an `ETag`, and answers `304` while nothing changed.
 
 Errors look like `{"error": {"code": "...", "message": "..."}}`.
 
+### List entities
+
+```http
+GET /_kigumi/cap/catalog.v1/entities?kind=component&owner=team-a&label=env=prod
+```
+
+```json
+{"items": [...], "total": 12, "complete": true}
+```
+
+An entity must match every filter you give.
+
+| Filter | Matches |
+|---|---|
+| `kind` | A kind, in any letter case. Leave out its group, as in `policy`, while only one loaded group has it. |
+| `namespace` | The namespace, in any letter case. |
+| `owner` | A full or short group ref. One you can't read matches nothing. |
+| `type`, `lifecycle` | `spec.type` and `spec.lifecycle`, in any letter case. |
+| `tag` | One of `metadata.tags`, exactly. |
+| `label=key=value` | A label. Can repeat. |
+| `annotation=key=value` | An annotation, exactly. `annotation=key` matches any value. Can repeat. |
+| `email` | `spec.profile.email` of a User or Group, in any letter case. |
+| `q` | [Search text](#search-and-selectors). |
+
+Page with `limit`, 100 by default and at most 1000, and `offset`. Without `q`, entities are in order of kind, namespace and name.
+
+A bad filter, or a kind the catalog doesn't load, gives `400 bad_filter`.
+
+Core can use `email` and `annotation` to find the `User` of someone who signs in, for example by `github.com/user-login`.
+
+### Query entities
+
+```http
+POST /_kigumi/cap/catalog.v1/entities/query
+
+{"selector": {"kinds": ["component"], "owners": ["my-groups"]}, "q": "pay", "limit": 20}
+```
+
+```json
+{"items": [...], "nextCursor": "...", "complete": true}
+```
+
+You get the entities the [selector](../../../kigumi/docs/catalog-entities.md#entity-selectors) picks and `q` finds, best first.
+
+| Add | For |
+|---|---|
+| `cursor` | The next page. |
+| `starred: true` | The person's [starred entities first](#starred-first). |
+| `discover: true` | Also entities they can [find but not read](permissions.md#finding-an-entity-without-reading-it), marked `limited`. |
+| `rows: true` | Each item's `row`: the suggestion the [entity picker](picker.md) shows for it. Use it to draw catalog entities in a picker of your own. |
+
+**Paging.** There is no total. Send `nextCursor` back with the same selector, `q` and `starred`, else you get `400 bad_cursor`. A cursor still works after the catalog loads again. A full page can lead to an empty one, when the person can't read what is left.
+
+Permissions are checked in batches of 100 until the page is full, so a short page checks few entities. A query over 50,000 entities takes 20 to 45 ms.
+
+### Get one entity
+
+An unknown entity is `404 entity_not_found`. While the catalog isn't [complete](#while-the-catalog-starts), it is `503 not_complete`: ask again.
+
+Entities come with what [defaults providers](defaults-and-checks.md#entity-defaults) filled in. `defaults` lists those fields:
+
+```json
+{"defaults": [{
+  "path": ["metadata", "labels", "env"],
+  "plugin": "catalog-defaults",
+  "rule": "defaultrule.defaults.kigumi:kigumi-system/env-from-namespace"
+}]}
+```
+
+- `rule` is left out when no rule set it, or when you can't read the rule.
+- `from` is the entity the value was taken from, such as an Instance's owner from its component.
+- `stale: true` marks the provider's last answer, kept while it can't be asked.
+
 ## Search and selectors
 
-Search text, in the list's `q`, the `queryEntities` operation and the entity picker, is split on spaces and every word must be found, in any order, in the entity's name, title or description, or a User's or Group's profile display name or email, without regard to letter case. Each word ranks the entity, best first: its ref or name exactly, a name that starts with the word, a word of its title or display name that starts with it, or anywhere else; the ranks of several words add up, and ties are in the order kind, namespace, name. Without a search the order is that. The list API keeps its order when `q` is empty.
+The list, `queryEntities` and the entity picker search in the same way. Text is split on spaces. An entity must have every word, in any order and any letter case, in one of:
 
-`queryEntities` and the picker take an [entity selector](../../../kigumi/docs/catalog-entities.md#entity-selectors) (the picker in its query-string form, see [Entity picker](../README.md#entity-picker)). The catalog fills in what a selector may ask that an entity's YAML does not say: `tiers` is the tier it computes (an Environment's own, else that of the Environment the entity is in), and `problems` is what its own checks and the validators found, `none` for no problems and `no-errors` for none of severity `error`. `kinds` are resolved as the list's `kind` is; one the catalog does not load selects nothing. `me` and `my-groups` are the user in the verified `X-Kigumi-Identity` (the catalog checks its signature with core's keys, only when a selector uses them): `me` is their ref, `my-groups` the groups their User entity is a member of (`memberOf`), widened by `groupDepth` through `childOf`, as permission-rbac reads them. A call with no user, and a guest, select nothing with either; an invalid identity is `401 invalid_identity` and core's keys being unreachable `503 identity_unavailable`. A selector that does not use them never needs the identity checked.
+- its name, title or description;
+- the display name or email of a User or Group.
 
-A selector's `filter` is CEL over `entity` and `user` (see [Selector filters](../../guides/expressions.md#selector-filters)). Like the selector's other fields, it reads the entity as the user may see it: the entity with the relations and ref fields that name entities they may not read left out, as the answer shows it, so no selector field can select by an owner, a relation or an environment that is hidden from them, and `tier()` of an Environment they may not read is an error. To do that the catalog narrows down with the selector without its filter, then reads permissions for the matches as it does for any page, and applies the whole selector to each readable match as redacted for the user. The entity picker's suggest and lookup do the same. Selectors in the catalog's own config (layouts, tones, extensions) are an admin's, not the user's, and match the whole entity; only their filter reads the user's view. `user` is `{ref, groups}` from the verified identity, the groups as `my-groups` takes them, and `null` for a call with no user and a guest; the identity is checked when a filter reads `user`. A filter that errors for an entity, costs more than 10000 or does not give a bool leaves that entity out and does not fail the query; one that does not compile is `400 bad_selector`. A filter is only in a request's body, never in the picker's query string.
+Each word ranks the entity, and the ranks add up:
 
-A page is cut after reading permissions for the matches in batches of 100 until it is full, so a short page asks about few entities and an entity the user may not read is never a result, however it is found. `nextCursor` is opaque (base64url JSON: where the last result is, and a hash of the selector and the search words it was made for). It is refused with `400 bad_cursor` for any other selector, `q` or `starred`, and survives the catalog being loaded again. There is no total. A full page has a cursor unless the entities after it are known to be none; what follows may be empty when the rest is unreadable. The catalog is searched in memory: a query over 50,000 entities takes 20 to 45 ms.
+1. Its ref or name is exactly the word.
+2. Its name starts with the word.
+3. A word of its title or display name starts with it.
+4. The word is anywhere else.
+
+Ties are in order of kind, namespace and name.
+
+### What selectors can ask
+
+The catalog answers some [selector fields](../../../kigumi/docs/catalog-entities.md#entity-selectors) that an entity's YAML doesn't have:
+
+- **`tiers`:** an Environment's own tier, or that of the Environment the entity is in.
+- **`problems`:** `none`, or `no-errors` for no problem of severity `error`. It counts the catalog's own checks and the validators'.
+- **`me` and `my-groups`:** the person asking. Their groups come from `memberOf` on their User entity. `groupDepth` adds parent groups.
+
+A kind the catalog doesn't load selects nothing.
+
+`me` and `my-groups` come from the verified `X-Kigumi-Identity`, never from the request. Without a person, or for a guest, they select nothing. The catalog checks the identity only when the selector needs it:
+
+- An invalid identity is `401 invalid_identity`.
+- If core's keys can't be reached, it is `503 identity_unavailable`.
+
+### Selectors and hidden entities
+
+A selector in a request reads each entity as the person can see it. Refs and relations to entities they can't read are left out, so nobody can probe for a hidden owner or environment.
+
+The same holds for a [`filter`](../../guides/expressions.md#selector-filters), CEL over `entity` and `user`. `tier()` of an Environment they can't read is an error.
+
+- A filter that errors for an entity, costs more than 10000 or gives no bool leaves that entity out. The query still answers.
+- A filter that doesn't compile is `400 bad_selector`.
+- The picker takes no filter in its query string.
+
+Selectors in the catalog's own config, for layouts, tones and extensions, are the operator's. They match the whole entity. Only their `filter` reads the person's view.
 
 ### Starred first
 
-With `starred` (queryEntities) and always in the entity picker, the user's starred entities come first: of those the selector takes on their view that they may read now, with no `q` the first 10 in the catalog's order, with `q` all that match, best first; then the rest, as without stars, none twice. Those are marked `starred`, which the picker element draws under Starred. Their permissions are read at once, before the page's, so a star of an entity the user may not read, or that is gone, takes no place and changes nothing: the answer, its cursor too, is the one they would get had they never starred it. The stars are the verified identity's, a signed-in user's: a call with no user, a guest, a service account or an identity that cannot be checked has none, and is answered as without them. A cursor is bound to the starred entities it lists first too, so starring or unstarring between pages makes it `400 bad_cursor`; ask for the first page again.
+With `starred: true`, and always in the entity picker, the person's [starred entities](../README.md#starred-entities) come first:
 
-With `rows`, queryEntities gives each item its `row`, the entity picker's own suggestion for it (`suggestion`, or `limitedSuggestion` for one the user may only find), its page under the catalog's mount as core forwards it: a plugin's picker of catalog entities, such as a Workflow field's, shows the catalog's rows, never its own.
+- Without `q`, the first 10 that the selector picks, in the catalog's order.
+- With `q`, all that match, best first.
+
+The rest follow, and no entity comes twice. Starred ones are marked `starred`.
+
+Only stars of entities they can read now count. A star of a hidden or deleted entity changes nothing in the answer, not even the cursor. A call without a person, a guest, a service account or an identity that can't be checked has no stars.
+
+Starring or unstarring between pages makes the cursor `400 bad_cursor`. Ask for the first page again.
 
 ## Stars API
 
-The plugin's own API, under `/api<mount>` (`/api/catalog`), for its pages ([openapi.yml](../openapi.yml)); the caller is the signed-in user core forwards:
+The plugin's own API, for its pages, under `/api/catalog` ([openapi.yml](../openapi.yml)). It acts for the signed-in user.
 
-- `GET stars` answers `{"items": [{"ref", "kind", "title", "description", "href"}]}`, the caller's starred entities they may read now, the latest starred first; empty for guests, service accounts and calls without a user.
-- `PUT stars/{kind}/{namespace}/{name}` stars the entity, `204`. It must be one the caller may read: else `404 entity_not_found`, word for word what a missing one gets (`503 not_complete` while the catalog has not read every source, as `getEntity`). Starring a starred one again changes nothing. At most 200 per user, counting those they cannot see now: one more is `409 too_many_stars`.
-- `DELETE stars/{kind}/{namespace}/{name}` unstars it, `204`, whether or not it was starred, is there, or is readable.
-- A guest, a service account or a call without a user changing stars is `403 forbidden`, and so is a change from another site's page (`Sec-Fetch-Site` not `same-origin`, or an `Origin` not this host). Without a data directory a change is `503 stars_unavailable`.
+| Call | Does |
+|---|---|
+| `GET stars` | Lists your starred entities that you can read now, the latest first. Empty for guests, service accounts and calls without a user. |
+| `PUT stars/{kind}/{namespace}/{name}` | Stars one. Starring it again changes nothing. |
+| `DELETE stars/{kind}/{namespace}/{name}` | Unstars one, whether or not it is there. |
 
-The stars are in `stars.json` in the plugin's data directory (`KIGUMI_DATA_DIR`), by user ref, rewritten whole on each change (mode 0600, through a temporary file). A file that cannot be read is moved aside to `stars.json.corrupt` and everyone starts with none.
+Both changes answer `204`, or:
 
-## Permissions
+| Error | When |
+|---|---|
+| `404 entity_not_found` | It doesn't exist or you can't read it. The answer is the same for both. |
+| `503 not_complete` | It isn't there, and the catalog hasn't read every source yet. |
+| `409 too_many_stars` | You have 200, counting those you can't see now. |
+| `403 forbidden` | You are a guest, a service account or no user, or the call comes from another site's page. |
+| `503 stars_unavailable` | The plugin has no data directory. |
 
-The plugin lists `permission.v1` under `optional` in its manifest and needs `KIGUMI_CORE` (set by core) to use it. For every UI request, and every API call that carries `X-Kigumi-Identity`, it asks the permission provider through core (`POST /_kigumi/cap/permission.v1/authorize`, forwarding the identity unchanged):
-
-- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, filter options and counts, and detail pages follow the same rule. For a get with an identity, a ref that does not exist is also put to the provider (one `catalog.entity.read` check on the ref, without attributes, answer ignored), so a provider outage gives `503` for missing and existing refs alike instead of revealing which exist.
-- `catalog.entity.discover` (same resource and attributes) lets someone find an entity they may not read, on the catalog's pages, in the entity picker with `discover=true`, and in queryEntities with `discover` (a Workflow field that says `discover`) only. The list shows it as a row with its name, title and owner, marked Limited, and its page shows its ref and owner (a link when the owner is readable) and nothing else; its other pages (source, relations, dependencies, tabs) are `404` as for a missing entity. It is found only by what finding shows: with no filter, or filters on kind, namespace and owner only (a selector may also name it), and a search that matches its name or title; any other filter or a search matching only hidden fields never finds it. It is asked, in one more batch, only about entities the user may not read. The list's kind, namespace and owner filters count found entities too; type, lifecycle and tag count readable ones only. The API and catalog.v1 answer readable entities only, and so does the entity picker unless it is asked for `discover=true`, when it also offers what may be found, by the same rules and showing what the Limited row shows ([Entity picker](../README.md#entity-picker)).
-- Relations never reveal unreadable entities: in the same batch the plugin also checks `catalog.entity.read` on every relation target that exists in the catalog (attributes = that target's full entity), and leaves out relations to targets the user may not read, in API responses and as rows or links in the UI. The ref fields of the spec (the ones in the table under Relations) are redacted the same way: an unreadable `owner`, `system`, `domain` or `parent` is dropped from the spec, and list fields such as `dependsOn` lose those items, so an unreadable entity is never named; ref fields at depth, such as a NotificationPolicy's `mute[].during`, are redacted where they are. Targets that are not in the catalog stay listed. Other spec fields are returned as written.
-- `catalog.problems.read` (no resource): every problem, on the problems endpoint and page. Without it a user sees the problems of the entities they may read, as they see the entities, so a team sees its own and a department its teams'; a problem about no entity (a file that cannot be read, a document that is not an entity, a source that is down, an unavailable validator) needs the permission. Each problem names the entity it is about in `entity`, when one was loaded from where the problem is: the entity at that file and line, the entity a duplicate yields to, the entity a validator answered about. The entity list's badge counts what the user may see, and an entity's pages show its problems in a banner. Calls without a user see every problem.
-
-`metadata.access` is kept as written and served in the API (and sent in the attributes above), so a permission provider can grant read access from the entity itself; see [resource-side grants](../../permission-rbac/docs/policies.md#resource-side-grants-metadataaccess) in permission-rbac. It is visible to everyone who can read the entity.
-
-A list request checks every matching entity and every relation target of those, not only the requested page, in sequential batches of 1000 checks (each up to 2 seconds). That is fine for a homelab-sized catalog; very large catalogs with a slow provider will list slowly.
-
-A change to the permission provider's policies applies after the provider's own `pollInterval` (default 10 s); policies kept in this catalog also wait for this plugin's `refresh` (and the source's own interval, for catalog-source-git). Core also caches `plugin.access` answers for 10 s, so that permission lags by up to about 20 s with the defaults. Entity reads here are not cached.
-
-Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
-
-If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this for 10 seconds (a provider may be installed later) and for no longer than the next config push, which asks again. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
-
-## Checking files
-
-`POST /api/_cap/catalog.v1/check` (catalog.v1 `checkFiles`) reads up to 100 files, 1 MiB together, as `{"files": [{"name", "content"}]}`, the way a curated source would, and answers what they would load as, storing nothing: each entity's `ref`, `file` and `line`, and the `problems` with a `severity`. `error`: what the catalog would report (the rules below), a name given twice among the files, or a ref to an entity that is neither in the files nor in the catalog, from any source. `warning`: what the [entity contract](../../../kigumi/docs/catalog-entities.md) says is wrong, with the schemas of `extraKindSchemas` for those kinds, and a kind an entity selector names that the catalog does not load, or that several loaded groups have, such as `spec.targets[0].kinds[1]` of a Workflow, which selects nothing of it; the catalog's index warns of the same on the entity. The [entity-defaults providers](#entity-defaults) fill in the files' entities first, so the warnings and validators see them filled in, and add an `error` for each fill refused. When the files hold entities of a provider's input kinds, such as a DefaultRule, the answer's `defaults` says, by rule, what they would change of the fields filled in on the catalog's other entities: on how many `entities`, how many fields `filled` that are not now, `changed` to another value and `unfilled`, the rule's `file` and `line` when the files hold it, and up to 10 `examples`; every provider gets those entities then, since which one fills a field first decides. It is left out when a provider could not be asked, and counts only entities the caller may read; `kigumi catalog validate --server` prints each as a note. The [validators](#validators) of the kinds the files hold add their problems, `error` or `warning` as each says. An entity the catalog already has from a curated source comes with `existing`, its `source` and `line`; the caller knows whether it means to update it or make a new one (`kigumi catalog validate --server --new` takes it as a clash). Synced and observed definitions yield to a curated file, so they are not `existing`.
-
-Of an existing entity the caller may not read (`catalog.entity.read`), `existing` is empty: the check says it exists, never where or what it holds, and a ref to it counts as found. So a caller learns whether names they type exist, as a sign-up form does; listing stays filtered. A check only reads, so an API token with the catalog's `read` scope may make it, such as a CI token.
-
-## Entity defaults
-
-Plugins fill in the fields entity files leave out by providing [`entity-defaults.v1`](../../../kigumi/spec/capabilities/entity-defaults.v1/openapi.yml), as a Kubernetes mutating admission webhook does, but only into gaps: such as an `env` label taken from the namespace, or a default lifecycle, the same for every source. On each load, before the index is built, the catalog asks core for the providers (`GET /_kigumi/providers/entity-defaults.v1`) and asks them in core's order: each one's `inputs` (the kinds it works from, such as catalog-defaults' DefaultRule), then `defaults` with `mode: load`, every entity as its source has it (refs full, no relations) in batches of up to 1000, the same `inputs` (every entity of those kinds) and the catalog's `globalNamespaces` in each, each call with a 15 second timeout. Relations, schema warnings, the validators, queries, filters, pickers and permission checks then all see the filled-in entity; its Source view shows it as written, saying how many fields were filled in.
-
-- **Only gaps.** A field is filled in only where the entity has no value (a `null` is none), a map's keys one by one, so the entity's own label wins and its other labels stay; a field an earlier provider filled is not filled again. Short refs in a fill, such as `spec.owner: admins`, are made full as the entity's own are.
-- **Only some fields.** `metadata.labels`, `annotations`, `title`, `description`, `tags`, `links`, `access` and anything under `spec`. Anything else, such as `kind` or `metadata.name`, a `null`, a label or annotation that is not a string, is refused: a problem of the entity, `error`, naming the field, the provider as `plugin` and the `rule`.
-- **Never configuration.** Entities of kinds in a group ending in `.kigumi`, such as `policy.rbac.kigumi` or `validationrule.validation.kigumi`, are never sent and never filled in, so rules and policies stay exactly as written; they can still be a provider's inputs.
-- **Who may see or own what.** `metadata.access`, and every ref field that gives an owner, a membership, a system or an environment (its kind's schema gives it the relation `ownedBy`, `ownerOf`, `memberOf`, `hasMember`, `childOf`, `parentOf`, `partOf`, `hasPart`, `inEnvironment` or `environmentOf`, either way: `spec.owner`, a Group's `spec.parent` and `spec.members`, a User's or ServiceAccount's `spec.memberOf`, a Component's `spec.system` and `spec.environment`, and such fields of `extraKindSchemas` kinds, a field of a list's items guarding its whole list), reach entities and people other authors wrote: they decide who may read an entity in a closed catalog and whom a group's grants reach, and an environment's tier decides what a change freeze stops. So the catalog fills them only from a provider's own configuration (a fill without `rule`) or from a rule in one of its [`globalNamespaces`](../README.md#configuration), which only those who run kigumi should be able to write. A team's rule elsewhere cannot hand its entities to someone else or put people in a group: such a fill is refused with a problem. Other fields are not guarded, labels that permission-rbac policies read in CEL included: a team's rule fills only its own namespace, where the team could write those fields itself.
-- **Provenance.** Each field filled in is in the entity's `defaults`, and its page marks it where it shows it (labels, annotations, tags, the Spec card) with a small "default", its tooltip and screen-reader text saying "Filled in by <plugin>, rule <ref>", linked to the rule when the user may read it.
-- **What a provider says.** Its `problems`, such as a rule that does not parse, show against the entity each names, with its severity, field and `plugin`, once however many batches said it; one naming an entity the catalog does not have is a problem of no entity.
-- **Kept answers.** An answer is kept by provider, inputs (with the global namespaces) and entity as written, and only entities without one are sent, so a load where one file changed sends one entity. A provider is asked again when the documents change, when core lists other providers, and on every round while one could not be asked. Answers are not refreshed otherwise: a provider whose own configuration changes takes effect when an entity or its inputs change, or the catalog restarts or gets a new configuration.
-- **Unavailable.** A provider that cannot be asked (an error status, a timeout, a malformed answer) gives its last answer for an entity and inputs that have not changed, marked `stale`, rather than drop fields permission checks may rely on; an entity without one gets none of its defaults; and the catalog shows one problem, `entity-defaults provider <plugin> unavailable: <reason>; N entities use its last answer, M have none of its defaults`. One core lists as starting is not a problem: it gives its last answers and is asked again a few seconds later, without waiting for a source to change. While the providers cannot be listed, each gives its last answers, with a `cannot list entity-defaults providers` problem. `complete` stays `false` until every provider listed has answered once since the catalog started.
-- **Checking files** fills in the files' entities first, in mode `check`, with each provider's inputs the catalog's and the files' (a file's in place of the catalog's of the same ref), so a pipeline sees what a new or changed rule does to the entities it checks before it merges. When the files hold entities of a provider's input kinds, such as its rules, the catalog's other entities are sent too, so its problems with those rules show at their file and line even when no file holds an entity they fill; what it would fill in of the catalog's entities is not reported. A refused fill is an `error`, `<ref>: <field>: not filled in: <why> (<plugin>, rule <rule>)`; a provider that cannot be asked, starting or not, is an `error`.
+Stars are in `stars.json` in the plugin's data directory, by user ref. Each change rewrites the file whole, through a temporary file, with mode 0600. A file that can't be read is moved to `stars.json.corrupt`, and everyone starts with none.
 
 ## Kinds and schema
 
-`GET /api/_cap/catalog.v1/kinds` (catalog.v1 `listKinds`) lists the kinds the catalog loads, built-in ones first, then those of `extraKindSchemas` in config order: each kind's `ref` (`component`, `policy.rbac.kigumi`), `name`, `group` (`kigumi` for a built-in kind), whether it is `builtIn`, and its `versions`, each with its `apiVersion` and `refFields`, each with its `name`, whether it is a `list`, its `defaultKind`, `allowedKinds` (left out when any; kind refs, as `defaultKind`), `literals` (left out when none), `relation` and `inverseRelation`. A tool learns from it what kinds exist and how they relate without the catalog's config.
+`GET /api/_cap/catalog.v1/kinds` lists the kinds the catalog loads: the built-in ones, then those of `extraKindSchemas`. Each has its ref, group, versions, and the fields that hold refs. A tool can learn from it which kinds exist and how they relate.
 
-`GET /api/_cap/catalog.v1/schema` (`getSchema`) answers the entity contract as the catalog applies it, the schemas of `extraKindSchemas` included, as one JSON Schema, `?kind=policy.rbac.kigumi` for one kind's entities, or `?kind=policy` while one loaded group has a Policy (`404 unknown_kind` for a kind the catalog does not load, or one several groups have). `kigumi catalog schema --server <url>` prints it, for editors that should know the kinds of this kigumi.
+`GET /api/_cap/catalog.v1/schema` gives the entity contract as one JSON Schema, extra kinds included. Add `?kind=policy.rbac.kigumi` for one kind. An unknown kind, or one that several groups have, is `404 unknown_kind`.
+
+To use the schema in your editor, run `kigumi catalog schema --server <url>`.
 
 ## Problems
 
-Bad input never stops the plugin; it is reported at `/catalog/problems` and by the `problems` operation, each with a `source`, the `line` where the YAML document starts (`0` if unknown), a `severity` and a `message`; with `entity`, the ref of the loaded entity it is about, and `field`, the field, when there is one. A problem is an `error` when the catalog does not load something as written, and a `warning` when it loads it anyway, such as an `editUrl` it drops or a history field it leaves out. `source` is `<plugin>:<location>` for a document, the plugin name for a source that is unavailable, and empty for a problem of the catalog itself. Reported: what a source could not read (invalid YAML, unreadable files, a failed git fetch), unavailable sources, a document that is not a mapping, missing or unsupported `apiVersion`, missing or unknown `kind`, missing or invalid `metadata.name` and `namespace`, malformed refs, duplicate entities (the first in source order, then location order, wins; the problem names both places; a source may mark its documents with a catalog-source.v1 `precedence`, `curated` (the default), `synced` or `observed`, and then the definition of highest precedence wins and the others yield to it without a problem, so a user who signed in, listed by catalog-source-signins as `observed`, never clashes with their entity in your files) and refs to entities that do not exist (the relation is still listed).
+Bad input never stops the catalog. It shows on the Problems page, `/catalog/problems`, on the page of the entity it is about, and in the API:
 
-### Validators
+```json
+{"source": "catalog-source-git:services/payments.yaml", "line": 12, "severity": "error",
+ "message": "...", "entity": "component:default/payments", "field": "spec.owner"}
+```
 
-Plugins that own kinds check what a schema cannot by providing [`entity-validator.v1`](../../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml), as a Kubernetes validating admission webhook does, but without ever refusing an entity. After each load, and every minute for what changes in the validators' own state, the catalog sends each one the entities of the kinds it names and reports what it answers as problems of those entities, at their file and line, with the validator's severity and field, `plugin`, the validator, and `rule`, the ref of the entity that states the rule broken, such as a ValidationRule, when it names one. The message only says what is wrong and how to fix it: an entity's page shows its problems in a banner that counts them by severity, each with its field, the rule (linked when the user may read it), the validator and where the entity is defined. Checking files reports each in one line, `<ref>: <field>: <message> (<validator>, rule <rule>)`. A validator that cannot be asked is a problem of its own, and its last answer is dropped; one core still lists as starting is asked again a few seconds later instead. The problems of an entity that is gone go with it straight away. Checking files asks the validators as well, in mode `check`, with each problem's own severity; a validator that cannot be asked there, starting or not, is an `error`, since what it would have said is unknown.
+- **`error`:** the catalog doesn't load something as written.
+- **`warning`:** it loads it anyway, such as without an `editUrl` it can't use.
+
+| `source` | The problem is in |
+|---|---|
+| `<plugin>:<location>` | A document. `line` is where it starts, or 0. |
+| `<plugin>` | A source that is down. |
+| empty | The catalog itself. |
+
+The catalog reports:
+
+- what a source couldn't read, such as invalid YAML, an unreadable file or a failed fetch;
+- a source, a defaults provider or a validator that is down;
+- a document that isn't a mapping, or has a missing or unknown `apiVersion`, `kind`, name or namespace;
+- malformed refs, and refs to entities that don't exist. The relation is still listed;
+- [the same entity twice](#the-same-entity-twice), [loops](kinds.md#nothing-can-be-inside-itself), and entities nested deeper than `hierarchy.warnDepth`;
+- what [validators](defaults-and-checks.md#validators) find. These have a `plugin`, and often the `rule` that was broken.
+
+Deep nesting is only a warning. `within` follows any depth, so a rule never stops applying below some level.
+
+[Who sees which problems](permissions.md#problems) depends on their permissions.

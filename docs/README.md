@@ -1,21 +1,20 @@
 # docs
 
-Documentation for the kigumi [catalog](../catalog/README.md): the pages of Documentation entities, on a Docs page and on the entities they document. The pages stay where they are written, in a folder or a repository; a docs source serves them, such as [docs-source-fs](../docs-source-fs/README.md).
+Shows your Markdown docs in kigumi, on a Docs page and on the [catalog](../catalog/README.md) entities they are about.
+
+The pages stay where you write them. A docs source reads them: [docs-source-git](../docs-source-git/README.md) from repositories, or [docs-source-fs](../docs-source-fs/README.md) from folders on kigumi's host.
 
 ## Features
 
-- A Docs page with every doc the user may read, featured docs first, then all of them, with filters by type, owner and documented entity.
-- Search of every page of the docs the user may read, or of one doc, best match first, each result at the section it matches. English words match their other forms ("restarting" finds "restart"), a word with a typo finds what it was meant to be, and Japanese, Chinese and Korean text is searchable too.
-- Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
-- Diagrams in kigumi's colours, light or dark: Mermaid (```` ```mermaid ````) drawn in the reader's browser by a copy of Mermaid the plugin serves itself, and any language a `diagram.v1` plugin draws on the server, such as D2 with [diagram-d2](../diagram-d2/README.md). See [Diagrams](#diagrams).
-- Each doc lists what it documents and the related docs: those that document any of the same entities.
-- Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
-- Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
-- A Docs tab on the entities a doc documents, and on their instances, where they run (a Docs tab on an Instance has the docs of what it is an instance of too): with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each that opens it in the tab, and a switcher to move between them.
-- A Pages tab on each Documentation entity, with the doc's own pages.
-- The Docs tab only on entities with docs the user may read, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show it anyway.
-- Links between docs and to catalog entities, shown only to users who may read what they point to.
-- Pages are untrusted: raw HTML, scripts and images from other sites are left out, and broken links are listed.
+- **A Docs page** with every doc the user can read, with filters by type, owner and what it is about.
+- **Search** in all docs or in one. Each result opens at the right section. It finds other forms of English words, words with a typo, and Japanese, Chinese and Korean text.
+- **A Docs tab** on each entity a doc is about, and on its instances.
+- **Markdown** with highlighted code, footnotes, definition lists, admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`).
+- **[Diagrams](#diagrams)** in Mermaid, D2 and other languages, for the light and the dark theme.
+- **Navigation** from `mkdocs.yml`, so TechDocs sites work as they are, or else from the folders.
+- **Links** between docs and to entities, the pages that link to each page, and related docs.
+- **Edit links** to the page's file in your git host, when the source has an `editUrl` ([git](../docs-source-git/README.md#edit-links), [folders](../docs-source-fs/README.md#configuration)).
+- **Safe pages:** raw HTML, scripts and images from other sites are left out.
 
 ## Quick start
 
@@ -53,54 +52,107 @@ spec:
   documents: [receipts]
 ```
 
-Users who may read the entity may read its pages.
+Everyone who can read the entity can read its pages.
+
+## Where docs show
+
+| Where | What |
+|---|---|
+| The Docs page | Featured docs first, then all of them. |
+| The **Docs** tab of an entity a doc is about | One doc opens in the tab, with its navigation. For several, there is a card for each, and a way to switch. |
+| The **Docs** tab of an Instance | The same, and the docs of what it is an instance of. |
+| The **Pages** tab of a Documentation entity | The doc's own pages. |
+
+An entity without docs that the user can read has no Docs tab. To show it anyway, set [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) in the catalog.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
-| `entityTab.match` | no tab | Entities that get the Docs tab: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no Docs tab). A `filter` (CEL) is refused: this plugin also decides for itself which entities have the tab, without the user's view of an entity that a filter reads. What only the catalog knows of an entity, `within`, `tiers` and `problems`, it is asked, as the plugin, so the tab and what this plugin answers on it agree whoever looks; while it cannot answer, such a match gives no tab. Documentation entities always get a Pages tab instead, with their own pages |
-| `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away. While the catalog has not read every source, such as after a restart, search looks every 10 seconds, says it is still indexing, and keeps the docs it lacks |
+| `entityTab.match` | no tab | The entities that get a Docs tab, as [below](#choose-the-entities-with-a-docs-tab) |
+| `index.refresh` | `5m` | How often search looks for changed docs |
+
+### Choose the entities with a Docs tab
+
+`entityTab.match` is an [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors). This gives every component a tab, except libraries:
+
+```yaml
+entityTab:
+  match:
+    kinds: [Component]
+    not: [{types: [library]}]
+```
+
+- **`filter` is refused.** The plugin also decides about the tab itself, without the user's view of an entity that a filter reads.
+- **`within`, `tiers` and `problems`** are asked of the catalog. While it doesn't answer, such a match gives no tab.
+- **`not`** needs a catalog that has it. With an older one, there is no Docs tab.
+
+### When search finds changes
+
+Search finds a changed page after `index.refresh`, or at once when someone opens the doc. After a restart, it can take a little longer: until the catalog has read all its sources, search looks every 10 seconds and shows that it is still indexing. It keeps the docs that are missing so far.
 
 ## Writing pages
 
-- A folder's page is its `index.md` or `README.md`. A page's title is its first `#` heading, else its file name.
-- Relative links work as on GitHub; `/` starts at the doc's folder. A link to another file the source serves, such as a config example, shows it as code, with a link to the file itself; a folder without a page lists what is in it.
-- `doc:name`, `doc:namespace/name` and `doc:namespace/name/path.md#anchor` link to other docs.
-- A relative link that leaves the doc's source, such as `../../other-repo/docs/x.md` to a repository checked out beside it, goes to the Documentation the entity's `spec.siblings` names for that path, as a `doc:` link does, so the same link works on GitHub and here; without a sibling for it, it leads nowhere. A reader who may not read that Documentation sees the link's text:
+- **A folder's page** is its `index.md` or `README.md`.
+- **A page's title** is its first `#` heading, or else its file name.
+- **With `mkdocs.yml`,** pages are in its `docs_dir` (`docs` by default), and its `nav` is the navigation.
 
-  ```yaml
-  spec:
-    source: fs:kigumi-plugins
-    siblings:
-      - path: ../kigumi          # from the source's folder
-        doc: kigumi-system/kigumi
-  ```
-- Links that lead nowhere are listed on the doc's Problems page and on each page, including a `doc:` or sibling link to a page the other doc does not have, once search has read both. Once search has looked at every doc, the plugin's `LinksResolved` condition, on kigumi's Status page, says how many there are and in which docs; it is not part of being ready.
-- `entity:kind:name` and `entity:kind:namespace/name` link to catalog entities. As in the catalog, the namespace is `default` unless given.
-- With `mkdocs.yml`, pages are in its `docs_dir` (`docs` by default) and its `nav` is the navigation.
+### Links
+
+| Write | To link to |
+|---|---|
+| `../guide.md` | Another page, as on GitHub |
+| `/guide.md` | A page from the doc's own folder |
+| `doc:name`, `doc:namespace/name` | Another doc |
+| `doc:namespace/name/path.md#anchor` | A page of another doc |
+| `entity:kind:name`, `entity:kind:namespace/name` | A catalog entity |
+
+Without a namespace, it is `default`. People who can't read what a link points to see only its text.
+
+- **Other files,** such as a config example, show as code, with a link to the file itself.
+- **A folder without a page** lists what is in it.
+
+### Links to a repository beside yours
+
+A link such as `../../kigumi/docs/x.md` works on GitHub, but leaves your doc. Name the doc it belongs to in `siblings`, and it works in kigumi too:
+
+```yaml
+spec:
+  source: fs:kigumi-plugins
+  siblings:
+    - path: ../kigumi          # from the source's folder
+      doc: kigumi-system/kigumi
+```
+
+Without one, such a link leads nowhere.
+
+### Broken links
+
+Links that lead nowhere show on the page, and on the doc's Problems page. This includes links to a page that another doc doesn't have, once search has read both docs.
+
+When search has read all docs, the plugin's `LinksResolved` condition, on the Status page, shows how many there are and in which docs. It doesn't change whether the plugin is ready.
 
 ## Diagrams
 
-A ```` ```mermaid ```` block is a diagram: flowcharts, sequence, class, state, entity-relationship, Gantt, pie, git, mind map, timeline and the rest of [Mermaid's](https://mermaid.js.org/intro/) diagrams.
+### Mermaid
 
-- They are drawn in the reader's browser by Mermaid 12.2.0, which the plugin serves itself (`web/vendor`, MIT): pages call no other site. A page loads Mermaid only when it has a diagram, and only the parts its diagrams need.
-- They take kigumi's colours, font and rounded cards, as the catalog's relation graph does, and are drawn again when the reader switches between light and dark.
-- Mermaid runs with `securityLevel: strict`: labels are text, and click handlers and links in diagrams do nothing.
-- A wide diagram scrolls; **Full size** shows it alone at its own size, and **Source** shows what it is drawn from. One that cannot be drawn shows why, with its source.
-- The Docs tab on an entity cannot draw them (it is drawn by the catalog's page, which runs no plugin script): it shows a card that opens the page in Docs.
-- Search finds the words in a diagram's source.
+Write a ```` ```mermaid ```` block for any of [Mermaid's diagrams](https://mermaid.js.org/intro/), such as flowcharts, sequence, class, state and Gantt. It takes kigumi's colours, and follows the theme.
 
-### Drawn on the server
+- **Full size** shows a wide diagram alone. **Source** shows its text. One with a mistake shows why.
+- **Nothing is loaded from other sites.** The reader's browser draws it, with Mermaid 12.2.0 from this plugin (`web/vendor`, MIT). Only pages with a diagram load it.
+- **Diagrams can't run anything.** Mermaid's `securityLevel` is `strict`: labels are text, and links and clicks do nothing.
+- **In an entity's Docs tab,** a card opens the page in Docs instead. The tab can't run Mermaid.
+- **Search** finds the words in a diagram.
 
-A plugin that provides `diagram.v1` draws the languages it lists, such as [diagram-d2](../diagram-d2/README.md) for ```` ```d2 ````; with several, the first in `kigumi.yml` draws a language. No configuration: the plugin asks core which are installed, every 30 seconds, and draws pages again when that changes.
+### Other languages
 
-- Each diagram is an image of this plugin's, `/docs/-/diagrams/<key>.svg`, its key a hash of its source. It is drawn on first view, once for light pages and once for dark ones, and kept (up to 64 MiB, the least recently viewed dropped first); a changed source is a new image.
-- It shows in the Docs tab too, in the page's theme. **Source** and **Full size** work as for Mermaid.
-- One that cannot be drawn is an image saying why. One whose provider is busy or gone is tried again 15 seconds later.
-- A provider that lists `mermaid`, such as one in front of your own Kroki, draws Mermaid too, so it shows in the Docs tab; without one, the browser draws it.
-- The SVG is served as an image with a sandboxing Content-Security-Policy: it cannot run scripts or reach other sites.
+A plugin that provides `diagram.v1` draws other languages on the server, such as [diagram-d2](../diagram-d2/README.md) for ```` ```d2 ````. Install it, and it works within 30 seconds. You configure nothing. When several draw a language, the first one in kigumi.yml does.
+
+- **They show in the Docs tab too.** So does Mermaid, when a plugin draws it on the server, such as one in front of your own Kroki.
+- **Each is drawn once** for each theme, when someone first looks at it. Up to 64 MiB of drawings are kept, at `/docs/-/diagrams/<key>.svg`.
+- **One with a mistake** is an image that tells why. When the plugin is busy or gone, it is tried again after 15 seconds.
+- **They are images,** sent with a strict Content-Security-Policy. They can't run scripts or reach other sites.
 
 ## Metrics
 
@@ -108,12 +160,22 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `docs_source_requests_total` | counter | `provider`, `op` (`tree`, `file`), `result` | Asks of a docs-source.v1 provider, for pages and for search: `ok`, `unchanged` (a tree the source said is as it was), `source_not_found`, `source_unreachable`, `source_unavailable`, `capability_not_found` (the provider is gone) or `error` |
+| `docs_source_requests_total` | counter | `provider`, `op` (`tree`, `file`), `result` | Requests to a docs source, by [result](#results-of-a-docs-source) |
 | `docs_source_request_duration_seconds` | histogram | `provider`, `op` | How long a docs source takes to answer |
 | `docs_index_runs_total` | counter | `result` (`indexed`, `unchanged`, `error`) | Docs looked at for search, each `index.refresh` (5 minutes by default) |
 | `docs_index` | gauge | `what` (`docs`, `bytes`, `full`) | The search index now: docs searchable, its size of at most 256 MiB, and docs left out because it is full |
 | `docs_search_duration_seconds` | histogram | | How long a search takes, permission checks not included |
 | `docs_search_results` | histogram | | How many pages a search finds |
+
+### Results of a docs source
+
+| `result` | When |
+|---|---|
+| `ok` | It answered. |
+| `unchanged` | It answered that nothing changed. |
+| `source_not_found`, `source_unreachable`, `source_unavailable` | It couldn't read the doc's folder or repository. |
+| `capability_not_found` | The docs source plugin is gone. |
+| `error` | Anything else. |
 
 ## Development
 

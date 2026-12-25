@@ -12,9 +12,9 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
-const guidePath = "../../../guides/pickers.md"
+const guidePath = "../../../guides/workflow-fields.md"
 
-// The Workflow guides/pickers.md shows is a valid Workflow of the catalog's
+// The Workflow guides/workflow-fields.md shows is a valid Workflow of the catalog's
 // contract, and its entity fields are what the guide says: one environment,
 // and up to five users and groups.
 func TestGuideWorkflow(t *testing.T) {
