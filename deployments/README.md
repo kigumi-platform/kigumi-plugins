@@ -10,7 +10,7 @@ A **Deployments** tab on catalog pages in [kigumi](https://kigumi.sadman.xyz/kig
 - **On one in a single environment** (its own `environment`, no instances): its own deployments, as on an instance.
 - **Many tools:** each one's answer is its own section, so you always see where a version comes from. A tool that is down says so; the others still show. One that could read only part, such as one of several workflow engines, says what is missing.
 - **Live:** a tool that says what it knows of an entity changed (deployment-source.v1's `deployment-source.deployment.changed.v1`, to who is likely watching, such as the entity's owners and whoever started the deploy) has the tab ask again within a second, a new deployment showing without a reload; it also asks every 5 minutes while events arrive and every minute while they do not, for whoever an event was not to. Once older deployments are paged in, it leaves what is shown alone.
-- **A badge on the tab** ([badge.v1](../../kigumi/docs/plugin-development.md#badges), `deployments/status`): `deploying` (blue) while a deployment of the entity or one of its instances is going, else `failed` (red) when a tool's latest failed, else `degraded` (amber) when what is live is, else nothing; from the tools the person may see. The catalog's layout may move it or leave it out (`badge: none`).
+- **A badge on the tab** ([badge.v1](../../kigumi/docs/plugins/badges.md), `deployments/status`): `deploying` (blue) while a deployment of the entity or one of its instances is going, else `failed` (red) when a tool's latest failed, else `degraded` (amber) when what is live is, else nothing; from the tools the person may see. The catalog's layout may move it or leave it out (`badge: none`).
 - **Hidden when empty:** the tab shows only where a tool says something of the entity or of one of its instances, unless the catalog's `entityPage.empty` says to show it.
 - **Who sees what:** the entity, each instance and each Environment are read as the person looking, so they see only rows they may read, and each tool answers only for entities they may read and whose deployments they may see (`deployment-source.history.read`). A tool that says they may not shows that alone in the tab and is left out of the grid; when every tool says so, there is no tab. A run's logs still need the workflow permissions.
 
@@ -32,7 +32,7 @@ plugins:
 
 ## Writing a deploy tool plugin
 
-Provide `deployment-source.v1` and answer `GET /_kigumi/cap/deployment-source.v1/deployments?entity=&limit=&cursor=` (kigumi's docs/plugin-development.md). Tie an entity to what your tool deploys in your own configuration, such as an annotation `kigumi/argocd-app` or a template of its name, and answer no `current` and no items for one you know nothing of.
+Provide `deployment-source.v1` and answer `GET /_kigumi/cap/deployment-source.v1/deployments?entity=&limit=&cursor=` (kigumi's docs/plugins/providing.md). Tie an entity to what your tool deploys in your own configuration, such as an annotation `kigumi/argocd-app` or a template of its name, and answer no `current` and no items for one you know nothing of.
 
 ## Development
 

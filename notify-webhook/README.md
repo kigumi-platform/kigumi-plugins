@@ -196,7 +196,7 @@ spec:
 | `spec.webhook` | The outgoing webhook it sends to; the owner must be allowed to use it. Required. |
 | `spec.serviceAccount` | The service account it sends as: the owner's, naming this plugin in `assumableBy`. Each event is sent only when it may read what the event is about. Required. |
 | `spec.types` | Event types, such as `catalog.entity.changed.v1`, or prefixes such as `deployment-source.*`. Only types that may leave kigumi are sent: `kigumi plugins events` lists them, marked `export`. Required. |
-| `spec.entities` | A [selector](../catalog/docs/reference.md#selectors) of the entities whose events it takes. |
+| `spec.entities` | A [selector](../catalog/docs/reference.md#search-and-selectors) of the entities whose events it takes. |
 | `spec.include` | `hint` (default) sends the event as published; `entity` also sends the entity, as the account reads it. |
 | `spec.suspend` | `true` stops sending; events are not kept. On resume, the receiver is sent a resync. |
 | `spec.headers` | Up to 10 more headers sent with its events, such as one the receiver routes on: `{name, value}`, values only. Secrets and auth belong in the outgoing webhook. A header the outgoing webhook sets itself keeps the outgoing webhook's value, and the subscription's `Ready` warns (`HeaderTaken`). |

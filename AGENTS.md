@@ -24,7 +24,8 @@ A plugin that connects a capability to one tool is named `<capability>-<tool>`, 
 
 ```sh
 make build     # every plugin, in parallel
-make test      # gofmt and go mod tidy checks, then go vet and tests in every plugin and the SDK
+make test      # gofmt, go mod tidy and docs checks, then go vet and tests in every plugin and the SDK
+make docs-lint # links, and docs that are hard to read
 make demo      # every plugin with sample data, http://127.0.0.1:8080
 make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
@@ -48,7 +49,7 @@ make bundle    # core and every plugin in one image; examples/compose runs it
 - **UI text reads like a product.** Short and plain, about what the person can do next: "No deployments yet.", "Couldn't load runs: timeout. Try again.", "You don't have permission to make API tokens. Ask an administrator." Tools don't "say" or "know" things, no hedging ("as far as it knows"), "can" not "may", contractions are fine. This covers page text, badges, status messages, notifications and API errors a page shows. API errors for developers stay exact (`limit is 1 to 200`). `TestUIText` fails on the phrases this rules out.
 - **Times for people are in their zone.** Go text: `sdk/go/timezone` (kigumi.yml's zone, zone written) or notify.v1 `timestamps` (each reader's zone); pages: `ui-shell/web/time.js`. API fields, events and logs stay UTC (RFC 3339). `TestTimeText` fails on a time formatted another way.
 - **Format:** `gofmt` is enforced by `make test`.
-- **Docs are for humans:** short sentences, lists for three or more items, examples before rules.
+- **Docs are for humans:** follow `../kigumi/docs/STYLE.md`. A new rule goes in the section where its reader looks for it, not on the end of a paragraph. `make docs-lint` fails on text that got harder to read.
 - **Say what kigumi supports,** never that it is "compliant" or "certified": auditors certify organisations, not software. A plugin that keeps a data directory has its row in `guides/backup.md`. `make docs-check` holds both.
 
 ## Git

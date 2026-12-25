@@ -596,7 +596,7 @@ config:
 
 The list and a run's dialog update as soon as an engine publishes that a run of the entity changed (workflow.v1's live updates, heard through the page's `events`); while events arrive they ask again only every minute, in case one was lost, and as the engine's `refresh` says otherwise.
 
-The Runs tab carries a [badge](../../kigumi/docs/plugin-development.md#badges) (badge.v1, `workflows/runs`): how many runs wait for the user's approval, in amber, asked apart however old they are; else how many of the entity's latest runs (20 per engine) are queued, waiting or running, in blue; else `failed` in red when the newest run failed; else nothing. It counts only the runs the engines show the user, and is asked again a second after an event about the entity, such as a run changing. The catalog's layout may put it on another tab, or leave it out (`badge: none`).
+The Runs tab carries a [badge](../../kigumi/docs/plugins/badges.md) (badge.v1, `workflows/runs`): how many runs wait for the user's approval, in amber, asked apart however old they are; else how many of the entity's latest runs (20 per engine) are queued, waiting or running, in blue; else `failed` in red when the newest run failed; else nothing. It counts only the runs the engines show the user, and is asked again a second after an event about the entity, such as a run changing. The catalog's layout may put it on another tab, or leave it out (`badge: none`).
 
 ### Runs waiting for approval
 

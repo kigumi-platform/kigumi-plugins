@@ -69,7 +69,7 @@ The most specific setting given applies: the entry's, the layout's (which `exten
 
 ## Tab badges
 
-A tab can show a [badge.v1](../../../kigumi/docs/plugin-development.md#badges) badge beside its title, about the entity: a count, such as runs in progress, or a short word, such as `failed`, in its tone. An extension tab shows its plugin's own entity badge when it declares `badge: <id>` (catalog-entity-ui.v1). A layout entry's `badge` puts another there, from any plugin that serves badges and on the catalog's own tabs too, or none:
+A tab can show a [badge.v1](../../../kigumi/docs/plugins/badges.md) badge beside its title, about the entity: a count, such as runs in progress, or a short word, such as `failed`, in its tone. An extension tab shows its plugin's own entity badge when it declares `badge: <id>` (catalog-entity-ui.v1). A layout entry's `badge` puts another there, from any plugin that serves badges and on the catalog's own tabs too, or none:
 
 ```yaml
 tabs:

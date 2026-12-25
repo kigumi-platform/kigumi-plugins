@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod build test fmt agents docs-check images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod build test fmt agents docs-check docs-lint docs-lint-update images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -34,6 +34,19 @@ docs-check:
 		echo "say what kigumi supports, never that it is compliant or certified"; fail=1; fi; \
 	exit $$fail
 
+# docs-lint fails on a link that leads nowhere, and on text harder to read
+# than kigumi's docs/STYLE.md allows. docs-lint-floors.txt holds what older
+# pages still have: it only goes down, with docs-lint-update. The check is
+# kigumi's, checked out next to this repository as the plugins' go.mod need.
+DOCSLINT = go build -C ../kigumi -o $(CURDIR)/bin/docslint ./tools/docslint && \
+	bin/docslint -floors docs-lint-floors.txt
+
+docs-lint:
+	@$(DOCSLINT) $$(git ls-files -co --exclude-standard '*.md')
+
+docs-lint-update:
+	@$(DOCSLINT) -update $$(git ls-files -co --exclude-standard '*.md')
+
 # fmt fails on any tracked Go file gofmt would change, the sdk and examples
 # included, which have no Makefile of their own.
 fmt:
@@ -48,7 +61,7 @@ mod:
 		out=$$(cd $$m && GOWORK=off go mod tidy -diff 2>&1) || { echo "go mod tidy needed in $$m:"; echo "$$out" | head -20; fail=1; }; \
 	done; exit $$fail
 
-test: fmt mod agents docs-check images-check
+test: fmt mod agents docs-check docs-lint images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
