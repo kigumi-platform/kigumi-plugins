@@ -114,7 +114,9 @@
     }
 
     // restarting is the plugins asked to restart, with their restarts then:
-    // each shows Restarting… until it restarted and is ready again.
+    // each shows Restarting… until it restarted and is ready again. It is
+    // Infinity until core answers, which with a database is once every
+    // replica of core had its turn.
     const restarting = new Map();
 
     // actionState is what a plugin's action cell shows: nothing, its
@@ -208,25 +210,37 @@
         message: "Core stops the plugin and starts it again. Its pages and API are unavailable until it's ready, usually a few seconds.",
         confirm: "Restart", tone: "danger" });
       if (!ok) return;
-      button.disabled = true;
+      // refresh draws the button again, as Restarting… or as it is by then.
+      const refresh = () => {
+        button.disabled = false;
+        const row = rows.get(p.name);
+        if (row) row.state = null;
+        load();
+      };
+      restarting.set(p.name, Infinity);
+      refresh();
       let res, body = null;
       try {
         res = await fetch("/_kigumi/plugins/" + encodeURIComponent(p.name) + "/restart", { method: "POST", headers: { Accept: "application/json" }, credentials: "same-origin" });
         body = await res.json();
       } catch {}
       if (res?.status !== 202) {
-        button.disabled = false;
+        restarting.delete(p.name);
+        refresh();
         const msg = body?.error?.message;
         shell.notify(msg ? String(msg) : "Couldn't restart it" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again.", "error");
         return;
       }
-      restarting.set(p.name, p.restarts || 0);
-      // The next refresh shows Restarting…, or, when the plugin is back
-      // already, this button again: enabled either way.
-      button.disabled = false;
-      const row = rows.get(p.name);
-      if (row) row.state = null;
-      load();
+      if (Array.isArray(body?.replicas) && body.replicas.length) {
+        restarting.delete(p.name);
+        const missed = body.replicas.filter((r) => r.state !== "done");
+        if (missed.length) shell.notify(p.name + " didn't restart on every replica of core. " + missed.map((r) => r.name + ": " + r.message).join(". ") + ".", "error");
+        else shell.notify(p.name + " restarted and is ready.", "ok");
+      } else {
+        restarting.set(p.name, p.restarts || 0);
+        if (body?.replicasError) shell.notify(p.name + " restarts on one replica of core only: " + body.replicasError + ".", "warning");
+      }
+      refresh();
     }
 
     async function load() {
