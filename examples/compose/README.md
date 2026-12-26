@@ -39,7 +39,7 @@ Both run as a non-root user with a read-only file system, no capabilities and no
 
 5. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
 
-`docker compose ps` shows both containers as healthy once every plugin is ready.
+`docker compose ps` shows both containers as healthy once people can sign in. `kigumi status` tells when every plugin is ready.
 
 ## Make it yours
 

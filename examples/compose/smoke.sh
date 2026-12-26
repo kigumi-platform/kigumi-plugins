@@ -28,8 +28,8 @@ kigumi=$($ENGINE ps -q --filter label=com.docker.compose.project=$project --filt
 apidocs=$($ENGINE ps -q --filter label=com.docker.compose.project=$project --filter label=com.docker.compose.service=api-docs)
 [ -n "$kigumi" ] && [ -n "$apidocs" ] || fail "containers not found"
 
-# Ready: core answers 200 only when every plugin, external ones too, is.
-i=0; until curl -sf -o /dev/null $base/_kigumi/health; do
+# ok: every plugin, external ones too, is ready.
+i=0; until curl -sf $base/_kigumi/health | grep -q '"ok"'; do
 	i=$((i+1)); [ $i -lt 60 ] || fail "not ready after 120s: $(curl -s $base/_kigumi/health)"; sleep 2; done
 
 # The images' own health checks, run now rather than waiting for the

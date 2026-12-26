@@ -32,7 +32,8 @@ trap 'exit 143' TERM
 
 # The first run builds the plugins and Dex and downloads Dagu.
 tries=0
-until curl -fsS -o /dev/null "http://127.0.0.1:8080/_kigumi/health" 2>/dev/null; do
+# ok, not only 200: core takes traffic while plugins are still starting.
+until curl -fsS "http://127.0.0.1:8080/_kigumi/health" 2>/dev/null | grep -q '"ok"'; do
 	tries=$((tries + 1))
 	if ! kill -0 "$demo" 2>/dev/null || [ "$tries" -ge 3000 ]; then # 10 minutes
 		echo "the demo did not start; $log:" >&2
