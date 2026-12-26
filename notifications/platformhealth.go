@@ -274,10 +274,7 @@ func (w *healthWatch) tick(ctx context.Context) {
 		return
 	}
 	var st healthStatus
-	code, err := w.s.coreGet(ctx, "/_kigumi/status", &st)
-	if err == nil && code != 200 {
-		err = fmt.Errorf("core answered %d", code)
-	}
+	err := w.s.coreGet(ctx, "/_kigumi/status", &st)
 	w.mu.Lock()
 	if err != nil {
 		w.failures++
@@ -523,7 +520,7 @@ func (w *healthWatch) findLink(ctx context.Context) {
 		Mount    string
 		Provides []string
 	}
-	if code, err := w.s.coreGet(ctx, "/_kigumi/plugins", &ps); err != nil || code != 200 {
+	if err := w.s.coreGet(ctx, "/_kigumi/plugins", &ps); err != nil {
 		return
 	}
 	link := ""

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
@@ -313,8 +315,8 @@ func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 		} `json:"spec"`
 	}
 	_, name, _ := strings.Cut(strings.TrimPrefix(user, "user:"), "/")
-	_, err := s404(c.s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/user/default/"+name, &e))
-	if err != nil {
+	err := c.s.coreGet(ctx, core.Path("catalog.v1", "", "/entities/user/default/"+name), &e)
+	if err != nil && !errors.Is(err, core.ErrNotFound) { // nobody of that name: all empty
 		return person{}, err
 	}
 	p := person{Name: e.Spec.Profile.DisplayName, Email: e.Spec.Profile.Email, Timezone: e.Spec.Profile.Timezone}
@@ -328,13 +330,4 @@ func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 	c.m[user] = cachedPerson{p, c.s.now()}
 	c.mu.Unlock()
 	return p, nil
-}
-
-// s404 turns core's 404 for an entity that is not there into no error,
-// the entity being empty.
-func s404(status int, err error) (int, error) {
-	if ce, ok := err.(*coreError); ok && ce.status == 404 && ce.code != "capability_not_found" {
-		return status, nil
-	}
-	return status, err
 }

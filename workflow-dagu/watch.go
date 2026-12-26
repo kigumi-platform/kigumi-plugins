@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // Notifications about runs: the watcher asks Dagu, every notify.interval,
@@ -234,8 +234,13 @@ func (s *server) watchOnce(ctx context.Context) error {
 		return nil
 	}
 	// Without notify.v1, runs are passed over as they finish, so
-	// installing it later does not tell of old ones.
-	tell := s.installed(ctx, "notify.v1")
+	// installing it later does not tell of old ones. One that is down is
+	// not that: its runs are told of once it is back.
+	notifiers, err := s.providers(ctx, "notify.v1", "")
+	if err != nil {
+		return fmt.Errorf("whether notifications are installed: %w", err)
+	}
+	tell := len(notifiers) > 0
 	now := s.now()
 	runs, err := s.finishedRuns(ctx, c, now.Add(-c.Notify.lookback))
 	if err != nil {
@@ -296,7 +301,7 @@ func (s *server) watchOnce(ctx context.Context) error {
 			delete(w.state.Seen, key)
 		}
 	}
-	if tell {
+	if tell && s.workflowsKnown(ctx) {
 		s.tellWaits(ctx, c, now, w)
 	}
 	return w.save()
@@ -523,6 +528,13 @@ func (s *server) workflowsOf(ctx context.Context, dag string) []entity {
 	return out
 }
 
+// workflowsKnown is whether workflowsOf can be acted on: the catalog has
+// read every source, or catalogWait went by since the plugin started.
+func (s *server) workflowsKnown(ctx context.Context) bool {
+	_, complete := s.workflows.Load(ctx)
+	return complete || !s.now().Before(s.started.Add(catalogWait))
+}
+
 // fetchWorkflows reads the catalog's Workflows this plugin runs.
 func (s *server) fetchWorkflows(ctx context.Context) ([]entity, bool, error) {
 	var out []entity
@@ -549,54 +561,33 @@ func (s *server) runPage(ctx context.Context, e *entity, r *daguRun) string {
 	if tab := s.runsTab(ctx, c, e); tab != "" {
 		return tab + s.runFragment(r.Name, r.ID)
 	}
-	catalog := s.providers(ctx, "catalog.v1")
+	catalog, _ := s.providers(ctx, "catalog.v1", "")
 	if len(catalog) == 0 || catalog[0].Mount == "" {
 		return ""
 	}
 	return strings.TrimRight(catalog[0].Mount, "/") + "/workflow/" + namespace(e) + "/" + e.Metadata.Name
 }
 
-// installed reports whether a ready provider of capability is there.
-func (s *server) installed(ctx context.Context, capability string) bool {
-	return len(s.providers(ctx, capability)) > 0
-}
-
-// providers are capability's ready (or degraded) providers.
-func (s *server) providers(ctx context.Context, capability string) []provider {
-	var ans struct {
-		Items []provider `json:"items"`
-	}
-	if code, err := s.coreGet(ctx, "", "/_kigumi/providers/"+capability, &ans); err != nil || code != http.StatusOK {
-		return nil
-	}
-	return slices.DeleteFunc(ans.Items, func(p provider) bool { return p.Status != "ready" && p.Status != "degraded" })
+// providers are capability's providers, those that are down too, that the
+// person identity is may access; all when it is "". None installed is none.
+func (s *server) providers(ctx context.Context, capability, identity string) ([]core.Provider, error) {
+	return s.calls().Providers(ctx, capability, identity)
 }
 
 // notify sends one notification through notify.v1.
 func (s *server) notify(ctx context.Context, n map[string]any) error {
-	b, err := json.Marshal(n)
+	resp, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path("notify.v1", "", "/notifications"), Body: n})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+notifyPath, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
 	switch {
-	case resp.StatusCode == http.StatusAccepted:
+	case resp.Status == http.StatusAccepted:
 		return nil
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return fmt.Errorf("notify.v1 answered %d", resp.StatusCode)
+	case resp.Status == http.StatusTooManyRequests || resp.Status >= 500:
+		return fmt.Errorf("notify.v1 answered %d", resp.Status)
 	}
 	// Refused for good, such as a group the catalog does not have: told
 	// as far as it goes.
-	slog.Warn("notify.v1 refused a notification", "status", resp.StatusCode, "topic", n["topic"], "to", n["to"])
+	slog.Warn("notify.v1 refused a notification", "status", resp.Status, "topic", n["topic"], "to", n["to"])
 	return nil
 }

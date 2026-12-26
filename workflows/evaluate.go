@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -358,7 +359,7 @@ func (e *evaluator) readEvents(ctx context.Context, f *feed, cursor string) ([]s
 			q.Set("cursor", cursor)
 		}
 		code, body, err = e.s.coreCall(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil)
-		if limit == 1 || !errors.Is(err, errTooLarge) {
+		if limit == 1 || !errors.Is(err, core.ErrTooLarge) {
 			break
 		}
 	}

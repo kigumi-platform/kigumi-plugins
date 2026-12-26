@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -50,6 +52,9 @@ type world struct {
 	draws    int
 	// incomplete has the catalog answer before it read every source.
 	incomplete bool
+	// sourceStatus is the docs source's, "" = ready; one that isn't ready
+	// answers 503.
+	sourceStatus string
 }
 
 var docEntities = map[string]string{
@@ -120,7 +125,10 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	switch p := r.URL.Path; {
 	case p == "/_kigumi/providers/docs-source.v1":
-		w.Write([]byte(`{"items": [{"name": "docs-source-fs", "status": "ready"}]}`))
+		fmt.Fprintf(w, `{"items": [{"name": "docs-source-fs", "title": "Files", "status": %q}]}`, cmp.Or(wd.sourceStatus, "ready"))
+	case strings.HasPrefix(p, "/_kigumi/cap/docs-source.v1@") && wd.sourceStatus != "":
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error": {"code": "provider_unavailable", "message": "plugin docs-source-fs is unavailable"}}`))
 	case p == "/_kigumi/providers/catalog.v1":
 		w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
 	case p == "/_kigumi/providers/diagram.v1" && wd.diagrams:
@@ -814,4 +822,42 @@ func TestReindexSoon(t *testing.T) {
 		t.Fatal("a burst asked for two sweeps")
 	default:
 	}
+}
+
+// TestSourceDown: a docs source that is down is that, and not links nobody
+// handles; once it is back, its docs show without a restart, and one that
+// goes down keeps the links it handles.
+func TestSourceDown(t *testing.T) {
+	wd := newWorld(t)
+	status := func(s string) {
+		wd.mu.Lock()
+		wd.sourceStatus = s
+		wd.mu.Unlock()
+		wd.s.provs.mu.Lock()
+		if c := wd.s.provs.cur; c != nil {
+			c.at = c.at.Add(-providersRetry)
+		}
+		wd.s.provs.mu.Unlock()
+	}
+	const page = "/docs/default/receipts-runbook/"
+	status("starting")
+	rec := wd.get(page)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("down since the start: %d", rec.Code)
+	}
+	mustContain(t, "down since the start", rec.Body.String(), "Documentation source Files is unavailable right now. Try again in a moment.")
+	status("")
+	if rec := wd.get(page); rec.Code != http.StatusOK {
+		t.Fatalf("back: %d %s", rec.Code, rec.Body)
+	}
+	// Known by now: an unhandled scheme is still nobody's.
+	status("unhealthy")
+	wd.s.provs.mu.Lock()
+	wd.s.provs.cur.at = wd.s.provs.cur.at.Add(-providersTTL)
+	wd.s.provs.mu.Unlock()
+	p, err := wd.s.providers(context.Background(), false)
+	if err != nil || p.byScheme["fs"] != "docs-source-fs" || !p.partial || len(p.down) != 0 {
+		t.Errorf("went down: %+v %v", p, err)
+	}
+	mustContain(t, "no source", wd.get("/docs/default/broken/").Body.String(), "no docs source handles svn: links")
 }

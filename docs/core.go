@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,72 +14,36 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
-	maxAnswer    = 10 << 20 // a source's files are at most 8 MiB
-	providersTTL = 30 * time.Second
+	sourceCapability = "docs-source.v1"
+	maxAnswer        = 10 << 20 // a source's files are at most 8 MiB
+	providersTTL     = 30 * time.Second
+	// providersRetry is how soon providers that couldn't be asked are again.
+	providersRetry = 3 * time.Second
 )
 
-// call is an answer from core.
-type call struct {
-	code   int
-	header http.Header
-	body   []byte
-}
-
-// coreCall calls core, for the user when identity is set and as the plugin
-// itself otherwise.
-func (s *server) coreCall(ctx context.Context, identity, path string, hdr ...string) (*call, error) {
-	if s.core == "" {
-		return nil, errors.New("core's address is not known")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	for i := 0; i+1 < len(hdr); i += 2 {
-		req.Header.Set(hdr[i], hdr[i+1])
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
-	if err != nil {
-		return nil, err
-	}
-	return &call{resp.StatusCode, resp.Header, body}, nil
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
 // errorMessage is the message of an error answer, or its status.
-func (c *call) errorMessage() string {
-	var e struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
+func errorMessage(a *core.Answer) string {
+	if e := (*core.Error)(nil); errors.As(a.Err(), &e) && e.Message != "" {
+		return e.Message
 	}
-	if json.Unmarshal(c.body, &e) == nil && e.Error.Message != "" {
-		return e.Error.Message
-	}
-	return fmt.Sprintf("HTTP %d", c.code)
+	return fmt.Sprintf("HTTP %d", a.Status)
 }
 
-func (c *call) errorCode() string {
-	var e struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
+func errorCode(a *core.Answer) string {
+	if e := (*core.Error)(nil); errors.As(a.Err(), &e) {
+		return e.Code
 	}
-	json.Unmarshal(c.body, &e)
-	return e.Error.Code
+	return ""
 }
 
 // ---- the catalog ----
@@ -161,20 +125,16 @@ var errNotFound = errors.New("not found")
 // getEntity reads an entity as the user. errNotFound covers entities the
 // user may not read, which the catalog answers as missing.
 func (s *server) getEntity(ctx context.Context, identity, kind, ns, name string) (*entity, error) {
-	c, err := s.coreCall(ctx, identity, "/_kigumi/cap/catalog.v1/entities/"+url.PathEscape(strings.ToLower(kind))+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name))
-	if err != nil {
-		return nil, err
-	}
-	switch c.code {
-	case http.StatusOK:
-	case http.StatusNotFound, http.StatusForbidden:
-		return nil, errNotFound
-	default:
-		return nil, fmt.Errorf("the catalog answered %s", c.errorMessage())
-	}
 	var e entity
-	if err := json.Unmarshal(c.body, &e); err != nil {
-		return nil, err
+	err := s.calls().JSON(ctx, core.Request{
+		Path:     core.Path("catalog.v1", "", "/entities/"+url.PathEscape(strings.ToLower(kind))+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name)),
+		Identity: identity,
+	}, &e)
+	switch {
+	case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrForbidden):
+		return nil, errNotFound
+	case err != nil:
+		return nil, fmt.Errorf("reading the catalog: %w", err)
 	}
 	return &e, nil
 }
@@ -216,14 +176,13 @@ type providers struct {
 	byScheme map[string]string // scheme → docs-source.v1 provider
 	catalog  string            // the catalog's mount
 	diagrams map[string]string // language → diagram.v1 provider
-}
-
-type providerList struct {
-	Items []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-		Mount  string `json:"mount"`
-	} `json:"items"`
+	// asked is what each provider last answered it handles, by capability
+	// and name, so one that is down keeps its links and diagrams.
+	asked map[string][]string
+	// down are the docs sources that never told what they handle.
+	down []string
+	// partial is set when something could not be asked: asked again soon.
+	partial bool
 }
 
 type providerCache struct {
@@ -236,48 +195,72 @@ type providerCache struct {
 func (s *server) providers(ctx context.Context, fresh bool) (*providers, error) {
 	s.provs.mu.Lock()
 	defer s.provs.mu.Unlock()
-	if p := s.provs.cur; p != nil && !fresh && time.Since(p.at) < providersTTL {
-		return p, nil
+	last := s.provs.cur
+	if last != nil {
+		age := time.Since(last.at)
+		if age < providersRetry && (last.partial || !fresh) || !last.partial && !fresh && age < providersTTL {
+			return last, nil
+		}
 	}
-	p := &providers{at: time.Now(), byScheme: map[string]string{}}
-	var sources providerList
-	c, err := s.coreCall(ctx, "", "/_kigumi/providers/docs-source.v1")
-	if err == nil && c.code != http.StatusOK {
-		err = fmt.Errorf("core answered %s", c.errorMessage())
-	}
-	if err == nil {
-		err = json.Unmarshal(c.body, &sources)
-	}
+	p := &providers{at: time.Now(), byScheme: map[string]string{}, asked: map[string][]string{}}
+	ps, err := s.calls().Providers(ctx, sourceCapability, "")
 	if err != nil {
 		return nil, fmt.Errorf("the docs sources couldn't be listed: %w", err)
 	}
-	for _, it := range sources.Items {
-		if it.Status != "ready" {
-			continue
+	for _, it := range ps {
+		schemes, ok := s.handles(ctx, p, last, sourceCapability, it, "/info", func(a *core.Answer) ([]string, error) {
+			var info struct {
+				Schemes []string `json:"schemes"`
+			}
+			err := a.Decode(&info)
+			return info.Schemes, err
+		})
+		if !ok {
+			p.down = append(p.down, it.Label())
 		}
-		c, err := s.coreCall(ctx, "", "/_kigumi/cap/docs-source.v1@"+url.PathEscape(it.Name)+"/info")
-		if err != nil || c.code != http.StatusOK {
-			continue
-		}
-		var info struct {
-			Schemes []string `json:"schemes"`
-		}
-		if json.Unmarshal(c.body, &info) != nil {
-			continue
-		}
-		for _, sch := range info.Schemes {
+		for _, sch := range schemes {
 			if _, taken := p.byScheme[sch]; !taken { // the first in kigumi.yml wins
 				p.byScheme[sch] = it.Name
 			}
 		}
 	}
-	var catalogs providerList
-	if c, err := s.coreCall(ctx, "", "/_kigumi/providers/catalog.v1"); err == nil && c.code == http.StatusOK && json.Unmarshal(c.body, &catalogs) == nil && len(catalogs.Items) > 0 {
-		p.catalog = catalogs.Items[0].Mount
+	if cs, err := s.calls().Providers(ctx, "catalog.v1", ""); err == nil && len(cs) > 0 {
+		p.catalog = cs[0].Mount
+	} else if err != nil {
+		p.partial = true
+		if last != nil {
+			p.catalog = last.catalog
+		}
 	}
-	p.diagrams = s.diagramLanguages(ctx)
+	p.diagrams = s.diagramLanguages(ctx, p, last)
 	s.provs.cur = p
 	return p, nil
+}
+
+// handles is what provider it answers at path that it handles, or, when it
+// can't be asked now, what it answered last; ok is false when that isn't
+// known either.
+func (s *server) handles(ctx context.Context, p, last *providers, capability string, it core.Provider, path string, read func(*core.Answer) ([]string, error)) (what []string, ok bool) {
+	key := capability + "@" + it.Name
+	if it.Ready() {
+		a, err := s.calls().Do(ctx, core.Request{Path: core.Path(capability, it.Name, path)})
+		if err == nil {
+			what, err = read(a)
+		}
+		if err == nil {
+			p.asked[key] = what
+			return what, true
+		}
+		slog.WarnContext(ctx, "cannot ask what a provider handles", "capability", capability, "provider", it.Name, "err", err)
+	}
+	p.partial = true
+	if last != nil {
+		what, ok = last.asked[key]
+	}
+	if ok {
+		p.asked[key] = what
+	}
+	return what, ok
 }
 
 // sourceError is a docs source's answer other than 200, for the page.
@@ -289,12 +272,17 @@ type sourceError struct {
 
 func (e *sourceError) Error() string { return e.msg }
 
+// errSourceDown is the code of a source that is down, rather than none
+// handling a link.
+const errSourceDown = "source_unavailable"
+
 // sourceFor answers the docs-source.v1 provider of source, by its scheme.
 func (s *server) sourceFor(ctx context.Context, source string) (string, error) {
 	scheme, _, ok := strings.Cut(source, ":")
 	if !ok || source == "" {
 		return "", &sourceError{http.StatusUnprocessableEntity, "bad_source", "spec.source is missing or has no scheme, such as fs: or git:"}
 	}
+	var down []string
 	for _, fresh := range []bool{false, true} {
 		p, err := s.providers(ctx, fresh)
 		if err != nil {
@@ -303,6 +291,11 @@ func (s *server) sourceFor(ctx context.Context, source string) (string, error) {
 		if name := p.byScheme[scheme]; name != "" {
 			return name, nil
 		}
+		down = p.down
+	}
+	if len(down) > 0 {
+		// One of them may be the one that handles it.
+		return "", &sourceError{http.StatusServiceUnavailable, errSourceDown, "Documentation source " + strings.Join(down, ", ") + " is unavailable right now"}
 	}
 	return "", &sourceError{http.StatusUnprocessableEntity, "bad_source", "no docs source handles " + scheme + ": links"}
 }
@@ -320,38 +313,38 @@ type tree struct {
 func (s *server) fetchTree(ctx context.Context, provider, source, etag string) (t *tree, newETag string, changed bool, err error) {
 	start := time.Now()
 	defer func() { s.metrics.asked(ctx, provider, "tree", start, err == nil && !changed, err) }()
-	var hdr []string
+	hdr := http.Header{}
 	if etag != "" {
-		hdr = []string{"If-None-Match", etag}
+		hdr.Set("If-None-Match", etag)
 	}
-	c, err := s.coreCall(ctx, "", "/_kigumi/cap/docs-source.v1@"+url.PathEscape(provider)+"/tree?source="+url.QueryEscape(source), hdr...)
+	c, err := s.calls().Do(ctx, core.Request{Path: core.Path(sourceCapability, provider, "/tree?source="+url.QueryEscape(source)), Header: hdr, MaxAnswer: maxAnswer})
 	if err != nil {
 		return nil, "", false, err
 	}
-	switch c.code {
+	switch c.Status {
 	case http.StatusNotModified:
 		return nil, etag, false, nil
 	case http.StatusOK:
 	default:
-		return nil, "", false, &sourceError{c.code, c.errorCode(), c.errorMessage()}
+		return nil, "", false, &sourceError{c.Status, errorCode(c), errorMessage(c)}
 	}
 	t = &tree{}
-	if err := json.Unmarshal(c.body, t); err != nil {
+	if err := c.Decode(t); err != nil {
 		return nil, "", false, err
 	}
-	return t, c.header.Get("ETag"), true, nil
+	return t, c.Header.Get("ETag"), true, nil
 }
 
 // fetchFile reads a file of source.
-func (s *server) fetchFile(ctx context.Context, provider, source, p string) (c *call, err error) {
+func (s *server) fetchFile(ctx context.Context, provider, source, p string) (c *core.Answer, err error) {
 	start := time.Now()
 	defer func() { s.metrics.asked(ctx, provider, "file", start, false, err) }()
-	c, err = s.coreCall(ctx, "", "/_kigumi/cap/docs-source.v1@"+url.PathEscape(provider)+"/file?source="+url.QueryEscape(source)+"&path="+url.QueryEscape(p))
+	c, err = s.calls().Do(ctx, core.Request{Path: core.Path(sourceCapability, provider, "/file?source="+url.QueryEscape(source)+"&path="+url.QueryEscape(p)), MaxAnswer: maxAnswer})
 	if err != nil {
 		return nil, err
 	}
-	if c.code != http.StatusOK {
-		return nil, &sourceError{c.code, c.errorCode(), c.errorMessage()}
+	if c.Status != http.StatusOK {
+		return nil, &sourceError{c.Status, errorCode(c), errorMessage(c)}
 	}
 	return c, nil
 }

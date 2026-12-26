@@ -1,15 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // The notification the plugin sends through notify.v1, to a Workflow's
@@ -39,38 +40,28 @@ func (s *server) notifyApproval(ctx context.Context, a approval, title string) {
 	if page := s.catalogPage(ctx, "", ns, name); page != "" {
 		n["link"] = page + "/-/workflows/" + triggersTabID
 	}
-	b, _ := json.Marshal(n)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+notifyPath, bytes.NewReader(b))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
+	err := s.calls().JSON(ctx, core.Request{Method: http.MethodPost, Path: core.Path("notify.v1", "", "/notifications"), Body: n}, nil)
+	if err != nil && !errors.Is(err, core.ErrNotInstalled) {
 		slog.Warn("cannot send a notification", "topic", n["topic"], "err", err)
-		return
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusNotFound {
-		slog.Warn("notify.v1 refused a notification", "status", resp.StatusCode, "topic", n["topic"])
+}
+
+// catalogMount is where the catalog's pages are; "" without a catalog the
+// person may access, or while core can't be asked.
+func (s *server) catalogMount(ctx context.Context, identity string) string {
+	ps, err := s.calls().Providers(ctx, "catalog.v1", identity)
+	if err != nil || len(ps) == 0 {
+		return ""
 	}
+	return strings.TrimRight(ps[0].Mount, "/")
 }
 
 // catalogPage is the catalog's page of a Workflow, where the catalog is
 // mounted; "" without a catalog.
 func (s *server) catalogPage(ctx context.Context, identity, ns, name string) string {
-	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/providers/catalog.v1", nil)
-	if err != nil || code != http.StatusOK {
+	mount := s.catalogMount(ctx, identity)
+	if mount == "" {
 		return ""
 	}
-	var ans struct {
-		Items []struct {
-			Mount string `json:"mount"`
-		} `json:"items"`
-	}
-	if json.Unmarshal(body, &ans) != nil || len(ans.Items) == 0 || ans.Items[0].Mount == "" {
-		return ""
-	}
-	return strings.TrimRight(ans.Items[0].Mount, "/") + "/workflow/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	return mount + "/workflow/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 }

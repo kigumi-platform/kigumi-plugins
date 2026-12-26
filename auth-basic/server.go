@@ -253,7 +253,7 @@ func (s *server) manifest() map[string]any {
 		"ui":          map[string]any{"entry": "/login"},
 		// Core keeps the sessions this plugin signs users in to, and asks it
 		// about requests with an Authorization header (HTTP Basic).
-		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "lookup": true, "reauth": true, "bearerPrefixes": []string{}},
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "lookup": true, "reauth": true, "bearerPrefixes": []string{}, "basic": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

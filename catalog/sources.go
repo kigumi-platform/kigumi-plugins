@@ -7,11 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -21,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
@@ -169,7 +168,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 
 // sameProviders reports whether core lists the providers known, in the same
 // order, none of them starting.
-func sameProviders(provs []validatorInfo, known []*defaultsProvider) bool {
+func sameProviders(provs []core.Provider, known []*defaultsProvider) bool {
 	if len(provs) != len(known) {
 		return false
 	}
@@ -222,59 +221,23 @@ func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
 	}
 }
 
-// coreGet sends a system call (no identity) to core.
-func (s *server) coreGet(ctx context.Context, path string, hdr http.Header) (*http.Response, error) {
-	if s.sourceCore == "" {
-		return nil, errors.New("KIGUMI_CORE is not set")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.sourceCore+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range hdr {
-		req.Header[k] = v
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	resp, err := s.sourceClient.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) { // drop the URL, which says nothing to people
-			err = ue.Err
-		}
-		return nil, err
-	}
-	return resp, nil
+// sourceCalls is the client of sources, validators and defaults providers,
+// asked as the catalog itself.
+func (s *server) sourceCalls() *core.Client {
+	return &core.Client{URL: s.sourceCore, Token: s.coreToken, HTTP: s.sourceClient}
 }
 
 // listSources asks core for the catalog-source.v1 providers, in kigumi.yml order.
 func (s *server) listSources(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	resp, err := s.coreGet(ctx, "/_kigumi/providers/"+sourceCapability, nil)
+	ps, err := s.sourceCalls().Providers(ctx, sourceCapability, "")
 	if err != nil {
-		return nil, err
+		return nil, answerError(err)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxListResponse))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, answerError(resp.StatusCode, raw)
-	}
-	var out struct {
-		Items []struct {
-			Name string `json:"name"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("malformed provider list: %v", err)
-	}
-	names := []string{}
-	for _, it := range out.Items {
-		if it.Name != "" && !slices.Contains(names, it.Name) {
-			names = append(names, it.Name)
-		}
+	names := make([]string, len(ps))
+	for i, p := range ps {
+		names[i] = p.Name
 	}
 	return names, nil
 }
@@ -288,29 +251,21 @@ func (s *server) fetchDocuments(ctx context.Context, name, etag string) (docs []
 	if etag != "" {
 		hdr.Set("If-None-Match", etag)
 	}
-	resp, err := s.coreGet(ctx, "/_kigumi/cap/"+sourceCapability+"@"+url.PathEscape(name)+"/documents", hdr)
+	ans, err := s.sourceCalls().Do(ctx, core.Request{Path: core.Path(sourceCapability, name, "/documents"), Header: hdr, MaxAnswer: maxSourceResponse})
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", tooLarge(err, maxSourceResponse)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && etag != "" {
+	if ans.Status == http.StatusNotModified && etag != "" {
 		return nil, nil, "", nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSourceResponse+1))
+	if err := ans.Err(); err != nil {
+		return nil, nil, "", answerError(err)
+	}
+	docs, probs, err = parseDocuments(name, ans.Body)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, "", answerError(resp.StatusCode, raw)
-	}
-	if len(raw) > maxSourceResponse {
-		return nil, nil, "", fmt.Errorf("answer larger than %d MiB", maxSourceResponse>>20)
-	}
-	docs, probs, err = parseDocuments(name, raw)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return docs, probs, resp.Header.Get("ETag"), nil
+	return docs, probs, ans.Header.Get("ETag"), nil
 }
 
 // parseDocuments reads a documents answer from the source named name. Problems
@@ -372,21 +327,27 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 	return docs, probs, nil
 }
 
-// answerError describes a non-200 answer, using core's error shape when present.
-func answerError(code int, raw []byte) error {
-	var e struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
+// answerError is err as problems show it: an error answer by its status,
+// code and message.
+func answerError(err error) error {
+	var e *core.Error
+	switch {
+	case !errors.As(err, &e):
+		return err
+	case e.Code == "":
+		return fmt.Errorf("answered %d", e.Status)
+	case e.Message == "":
+		return fmt.Errorf("%d %s", e.Status, e.Code)
 	}
-	if json.Unmarshal(raw, &e) == nil && e.Error.Code != "" {
-		if e.Error.Message != "" {
-			return fmt.Errorf("%d %s: %s", code, e.Error.Code, e.Error.Message)
-		}
-		return fmt.Errorf("%d %s", code, e.Error.Code)
+	return fmt.Errorf("%d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// tooLarge says an answer over max bytes is that, in MiB.
+func tooLarge(err error, max int) error {
+	if errors.Is(err, core.ErrTooLarge) {
+		return fmt.Errorf("answer larger than %d MiB", max>>20)
 	}
-	return fmt.Errorf("answered %d", code)
+	return err
 }
 
 // jsonToNode turns a document as JSON into the YAML node a file would have

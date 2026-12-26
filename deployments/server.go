@@ -287,6 +287,7 @@ func (s *server) manifest() map[string]any {
 		"badges":      []map[string]string{{"id": statusBadgeID, "scope": "entity", "title": "Deploying, failed or degraded"}},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", "deployment-source.v1": "hide"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, sourceCapability: {permissions.DeploymentSourceHistoryRead}},

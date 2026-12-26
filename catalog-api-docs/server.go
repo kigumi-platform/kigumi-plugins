@@ -287,6 +287,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Catalog API docs",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},

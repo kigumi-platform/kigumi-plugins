@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
@@ -35,10 +34,7 @@ const (
 	channelInbox = "inbox"
 
 	deliveriesFileName = "deliveries.json"
-	channelPath        = "/_kigumi/cap/notify-channel.v1@%s/channel"
-	deliverPath        = "/_kigumi/cap/notify-channel.v1@%s/deliveries"
-	previewPath        = "/_kigumi/cap/notify-channel.v1@%s/preview"
-	providersPath      = "/_kigumi/providers/notify-channel.v1"
+	channelCapability  = "notify-channel.v1"
 
 	channelsTTL   = time.Minute
 	channelsRetry = 5 * time.Second // when a channel could not say what it is
@@ -320,32 +316,26 @@ func (c *channelCache) all(ctx context.Context) []channel {
 	if c.list != nil && c.s.now().Sub(c.fetched) < channelsTTL {
 		return c.list
 	}
-	var providers struct {
-		Items []struct{ Name string } `json:"items"`
-	}
-	if _, err := c.s.coreGet(ctx, providersPath, &providers); err != nil {
-		var ce *coreError
-		if errors.As(err, &ce) && ce.status == http.StatusNotFound {
-			// No plugin delivers: no channels, and that is settled.
-			c.list, c.fetched, c.complete = []channel{}, c.s.now(), true
-			return c.list
-		}
+	providers, err := c.s.calls().Providers(ctx, channelCapability, "")
+	if err != nil {
 		slog.Warn("cannot list the notification channels", "err", err)
-		if c.list == nil {
-			return nil
-		}
+		return c.list
+	}
+	if len(providers) == 0 {
+		// No plugin delivers: no channels, and that is settled.
+		c.list, c.fetched, c.complete = []channel{}, c.s.now(), true
 		return c.list
 	}
 	list := []channel{}
 	seen := map[string]bool{}
 	failed := false  // ask again soon
 	missing := false // a channel that answered nothing yet
-	for _, p := range providers.Items {
+	for _, p := range providers {
 		var ans struct {
 			channel
 			Complete bool `json:"complete"`
 		}
-		_, err := c.s.coreGet(ctx, fmt.Sprintf(channelPath, p.Name), &ans)
+		err := c.s.coreGet(ctx, core.Path(channelCapability, p.Name, "/channel"), &ans)
 		ch := ans.channel
 		ch.complete = ans.Complete
 		// An incomplete answer takes nothing away from a complete one.
@@ -482,30 +472,18 @@ type permanent struct{ msg string }
 
 func (e *permanent) Error() string { return e.msg }
 
-// post hands d to its channel plugin.
 // preview is the message delivery d's channel sends for it, as its
 // notify-channel.v1 preview answers it; nil when the channel has none.
 func (s *server) preview(ctx context.Context, d delivery) (json.RawMessage, error) {
-	body, _ := json.Marshal(map[string]any{"id": d.ID, "attempt": max(d.Attempts, 1), "to": d.To, "notification": d.Payload})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+fmt.Sprintf(previewPath, d.Provider), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreTok)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path(channelCapability, d.Provider, "/preview"), MaxAnswer: maxBodyBytes, Repeatable: true,
+		Body: map[string]any{"id": d.ID, "attempt": max(d.Attempts, 1), "to": d.To, "notification": d.Payload}})
 	switch {
 	case err != nil:
 		return nil, err
-	case resp.StatusCode == http.StatusNotFound:
+	case ans.Status == http.StatusNotFound:
 		return nil, nil
-	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("the channel answered %d", resp.StatusCode)
+	case ans.Status != http.StatusOK:
+		return nil, fmt.Errorf("the channel answered %d", ans.Status)
 	}
 	var m struct {
 		Kind    string `json:"kind"`
@@ -515,40 +493,36 @@ func (s *server) preview(ctx context.Context, d delivery) (json.RawMessage, erro
 		} `json:"headers"`
 		Body string `json:"body"`
 	}
-	if err := json.Unmarshal(b, &m); err != nil || m.Kind == "" {
+	if err := ans.Decode(&m); err != nil || m.Kind == "" {
 		return nil, errors.New("the channel's preview is not one")
 	}
 	// Only what the contract has goes on to the browser.
 	return json.Marshal(m)
 }
 
+// post hands d to its channel plugin. It is not asked twice at once: the
+// channel may have sent it.
 func (s *server) post(ctx context.Context, d delivery) (msg string, retryAfter time.Duration, err error) {
-	body, _ := json.Marshal(map[string]any{"id": d.ID, "attempt": d.Attempts + 1, "to": d.To, "notification": d.Payload})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+fmt.Sprintf(deliverPath, d.Provider), bytes.NewReader(body))
+	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path(channelCapability, d.Provider, "/deliveries"), MaxAnswer: maxBodyBytes,
+		Body: map[string]any{"id": d.ID, "attempt": d.Attempts + 1, "to": d.To, "notification": d.Payload}})
 	if err != nil {
 		return "", 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.coreTok)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return "", 0, err
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Message string                         `json:"message"`
-		Error   struct{ Code, Message string } `json:"error"`
-	}
-	json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&out)
-	if resp.StatusCode == http.StatusAccepted {
+	if ans.Status == http.StatusAccepted {
+		var out struct {
+			Message string `json:"message"`
+		}
+		ans.Decode(&out)
 		return out.Message, 0, nil
 	}
-	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
+	if secs, err := strconv.Atoi(ans.Header.Get("Retry-After")); err == nil && secs > 0 {
 		retryAfter = min(time.Duration(secs)*time.Second, maxBackoff)
 	}
-	why := strings.TrimSpace(fmt.Sprintf("%d %s: %s", resp.StatusCode, out.Error.Code, out.Error.Message))
-	switch c := resp.StatusCode; {
-	case c == http.StatusNotFound && out.Error.Code == "capability_not_found":
+	e := &core.Error{Status: ans.Status}
+	errors.As(ans.Err(), &e)
+	why := strings.TrimSpace(fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message))
+	switch c := ans.Status; {
+	case errors.Is(e, core.ErrNotInstalled):
 		// The channel's plugin is gone; it may come back.
 		return "", retryAfter, errors.New(why)
 	case c >= 400 && c < 500 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests:

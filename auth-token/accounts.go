@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
@@ -69,32 +68,24 @@ func (s *server) serviceIdentity(ctx context.Context, sub string) (actor, error)
 	if !isAccount(sub) {
 		return actor{}, errBadAccount
 	}
-	body, _ := json.Marshal(map[string]string{"sub": sub})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+serviceIdentitiesPath, bytes.NewReader(body))
-	if err != nil {
-		return actor{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.authz.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
+	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: serviceIdentitiesPath, Body: map[string]string{"sub": sub}, MaxAnswer: 1 << 20, Repeatable: true})
 	if err != nil {
 		return actor{}, fmt.Errorf("%w: %v", errCoreUnavailable, err)
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch ans.Status {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return actor{}, errNoAccount
 	case http.StatusBadRequest:
 		return actor{}, errBadAccount
 	default:
-		return actor{}, fmt.Errorf("%w: %s: status %d", errCoreUnavailable, serviceIdentitiesPath, resp.StatusCode)
+		return actor{}, fmt.Errorf("%w: %s: status %d", errCoreUnavailable, serviceIdentitiesPath, ans.Status)
 	}
 	var out struct {
 		Identity string  `json:"identity"`
 		Account  account `json:"account"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Identity == "" || out.Account.Sub != sub {
+	if err := ans.Decode(&out); err != nil || out.Identity == "" || out.Account.Sub != sub {
 		return actor{}, fmt.Errorf("%w: %s: bad answer", errCoreUnavailable, serviceIdentitiesPath)
 	}
 	return actor{out.Account, out.Identity}, nil
@@ -264,7 +255,7 @@ func (s *server) accounts(r *http.Request) ([]accountItem, error) {
 		} `json:"items"`
 	}
 	err := s.coreGet(r, catalogEntities+"?kind=serviceaccount&limit="+fmt.Sprint(maxAccounts), &list)
-	if se := (*statusError)(nil); errors.As(err, &se) && se.code == http.StatusNotFound {
+	if errors.Is(err, core.ErrNotInstalled) || errors.Is(err, core.ErrNotFound) {
 		return nil, errNoCatalog // no catalog.v1 provider: no accounts
 	}
 	if err != nil {

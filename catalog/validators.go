@@ -1,18 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // entity-validator.v1: plugins that own kinds check what the entity
@@ -156,11 +152,10 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 func (s *server) runValidator(ctx context.Context, name, mode string, ents []*Entity, ancestors func(*Entity) []string) (map[string][]validatorProblem, error) {
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
-	base := "/_kigumi/cap/" + validatorCapability + "@" + url.PathEscape(name)
 	var kinds struct {
 		Items []string `json:"items"`
 	}
-	if err := s.coreJSON(ctx, http.MethodGet, base+"/kinds", nil, &kinds); err != nil {
+	if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/kinds"), nil, &kinds); err != nil {
 		return nil, err
 	}
 	var mine []*Entity
@@ -185,7 +180,7 @@ func (s *server) runValidator(ctx context.Context, name, mode string, ents []*En
 				anc[e.Ref()] = a
 			}
 		}
-		if err := s.coreJSON(ctx, http.MethodPost, base+"/validate", map[string]any{"mode": mode, "entities": batch, "ancestors": anc}, &ans); err != nil {
+		if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/validate"), map[string]any{"mode": mode, "entities": batch, "ancestors": anc}, &ans); err != nil {
 			return nil, err
 		}
 		for _, it := range ans.Items {
@@ -195,79 +190,27 @@ func (s *server) runValidator(ctx context.Context, name, mode string, ents []*En
 	return out, nil
 }
 
-// validatorInfo is an entity-validator.v1 or entity-defaults.v1 provider
-// as core lists it.
-type validatorInfo struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-}
-
 // listValidators asks core for the entity-validator.v1 providers.
-func (s *server) listValidators(ctx context.Context) ([]validatorInfo, error) {
+func (s *server) listValidators(ctx context.Context) ([]core.Provider, error) {
 	return s.listProviders(ctx, validatorCapability)
 }
 
 // listProviders asks core for the providers of capability, in its order.
-func (s *server) listProviders(ctx context.Context, capability string) ([]validatorInfo, error) {
+func (s *server) listProviders(ctx context.Context, capability string) ([]core.Provider, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	var out struct {
-		Items []validatorInfo `json:"items"`
-	}
-	if err := s.coreJSON(ctx, http.MethodGet, "/_kigumi/providers/"+capability, nil, &out); err != nil {
-		return nil, err
-	}
-	var vs []validatorInfo
-	for _, it := range out.Items {
-		if it.Name != "" && !slices.ContainsFunc(vs, func(v validatorInfo) bool { return v.Name == it.Name }) {
-			vs = append(vs, it)
-		}
-	}
-	return vs, nil
+	ps, err := s.sourceCalls().Providers(ctx, capability, "")
+	return ps, answerError(err)
 }
 
-// coreJSON calls core as the plugin, with body as JSON when not nil, and
-// reads a 200 answer into v.
-func (s *server) coreJSON(ctx context.Context, method, path string, body, v any) error {
-	if s.sourceCore == "" {
-		return errors.New("KIGUMI_CORE is not set")
-	}
-	var rd io.Reader
+// askJSON asks a validator or defaults provider: a GET, or with body a
+// POST, which changes nothing there, so it may be asked twice.
+func (s *server) askJSON(ctx context.Context, path string, body, v any) error {
+	r := core.Request{Path: path, MaxAnswer: maxValidateAnswer}
 	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		rd = bytes.NewReader(b)
+		r.Method, r.Body, r.Repeatable = http.MethodPost, body, true
 	}
-	req, err := http.NewRequestWithContext(ctx, method, s.sourceCore+path, rd)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := s.sourceClient.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxValidateAnswer+1))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return answerError(resp.StatusCode, raw)
-	}
-	if len(raw) > maxValidateAnswer {
-		return fmt.Errorf("answer larger than %d MiB", maxValidateAnswer>>20)
-	}
-	return json.Unmarshal(raw, v)
+	return tooLarge(answerError(s.sourceCalls().JSON(ctx, r, v)), maxValidateAnswer)
 }
 
 // kickValidation asks the validate loop to run soon; a run already asked

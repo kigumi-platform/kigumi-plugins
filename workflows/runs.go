@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"mime"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // Runs are seen through every workflow.v1 engine. The plugin asks them all
@@ -53,41 +54,11 @@ var (
 	stepRE = regexp.MustCompile(`^[^\x00-\x1f\x7f]{1,256}$`)
 )
 
-// provider is a workflow.v1 engine as core lists it.
-type provider struct {
-	Name  string `json:"name"`
-	Title string `json:"title"`
-}
-
-func (p provider) title() string {
-	if p.Title != "" {
-		return p.Title
-	}
-	return p.Name
-}
-
 // engines lists the workflow.v1 providers, in the order core gives them.
-func (s *server) engines(ctx context.Context, identity string) ([]provider, error) {
-	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/providers/workflow.v1", nil)
-	if err != nil {
-		return nil, err
-	}
-	var ans struct {
-		Items []provider `json:"items"`
-	}
-	if code != http.StatusOK || json.Unmarshal(body, &ans) != nil {
-		return nil, errBadProviders
-	}
-	out := ans.Items[:0]
-	for _, p := range ans.Items {
-		if nameRE.MatchString(p.Name) {
-			out = append(out, p)
-		}
-	}
-	return out, nil
+func (s *server) engines(ctx context.Context, identity string) ([]core.Provider, error) {
+	ps, err := s.calls().Providers(ctx, "workflow.v1", identity)
+	return slices.DeleteFunc(ps, func(p core.Provider) bool { return !nameRE.MatchString(p.Name) }), err
 }
-
-var errBadProviders = errors.New("core cannot list the workflow engines")
 
 // refresh is workflow.v1's Refresh: seconds between polls.
 type refresh struct {
@@ -160,7 +131,7 @@ var runStatuses = []string{"queued", "waiting", "running", "succeeded", "failed"
 
 // enginePage is what one engine answered for the page asked.
 type enginePage struct {
-	eng     provider
+	eng     core.Provider
 	asked   engineState
 	items   []map[string]any // after the ones already given
 	more    bool             // the engine has runs after this page
@@ -174,7 +145,7 @@ type enginePage struct {
 // listEngine asks one engine for its page: from state's cursor, past the
 // runs already given, enough for limit more; with statuses, only runs in
 // them.
-func (s *server) listEngine(ctx context.Context, identity string, eng provider, entity string, statuses []string, limit int, st engineState, timeout time.Duration) *enginePage {
+func (s *server) listEngine(ctx context.Context, identity string, eng core.Provider, entity string, statuses []string, limit int, st engineState, timeout time.Duration) *enginePage {
 	p := &enginePage{eng: eng, asked: st}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -242,9 +213,9 @@ func (s *server) listEngine(ctx context.Context, identity string, eng provider, 
 
 // decorate says which engine a run is of, and keeps href to a web address:
 // never javascript: or the like.
-func decorate(it map[string]any, eng provider) {
+func decorate(it map[string]any, eng core.Provider) {
 	it["engine"] = eng.Name
-	it["engineTitle"] = eng.title()
+	it["engineTitle"] = eng.Label()
 	if h, ok := it["href"].(string); ok {
 		if u, err := url.Parse(h); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(h) > 2048 {
 			delete(it, "href")
@@ -280,7 +251,7 @@ func newer(a, b map[string]any) bool {
 
 // fanout asks every engine for its page, in parallel, of runs in statuses
 // (all with none). A cursor's engines that are done are not asked.
-func (s *server) fanout(ctx context.Context, identity string, engs []provider, entity string, statuses []string, limit int, cur *runsCursor, timeout time.Duration) []*enginePage {
+func (s *server) fanout(ctx context.Context, identity string, engs []core.Provider, entity string, statuses []string, limit int, cur *runsCursor, timeout time.Duration) []*enginePage {
 	pages := make([]*enginePage, len(engs))
 	var wg sync.WaitGroup
 	for i, eng := range engs {
@@ -429,7 +400,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request, identity str
 	var down []map[string]string
 	for _, p := range pages {
 		if p.down {
-			down = append(down, map[string]string{"engine": p.eng.Name, "title": p.eng.title()})
+			down = append(down, map[string]string{"engine": p.eng.Name, "title": p.eng.Label()})
 		}
 	}
 	if len(down) > 0 {
@@ -497,21 +468,21 @@ func (s *server) serveRuns(w http.ResponseWriter, r *http.Request, identity, res
 
 // engineOf finds the engine, which must be a workflow.v1 provider now, and
 // checks the run's id, or writes the error.
-func (s *server) engineOf(w http.ResponseWriter, r *http.Request, identity, name, id string) (provider, bool) {
+func (s *server) engineOf(w http.ResponseWriter, r *http.Request, identity, name, id string) (core.Provider, bool) {
 	if !runIDRE.MatchString(id) {
 		writeError(w, http.StatusBadRequest, "bad_run", "malformed run id")
-		return provider{}, false
+		return core.Provider{}, false
 	}
 	engs, err := s.engines(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list the workflow engines", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines couldn't be listed")
-		return provider{}, false
+		return core.Provider{}, false
 	}
-	i := slices.IndexFunc(engs, func(p provider) bool { return p.Name == name })
+	i := slices.IndexFunc(engs, func(p core.Provider) bool { return p.Name == name })
 	if i < 0 {
 		writeError(w, http.StatusNotFound, "not_found", "no such workflow engine")
-		return provider{}, false
+		return core.Provider{}, false
 	}
 	return engs[i], true
 }
@@ -582,7 +553,7 @@ func (s *server) runCall(w http.ResponseWriter, r *http.Request, identity, engin
 
 // decorated says which engine a run answer is of; anything but a run is as it
 // was.
-func decorated(code int, body []byte, eng provider) []byte {
+func decorated(code int, body []byte, eng core.Provider) []byte {
 	if code < 200 || code > 299 || code == http.StatusNoContent {
 		return body
 	}
@@ -622,14 +593,9 @@ func pass(w http.ResponseWriter, code int, body []byte) {
 // anything worth holding. Only the answer's success is the engine's text;
 // an error is passed like any other.
 func (s *server) streamLog(w http.ResponseWriter, r *http.Request, identity, path string) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.core+path, nil)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("X-Kigumi-Identity", identity)
-	resp, err := s.streamClient.Do(req)
+	calls := s.calls()
+	calls.HTTP = s.streamClient
+	resp, err := calls.Open(r.Context(), core.Request{Path: path, Identity: identity})
 	if err != nil {
 		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
@@ -713,15 +679,10 @@ func (s *server) runPage(ctx context.Context, identity, engine, runID, entity st
 	if err != nil || code != http.StatusOK {
 		return ""
 	}
-	code, body, err = s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/providers/catalog.v1", nil)
-	var ans struct {
-		Items []struct {
-			Mount string `json:"mount"`
-		} `json:"items"`
-	}
-	if err != nil || code != http.StatusOK || json.Unmarshal(body, &ans) != nil || len(ans.Items) == 0 || ans.Items[0].Mount == "" {
+	mount := s.catalogMount(ctx, identity)
+	if mount == "" {
 		return ""
 	}
-	return strings.TrimRight(ans.Items[0].Mount, "/") + "/" + strings.ToLower(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name) +
+	return mount + "/" + strings.ToLower(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name) +
 		"/-/" + s.name + "/" + runsTabID + "#run=" + url.PathEscape(engine) + "/" + url.PathEscape(runID)
 }

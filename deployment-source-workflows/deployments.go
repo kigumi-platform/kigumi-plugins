@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -352,28 +352,21 @@ func (s *server) title(ctx context.Context, streams []*stream) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+"/_kigumi/providers/"+engineCap, nil)
+	ps, err := s.calls().Providers(ctx, engineCap, "")
 	if err != nil {
 		return names[0]
 	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return names[0]
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Items []struct{ Name, Title string } `json:"items"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
-		return names[0]
-	}
-	for _, p := range out.Items {
+	for _, p := range ps {
 		if p.Name == names[0] && p.Title != "" && len(p.Title) <= 64 {
 			return p.Title
 		}
 	}
 	return names[0]
+}
+
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
 // relation is a catalog entity's relation.
@@ -704,19 +697,12 @@ func (m *merger) load(st *stream) {
 	st.loaded, st.runs, st.next = true, nil, ""
 	ctx, cancel := context.WithTimeout(m.ctx, engineTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.s.core+"/_kigumi/cap/"+engineCap+"@"+url.PathEscape(st.engine)+"/runs?"+q.Encode(), nil)
-	if err != nil {
-		st.done = true
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+m.s.coreToken)
-	resp, err := m.s.client.Do(req)
+	ans, err := m.s.calls().Do(ctx, core.Request{Path: core.Path(engineCap, st.engine, "/runs?"+q.Encode()), MaxAnswer: maxRuns})
 	if err != nil {
 		m.fail(st, st.engine+" is unreachable")
 		return
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch ans.Status {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		st.done = true // the engine knows no such entity, or the account may not read it
@@ -726,20 +712,20 @@ func (m *merger) load(st *stream) {
 			st.done, m.badCursor = true, true // a cursor of ours it does not take: not its failure
 			return
 		}
-		m.fail(st, st.engine+" answered "+resp.Status)
+		m.fail(st, st.engine+" answered "+strconv.Itoa(ans.Status)+" "+http.StatusText(ans.Status))
 		return
 	case http.StatusForbidden:
 		m.fail(st, "this plugin doesn't have permission to read "+st.engine+"'s runs of "+st.ref+": grant its service account, or the plugin, workflow.run.read")
 		return
 	default:
-		m.fail(st, st.engine+" answered "+resp.Status)
+		m.fail(st, st.engine+" answered "+strconv.Itoa(ans.Status)+" "+http.StatusText(ans.Status))
 		return
 	}
 	var page struct {
 		Items      []run  `json:"items"`
 		NextCursor string `json:"nextCursor"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRuns)).Decode(&page); err != nil {
+	if err := ans.Decode(&page); err != nil {
 		m.fail(st, st.engine+" answered malformed runs")
 		return
 	}

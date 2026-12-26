@@ -4,17 +4,15 @@
 package authz
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sync"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 const (
@@ -199,40 +197,17 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Core+"/_kigumi/cap/permission.v1/authorize", bytes.NewReader(body))
+	// A check changes nothing, so it may be asked twice.
+	resp, err := (&core.Client{URL: c.Core, Token: c.Token, HTTP: c.HTTP}).Do(ctx, core.Request{Method: http.MethodPost,
+		Path: core.Path("permission.v1", "", "/authorize"), Identity: identity, Body: body, MaxAnswer: maxResponse, Repeatable: true})
 	if err != nil {
 		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("Content-Type", "application/json")
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
+	if errors.Is(resp.Err(), core.ErrNotInstalled) {
+		return nil, false, nil
 	}
-	client := c.HTTP
-	if client == nil {
-		client = defaultClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
-	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		var e struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(raw, &e) == nil && e.Error.Code == "capability_not_found" {
-			return nil, false, nil
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, true, fmt.Errorf("%w: core answered %d", ErrUnavailable, resp.StatusCode)
+	if resp.Status != http.StatusOK {
+		return nil, true, fmt.Errorf("%w: core answered %d", ErrUnavailable, resp.Status)
 	}
 	var out struct {
 		Results []struct {
@@ -240,7 +215,7 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 			Reason string `json:"reason"`
 		} `json:"results"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Results) != len(chunk) {
+	if err := json.Unmarshal(resp.Body, &out); err != nil || len(out.Results) != len(chunk) {
 		return nil, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
 	}
 	ds := make([]Decision, len(chunk))
@@ -252,7 +227,3 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 	}
 	return ds, true, nil
 }
-
-// defaultClient is the client when none is given: it sends the request's id
-// and trace on to core (see logs.Transport).
-var defaultClient = &http.Client{Transport: logs.Transport(nil)}

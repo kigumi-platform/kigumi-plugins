@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -176,5 +177,29 @@ func TestExchangeMasks(t *testing.T) {
 	}
 	if x.Request["X-Route"][0] != "dev" || !x.Truncated || len(x.Body) != maxExchangeBody {
 		t.Fatalf("exchange: %+v", x.Request)
+	}
+}
+
+// TestCatalogIncompleteSubscriptions: a webhook the catalog hasn't read yet
+// isn't missing, and a subscription it hasn't read yet gets the resync the
+// others got once it has.
+func TestCatalogIncompleteSubscriptions(t *testing.T) {
+	g := newRig(t)
+	sub := &subscription{Ref: "eventsubscription:default/dev", Owner: "group:default/dev", Webhook: webhookKind + ":default/later"}
+	g.s.subs.Fetch = func(context.Context) ([]*subscription, bool, error) { return []*subscription{sub}, !g.incomplete, nil }
+	it := item{ID: "1", At: g.now, Resync: resyncGap}
+	g.incomplete = true
+	if o := g.s.sendItem(context.Background(), sub.Ref, it); o.wait == 0 || o.reason != "" || o.done != "" {
+		t.Errorf("not read yet: %+v", o)
+	}
+	e := newExporter(g.s, t.TempDir())
+	e.resyncAll(context.Background(), resyncGap)
+	if !e.missed.Load() {
+		t.Error("the subscriptions not read yet get no resync")
+	}
+	g.incomplete = false
+	g.now = g.now.Add(time.Hour)
+	if o := g.s.sendItem(context.Background(), sub.Ref, item{ID: "1", At: g.now, Resync: resyncGap}); o.reason != "WebhookMissing" {
+		t.Errorf("read: %+v", o)
 	}
 }

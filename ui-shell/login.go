@@ -6,17 +6,17 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 //go:embed web/login.html
@@ -159,23 +159,11 @@ func (s *server) logins(ctx context.Context) ([]coreLogin, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, coreTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+"/_kigumi/me", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("/_kigumi/me: status %d", resp.StatusCode)
-	}
 	var me struct {
 		Logins []coreLogin `json:"logins"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMeBytes)).Decode(&me); err != nil {
+	calls := &core.Client{URL: s.core, HTTP: s.client} // no token: as nobody
+	if err := calls.JSON(ctx, core.Request{Path: "/_kigumi/me", MaxAnswer: maxMeBytes}, &me); err != nil {
 		return nil, fmt.Errorf("/_kigumi/me: %w", err)
 	}
 	out := []coreLogin{}

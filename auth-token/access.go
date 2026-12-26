@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
@@ -48,34 +47,16 @@ type grantable struct {
 // errCoreUnavailable is core not answering a list the plugin needs.
 var errCoreUnavailable = errors.New("core unavailable")
 
-// statusError is core answering a list with an error status.
-type statusError struct {
-	path string
-	code int
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.authz.Token, HTTP: s.client}
 }
 
-func (e *statusError) Error() string {
-	return fmt.Sprintf("%s: %s: status %d", errCoreUnavailable, e.path, e.code)
-}
-func (e *statusError) Unwrap() error { return errCoreUnavailable }
-
-// coreGet fetches a list core serves to plugins into v.
+// coreGet fetches a list core serves to plugins into v. A failure is
+// errCoreUnavailable, and the core.Error it is.
 func (s *server) coreGet(r *http.Request, path string, v any) error {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.authz.Token)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errCoreUnavailable, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return &statusError{path, resp.StatusCode}
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v); err != nil {
-		return fmt.Errorf("%w: %s: %v", errCoreUnavailable, path, err)
+	if err := s.calls().JSON(r.Context(), core.Request{Path: path, MaxAnswer: 4 << 20}, v); err != nil {
+		return fmt.Errorf("%w: %s: %w", errCoreUnavailable, path, err)
 	}
 	return nil
 }

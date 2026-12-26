@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/budget"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/traceparent"
 )
 
@@ -40,8 +41,14 @@ func Setup(w io.Writer, getenv func(string) string) *slog.Logger {
 // calls to core made with it carry them on (see Propagate). When the plugin
 // traces (see Spans), each request gets a span, a child of core's, named
 // for the route the handler names (see sdk/go/route).
+//
+// It also notes how long core gives the plugin to start its answer
+// (X-Kigumi-Timeout-Ms), so calls to core made with the context, through
+// Transport, end in time for the plugin to answer itself.
 func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w, r, done := budget.Start(w, r)
+		defer done()
 		ctx := r.Context()
 		if id := r.Header.Get("X-Request-Id"); id != "" {
 			ctx = WithRequestID(ctx, id)
@@ -131,9 +138,38 @@ func (p *propagator) send(r *http.Request) (*http.Response, error) {
 		base = http.DefaultTransport
 	}
 	id, tp := RequestID(r.Context()), TraceParent(r.Context())
-	if host := coreHost.Load(); host == nil || r.URL.Host != *host || (id == "" && tp == "") {
+	left, limited := budget.Left(r.Context())
+	if host := coreHost.Load(); host == nil || r.URL.Host != *host || (id == "" && tp == "" && !limited) {
 		return base.RoundTrip(r)
 	}
+	if limited {
+		return sendWithin(base, withHeaders(r, id, tp), left)
+	}
+	return base.RoundTrip(withHeaders(r, id, tp))
+}
+
+// sendWithin sends r, whose answer must start within left.
+func sendWithin(base http.RoundTripper, r *http.Request, left time.Duration) (*http.Response, error) {
+	ctx, cancel := context.WithCancelCause(r.Context())
+	timer := time.AfterFunc(left, func() { cancel(context.DeadlineExceeded) })
+	resp, err := base.RoundTrip(r.WithContext(ctx))
+	timer.Stop()
+	if err != nil {
+		if r.Context().Err() == nil && context.Cause(ctx) == context.DeadlineExceeded {
+			err = context.DeadlineExceeded
+		}
+		cancel(nil)
+		return nil, err
+	}
+	if resp.Body == nil {
+		cancel(nil)
+		return resp, nil
+	}
+	resp.Body = &endingBody{ReadCloser: resp.Body, end: func() { cancel(nil) }}
+	return resp, nil
+}
+
+func withHeaders(r *http.Request, id, tp string) *http.Request {
 	r = r.Clone(r.Context()) // a RoundTripper must not change the request it is given
 	if id != "" && r.Header.Get("X-Request-Id") == "" {
 		r.Header.Set("X-Request-Id", id)
@@ -141,7 +177,7 @@ func (p *propagator) send(r *http.Request) (*http.Response, error) {
 	if tp != "" && r.Header.Get("traceparent") == "" {
 		r.Header.Set("traceparent", tp)
 	}
-	return base.RoundTrip(r)
+	return r
 }
 
 type requestIDKey struct{}

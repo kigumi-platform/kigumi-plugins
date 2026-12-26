@@ -324,6 +324,7 @@ func (s *server) manifest() map[string]any {
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"optional":   []string{diagramCapability},
+		"whenDown":   map[string]string{"catalog.v1": "refuse", "docs-source.v1": "refuse", "diagram.v1": "hide"},
 		"public":     []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":      defaultPrefix,
 		"api":        map[string]any{"openapi": "/openapi.yml"},

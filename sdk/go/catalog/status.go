@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -273,27 +273,22 @@ func (r *StatusReporter) send(ctx context.Context, ref string, conds []Condition
 	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
 		return false, fmt.Errorf("%q is not a full entity ref", ref)
 	}
-	u := r.core + statusPath + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	u := statusPath + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	method, body := http.MethodDelete, []byte(nil)
 	if conds != nil {
 		method = http.MethodPut
 		body, _ = json.Marshal(map[string]any{"conditions": conds})
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.token)
+	req := core.Request{Method: method, Path: u, MaxAnswer: 64 << 10, Repeatable: true}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Body = body
 	}
-	resp, err := r.http.Do(req)
+	resp, err := (&core.Client{URL: r.core, Token: r.token, HTTP: r.http}).Do(ctx, req)
 	if err != nil {
 		return true, err
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	switch c := resp.StatusCode; {
+	raw := resp.Body
+	switch c := resp.Status; {
 	case c == http.StatusNoContent || c == http.StatusOK:
 		r.mu.Lock()
 		if conds == nil {

@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
@@ -225,4 +226,9 @@ func zeroLines(doc any) {
 			r.Line, r.WhenLine = 0, 0
 		}
 	}
+}
+
+// calls is the client of core's own API.
+func (c *coreClient) calls() *core.Client {
+	return &core.Client{URL: c.base, Token: c.token, HTTP: c.client}
 }

@@ -631,6 +631,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability, validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1", "permission.v1"},
 		"optional":    []string{"entity-status.v1"},
+		"whenDown":    map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", "entity-status.v1": "hide"},
 		"audit":       map[string]any{"types": s.auditTypes()},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the tab's module, which the catalog loads without a session

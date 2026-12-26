@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -122,29 +123,22 @@ func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (e
 	if s.core == "" {
 		return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 	}
-	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, http.StatusInternalServerError, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("X-Kigumi-Identity", identity)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, http.StatusNotFound, errors.New("no such entity")
-	case resp.StatusCode != http.StatusOK:
-		return nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
-	}
+	calls := &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 	e = &catalogEntity{}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(e); err != nil {
-		return nil, http.StatusBadGateway, errors.New("malformed entity")
+	err = calls.JSON(ctx, core.Request{
+		Path:     core.Path("catalog.v1", "", "/entities/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name)),
+		Identity: identity, MaxAnswer: maxEntity,
+	}, e)
+	var ans *core.Error
+	switch {
+	case err == nil:
+		return e, 0, nil
+	case errors.Is(err, core.ErrNotFound):
+		return nil, http.StatusNotFound, errors.New("no such entity")
+	case errors.As(err, &ans):
+		return nil, http.StatusBadGateway, fmt.Errorf("the catalog answered %d", ans.Status)
 	}
-	return e, 0, nil
+	return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
 }
 
 // summarize reads an OpenAPI document, YAML or JSON.

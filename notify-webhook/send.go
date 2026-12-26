@@ -106,8 +106,11 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 		return outcome{done: resultDeadLettered, reason: "DeadLettered", note: "An event waited longer than " + c.EventsMaxAge.String() + " and was dead-lettered; try it again on the Deliveries tab",
 			res: result{message: "not sent within " + c.EventsMaxAge.String()}}
 	}
-	hooks, _ := s.hooks.Load(ctx)
+	hooks, complete := s.hooks.Load(ctx)
 	j := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Ref == sub.Webhook })
+	if j < 0 && !complete {
+		return outcome{wait: 10 * time.Second} // not read yet isn't missing
+	}
 	if j < 0 {
 		return outcome{wait: time.Minute, reason: "WebhookMissing", note: "There's no outgoing webhook " + sub.Webhook + "; events wait"}
 	}

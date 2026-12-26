@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -18,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -431,23 +429,14 @@ func (s *server) callCore(ctx context.Context, path string, body, out any) (int,
 	if s.core == "" {
 		return 0, errors.New("KIGUMI_CORE is not set")
 	}
-	b, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+path, bytes.NewReader(b))
+	ans, err := (&core.Client{URL: s.core, Token: s.coreToken, HTTP: s.coreClient}).Do(ctx, core.Request{Method: http.MethodPost, Path: path, Body: body, MaxAnswer: maxBodyBytes})
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.coreClient.Do(req)
-	if err != nil {
-		return 0, err
+	if ans.OK() && out != nil && ans.Decode(out) != nil {
+		return ans.Status, errors.New("core answered no JSON")
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
-	if resp.StatusCode/100 == 2 && out != nil && json.Unmarshal(raw, out) != nil {
-		return resp.StatusCode, errors.New("core answered no JSON")
-	}
-	return resp.StatusCode, nil
+	return ans.Status, nil
 }
 
 // clean drops control characters and caps a profile claim at 256 characters.

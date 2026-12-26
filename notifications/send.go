@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -293,12 +294,11 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 				TargetRef string `json:"targetRef"`
 			} `json:"relations"`
 		}
-		_, err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &e)
-		var ce *coreError
-		if errors.As(err, &ce) && ce.status == http.StatusNotFound {
-			if ce.code == "capability_not_found" {
-				return nil, nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
-			}
+		err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &e)
+		if errors.Is(err, core.ErrNotInstalled) {
+			return nil, nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
+		}
+		if errors.Is(err, core.ErrNotFound) {
 			return nil, nil, &badRecipient{ref, "no such group in the catalog"}
 		}
 		if err != nil {
@@ -381,7 +381,7 @@ func (c *topicCache) load(ctx context.Context, want string) (map[string]topic, e
 	var list struct {
 		Items []topic `json:"items"`
 	}
-	if _, err := c.s.coreGet(ctx, topicsPath, &list); err != nil {
+	if err := c.s.coreGet(ctx, topicsPath, &list); err != nil {
 		if c.topics != nil { // keep what core said last
 			return c.topics, nil
 		}

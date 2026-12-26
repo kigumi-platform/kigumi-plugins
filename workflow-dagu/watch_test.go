@@ -402,3 +402,28 @@ func TestSkipsBounded(t *testing.T) {
 		t.Errorf("1: %v %v, %d kept", skipped, known, len(k.order))
 	}
 }
+
+// TestWatchNotifyDown: a run that finishes while notifications are down, or
+// while core can't tell whether they are installed, is told of once they
+// are back.
+func TestWatchNotifyDown(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	wd.workflows = watchedWorkflows
+	wd.runs = runs(run("create-service", "r1", "failed", "default/alice", -time.Minute))
+	wd.notifyUnknown = true
+	if err := wd.s.watchOnce(context.Background()); err == nil {
+		t.Error("core not answering is no error")
+	}
+	wd.notifyUnknown, wd.notifyDown = false, true
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(wd.notified) != 0 {
+		t.Fatalf("notified %v", wd.notified)
+	}
+	wd.notifyDown = false
+	if err := wd.s.watchOnce(context.Background()); err != nil || len(wd.notified) != 1 {
+		t.Fatalf("back: %v, notified %v", err, wd.notified)
+	}
+}

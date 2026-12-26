@@ -879,7 +879,7 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		if err != nil {
 			return nil, err
 		}
-		return c.body, nil
+		return c.Body, nil
 	})
 	if err != nil {
 		return err

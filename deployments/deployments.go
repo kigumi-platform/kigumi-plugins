@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 const (
@@ -88,66 +90,41 @@ func (s *server) entity(ctx context.Context, identity, ref string) (e *catalogEn
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
-	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(m[1]) + "/" + url.PathEscape(m[2]) + "/" + url.PathEscape(m[3])
-	resp, err := s.coreGet(ctx, identity, u)
-	if err != nil {
-		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden:
-		return nil, http.StatusNotFound, errors.New("no such entity")
-	case resp.StatusCode != http.StatusOK:
-		return nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
-	}
 	e = &catalogEntity{}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(e); err != nil {
-		return nil, http.StatusBadGateway, errors.New("malformed entity")
+	err = s.calls().JSON(ctx, core.Request{
+		Path:     core.Path("catalog.v1", "", "/entities/"+url.PathEscape(m[1])+"/"+url.PathEscape(m[2])+"/"+url.PathEscape(m[3])),
+		Identity: identity, MaxAnswer: maxEntity,
+	}, e)
+	var ans *core.Error
+	switch {
+	case err == nil:
+		return e, 0, nil
+	case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrForbidden):
+		return nil, http.StatusNotFound, errors.New("no such entity")
+	case errors.As(err, &ans):
+		return nil, http.StatusBadGateway, fmt.Errorf("the catalog answered %d", ans.Status)
 	}
-	return e, 0, nil
+	return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
 }
 
-// coreGet asks core for u, for the user identity when set.
-func (s *server) coreGet(ctx context.Context, identity, u string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	return s.client.Do(req)
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
-// providers lists the plugins that provide deployment-source.v1; none
-// when nothing does.
+// providers lists the plugins that provide deployment-source.v1, those
+// that are down too, so the tab says so; none when nothing does.
 func (s *server) providers(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
-	resp, err := s.coreGet(ctx, "", s.core+"/_kigumi/providers/"+sourceCapability)
+	ps, err := s.calls().Providers(ctx, sourceCapability, "")
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("core answered " + resp.Status)
-	}
-	var out struct {
-		Items []struct {
-			Name string `json:"name"`
-		} `json:"items"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&out); err != nil {
-		return nil, err
-	}
 	var names []string
-	for _, it := range out.Items {
-		if pluginRE.MatchString(it.Name) {
-			names = append(names, it.Name)
+	for _, p := range ps {
+		if pluginRE.MatchString(p.Name) {
+			names = append(names, p.Name)
 		}
 	}
 	return names, nil
@@ -190,13 +167,12 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		q.Set("cursor", cursor)
 	}
 	out := source{Plugin: plugin, Title: plugin, Items: []deployment{}}
-	resp, err := s.coreGet(ctx, identity, s.core+"/_kigumi/cap/"+sourceCapability+"@"+plugin+"/deployments?"+q.Encode())
+	ans, err := s.calls().Do(ctx, core.Request{Path: core.Path(sourceCapability, plugin, "/deployments?"+q.Encode()), Identity: identity, MaxAnswer: maxAnswer})
 	if err != nil {
 		out.Error = "it is unreachable"
 		return out
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch ans.Status {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return out // gone for this user since the entity was read: nothing
@@ -204,14 +180,12 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		out.Forbidden = true
 		return out
 	default:
-		var e struct {
-			Error struct{ Message string } `json:"error"`
-		}
-		json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&e)
-		slog.WarnContext(ctx, "deployment source answered an error", "source", plugin, "status", resp.StatusCode, "message", e.Error.Message)
-		out.Error = "it answered " + resp.Status
-		if e.Error.Message != "" {
-			out.Error += ": " + e.Error.Message
+		var e *core.Error
+		errors.As(ans.Err(), &e)
+		slog.WarnContext(ctx, "deployment source answered an error", "source", plugin, "status", ans.Status, "message", e.Message)
+		out.Error = "it answered " + strconv.Itoa(ans.Status) + " " + http.StatusText(ans.Status)
+		if e.Message != "" {
+			out.Error += ": " + e.Message
 		}
 		return out
 	}
@@ -226,7 +200,7 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		NextCursor string          `json:"nextCursor"`
 		Warnings   []string        `json:"warnings"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&a); err != nil {
+	if err := ans.Decode(&a); err != nil {
 		out.Error = "its answer cannot be read"
 		return out
 	}

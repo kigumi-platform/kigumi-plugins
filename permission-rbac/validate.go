@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // The plugin validates its Role, RoleBinding and Policy entities
@@ -150,27 +149,11 @@ func (s *server) configuredPlugins(ctx context.Context) (map[string]bool, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core.base+"/_kigumi/plugins", nil)
-	if err != nil {
-		return nil, err
-	}
-	client := s.core.client
-	if client == nil {
-		client = &http.Client{Transport: logs.Transport(nil)}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("core answered %d", resp.StatusCode)
-	}
 	var items []struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&items); err != nil {
-		return nil, fmt.Errorf("core's answer is not valid: %v", err)
+	if err := s.core.calls().JSON(ctx, core.Request{Path: "/_kigumi/plugins", MaxAnswer: maxBodyBytes}, &items); err != nil {
+		return nil, err
 	}
 	out := make(map[string]bool, len(items))
 	for _, p := range items {

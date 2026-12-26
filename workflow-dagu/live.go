@@ -134,6 +134,14 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 		return false, nil
 	}
 	l := s.live
+	l.mu.Lock()
+	primed := l.primed
+	l.mu.Unlock()
+	if primed && !s.workflowsKnown(ctx) {
+		// Told now, a run would be of no Workflow: its change waits for the
+		// catalog.
+		return true, nil
+	}
 	from := s.now().Add(-liveWindow)
 	l.mu.Lock()
 	for _, r := range l.known {

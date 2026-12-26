@@ -2,16 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 const (
@@ -73,49 +71,30 @@ func (s *server) gather(ctx context.Context, v viewer, w window, entity string, 
 		results = []sourceResult{{source: sourceCapability, title: "Calendar sources", err: fmt.Errorf("cannot list the calendar sources: %v", err)}}
 	}
 	for _, p := range providers {
-		results = append(results, sourceResult{source: p.name, title: p.title})
+		results = append(results, sourceResult{source: p.Name, title: p.Title})
 	}
 	for i, p := range providers {
 		r := &results[i]
-		if p.status != "ready" {
-			r.err = fmt.Errorf("not ready (%s)", p.status)
+		if !p.Ready() {
+			r.err = fmt.Errorf("not ready (%s)", p.Status)
 			continue
 		}
 		wg.Go(func() {
-			r.ans, r.err = ask(p.name, func() (*answer, time.Duration, error) { return s.askSource(ctx, v.raw, p.name, w, entity) })
+			r.ans, r.err = ask(p.Name, func() (*answer, time.Duration, error) { return s.askSource(ctx, v.raw, p.Name, w, entity) })
 		})
 	}
 	wg.Wait()
 	return append([]sourceResult{own}, results...)
 }
 
-type provider struct{ name, title, status string }
-
 // providers lists the calendar-source.v1 providers the viewer may access,
 // in kigumi.yml order. None installed is none.
-func (s *server) providers(ctx context.Context, raw string) ([]provider, error) {
-	var list struct {
-		Items []struct {
-			Name   string `json:"name"`
-			Title  string `json:"title"`
-			Status string `json:"status"`
-		} `json:"items"`
+func (s *server) providers(ctx context.Context, raw string) ([]core.Provider, error) {
+	ps, err := s.calls().Providers(ctx, sourceCapability, raw)
+	if err != nil {
+		return nil, answered("core", err)
 	}
-	code, _, body, err := s.coreGet(ctx, raw, "/_kigumi/providers/"+sourceCapability)
-	switch {
-	case err != nil:
-		return nil, err
-	case code != http.StatusOK:
-		return nil, fmt.Errorf("core answered %s", errorMessage(code, body))
-	}
-	if err := json.Unmarshal(body, &list); err != nil {
-		return nil, err
-	}
-	out := make([]provider, 0, len(list.Items))
-	for _, it := range list.Items {
-		out = append(out, provider{it.Name, it.Title, it.Status})
-	}
-	return out, nil
+	return ps, nil
 }
 
 // askSource asks one provider for its events in w, and how long it says
@@ -125,43 +104,33 @@ func (s *server) askSource(ctx context.Context, raw, name string, w window, enti
 	if entity != "" {
 		q.Set("entity", entity)
 	}
-	code, hdr, body, err := s.coreGet(ctx, raw, "/_kigumi/cap/"+sourceCapability+"@"+url.PathEscape(name)+"/events?"+q.Encode())
-	switch {
-	case err != nil:
-		return nil, -1, err
-	case code != http.StatusOK:
-		return nil, -1, fmt.Errorf("answered %s", errorMessage(code, body))
+	ans, err := s.calls().Do(ctx, core.Request{Path: core.Path(sourceCapability, name, "/events?"+q.Encode()), Identity: raw, MaxAnswer: maxAnswer})
+	if err == nil {
+		err = ans.Err()
 	}
-	a, err := decodeAnswer(body)
-	return a, maxAge(hdr), err
+	if err != nil {
+		return nil, -1, answered("", err)
+	}
+	a, err := decodeAnswer(ans.Body)
+	return a, maxAge(ans.Header), err
 }
 
-// coreGet calls core as the plugin, for the viewer whose identity raw is.
-func (s *server) coreGet(ctx context.Context, raw, path string) (int, http.Header, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set(identity.Header, raw)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
-	return resp.StatusCode, resp.Header, body, err
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
-// errorMessage is the message of an error answer, or its status.
-func errorMessage(code int, body []byte) string {
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
+// answered is err as people read it: who answered an error, and what.
+func answered(who string, err error) error {
+	var e *core.Error
+	if !errors.As(err, &e) {
+		return err
 	}
-	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
-		return fmt.Sprintf("%d: %s", code, clean(e.Error.Message, 300))
+	if who != "" {
+		who += " "
 	}
-	return fmt.Sprintf("HTTP %d", code)
+	if e.Message != "" {
+		return fmt.Errorf("%sanswered %d: %s", who, e.Status, clean(e.Message, 300))
+	}
+	return fmt.Errorf("%sanswered HTTP %d", who, e.Status)
 }

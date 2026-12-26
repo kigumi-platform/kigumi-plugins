@@ -19,6 +19,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -373,6 +374,7 @@ func (s *server) manifest() map[string]any {
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
 		"optional": []string{"catalog.v1", "entity-status.v1", "notify-channel.v1", "permission.v1"},
+		"whenDown": map[string]string{"catalog.v1": "stale", "entity-status.v1": "hide", "notify-channel.v1": "hide", "permission.v1": "refuse"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation":  map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
@@ -516,47 +518,23 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// coreGet fetches path from core, as the plugin, into v. It answers the
-// status core gave when it is not 200.
-func (s *server) coreGet(ctx context.Context, path string, v any) (int, error) {
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreTok, HTTP: s.client}
+}
+
+// coreGet fetches path from core, as the plugin, into v.
+func (s *server) coreGet(ctx context.Context, path string, v any) error {
 	return s.coreGetAs(ctx, path, "", v)
 }
 
 // coreGetAs is coreGet for the person whose identity raw is, so the
 // provider answers what they may see; as the plugin when raw is "".
-func (s *server) coreGetAs(ctx context.Context, path, raw string, v any) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return 0, err
+func (s *server) coreGetAs(ctx context.Context, path, raw string, v any) error {
+	if err := s.calls().JSON(ctx, core.Request{Path: path, Identity: raw, MaxAnswer: 4 << 20}, v); err != nil {
+		return fmt.Errorf("GET %s: %w", path, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+s.coreTok)
-	if raw != "" {
-		req.Header.Set(identity.Header, raw)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct{ Code string } `json:"error"`
-		}
-		json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&e)
-		return resp.StatusCode, &coreError{path, resp.StatusCode, e.Error.Code}
-	}
-	return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
-}
-
-// coreError is a call to core that did not answer 200.
-type coreError struct {
-	path   string
-	status int
-	code   string
-}
-
-func (e *coreError) Error() string {
-	return fmt.Sprintf("GET %s: status %d %s", e.path, e.status, e.code)
+	return nil
 }
 
 // apiRoutes names the API's requests for core's metrics, by the API

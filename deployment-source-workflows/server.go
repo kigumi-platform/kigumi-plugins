@@ -193,6 +193,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{engineCap, "permission.v1"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", "workflow.v1": "hide", "permission.v1": "refuse"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, engineCap: {permissions.WorkflowRunRead}},

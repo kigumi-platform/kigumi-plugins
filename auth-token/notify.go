@@ -1,17 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // The topics this plugin sends notifications on (notify.v1), declared in
@@ -167,31 +166,20 @@ func (s *server) deliver(ctx context.Context, n notice) error {
 	if len(n.timestamps) > 0 {
 		msg["timestamps"] = n.timestamps
 	}
-	body, _ := json.Marshal(msg)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+notifyPath, bytes.NewReader(body))
+	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: notifyPath, Body: msg, MaxAnswer: maxBodyBytes})
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.authz.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusAccepted {
+	if ans.Status == http.StatusAccepted {
 		return nil
 	}
-	var e struct {
-		Error struct{ Code, Message string } `json:"error"`
-	}
-	json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&e)
-	if resp.StatusCode == http.StatusNotFound && e.Error.Code == "capability_not_found" {
+	why := ans.Err()
+	if errors.Is(why, core.ErrNotInstalled) {
 		return errNoNotify
 	}
-	err = fmt.Errorf("%s: status %d %s %s", notifyPath, resp.StatusCode, e.Error.Code, e.Error.Message)
-	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
-		return &retryLater{err, retryAfter(resp.Header)}
+	err = fmt.Errorf("%s: status %d %v", notifyPath, ans.Status, why)
+	if ans.Status == http.StatusServiceUnavailable || ans.Status == http.StatusTooManyRequests {
+		return &retryLater{err, retryAfter(ans.Header)}
 	}
 	return err
 }
@@ -204,19 +192,9 @@ func (s *server) mount(ctx context.Context) (string, error) {
 	if m != "" {
 		return m, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+"/_kigumi/plugins", nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.authz.Token)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
 	var list []struct{ Name, Mount string }
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list) != nil {
-		return "", fmt.Errorf("/_kigumi/plugins: status %d", resp.StatusCode)
+	if err := s.calls().JSON(ctx, core.Request{Path: "/_kigumi/plugins", MaxAnswer: 4 << 20}, &list); err != nil {
+		return "", fmt.Errorf("/_kigumi/plugins: %w", err)
 	}
 	for _, p := range list {
 		if p.Name == s.name && strings.HasPrefix(p.Mount, "/") {

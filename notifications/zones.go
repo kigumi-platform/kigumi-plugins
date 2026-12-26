@@ -45,7 +45,7 @@ func (c *zoneCache) chosen(ctx context.Context, user string) string {
 			} `json:"preferences"`
 		} `json:"items"`
 	}
-	if _, err := c.s.coreGet(ctx, "/_kigumi/users/preferences?user="+url.QueryEscape(user), &out); err != nil {
+	if err := c.s.coreGet(ctx, "/_kigumi/users/preferences?user="+url.QueryEscape(user), &out); err != nil {
 		slog.WarnContext(ctx, "cannot read a person's time zone; using their profile's or kigumi.yml's", "user", user, "err", err)
 		return ""
 	}

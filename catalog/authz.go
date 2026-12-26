@@ -1,18 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
@@ -76,49 +74,26 @@ func (s *server) authorize(ctx context.Context, identity string, checks []authzC
 }
 
 func (s *server) authorizeChunk(ctx context.Context, identity string, chunk []authzCheck) ([]bool, bool, error) {
-	body, err := json.Marshal(map[string]any{"checks": chunk})
-	if err != nil {
-		return nil, true, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, authorizeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+"/_kigumi/cap/permission.v1/authorize", bytes.NewReader(body))
-	if err != nil {
-		return nil, true, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	resp, err := s.client.Do(req)
+	// A check changes nothing, so it may be asked twice.
+	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path("permission.v1", "", "/authorize"), Identity: identity,
+		Body: map[string]any{"checks": chunk}, MaxAnswer: maxAuthzResponse, Repeatable: true})
 	if err != nil {
 		return nil, true, fmt.Errorf("%w: %v", errPermissionUnavailable, err)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAuthzResponse))
-	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", errPermissionUnavailable, err)
+	if errors.Is(ans.Err(), core.ErrNotInstalled) {
+		return nil, false, nil
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		var e struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(raw, &e) == nil && e.Error.Code == "capability_not_found" {
-			return nil, false, nil
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, true, fmt.Errorf("%w: core answered %d", errPermissionUnavailable, resp.StatusCode)
+	if ans.Status != http.StatusOK {
+		return nil, true, fmt.Errorf("%w: core answered %d", errPermissionUnavailable, ans.Status)
 	}
 	var out struct {
 		Results []struct {
 			Allow *bool `json:"allow"`
 		} `json:"results"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Results) != len(chunk) {
+	if err := ans.Decode(&out); err != nil || len(out.Results) != len(chunk) {
 		return nil, true, fmt.Errorf("%w: malformed response", errPermissionUnavailable)
 	}
 	allow := make([]bool, len(chunk))

@@ -195,10 +195,10 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": items})
-		case r.URL.Path == providersPath && f.noProviders:
+		case r.URL.Path == "/_kigumi/providers/"+channelCapability && f.noProviders:
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"error":{"code":"not_found","message":"no such capability"}}`))
-		case r.URL.Path == providersPath:
+		case r.URL.Path == "/_kigumi/providers/"+channelCapability:
 			items := []map[string]string{}
 			for _, c := range f.channels {
 				items = append(items, map[string]string{"name": c.plugin, "status": "ready"})

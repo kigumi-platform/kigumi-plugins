@@ -30,6 +30,10 @@ const (
 	eventWorkflowRun = "workflowRun"
 )
 
+// chainRetry is how soon runs are caught up on after the catalog wasn't all
+// read.
+var chainRetry = 5 * time.Second
+
 // chainCause is the followed run a workflowRun trigger's run is for.
 type chainCause struct {
 	Workflow string `json:"workflow"` // full ref
@@ -95,8 +99,14 @@ type chainTrigger struct {
 	t catalogspec.Trigger
 }
 
+// chainTriggers are the workflowRun triggers. While the catalog isn't all
+// read some may be missing, so the runs they follow are caught up on once
+// more, later.
 func (e *evaluator) chainTriggers(ctx context.Context) []chainTrigger {
-	wfs, _ := e.workflows.Load(ctx)
+	wfs, complete := e.workflows.Load(ctx)
+	if !complete && ctx.Err() == nil {
+		time.AfterFunc(chainRetry, func() { poke(e.chainRelist) })
+	}
 	var out []chainTrigger
 	for _, w := range wfs {
 		for _, t := range w.triggers {

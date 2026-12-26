@@ -20,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
@@ -153,29 +154,9 @@ func (s *server) entityOf(ctx context.Context, identity, ref string) (*entity, j
 	return &e, raw, 0, nil
 }
 
-// coreGet calls core with our token, for the user when identity is set, and
-// reads a 200 answer into out. hdr are more header names and values.
-func (s *server) coreGet(ctx context.Context, identity, path string, out any, hdr ...string) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return 0, err
-	}
-	for i := 0; i+1 < len(hdr); i += 2 {
-		req.Header.Set(hdr[i], hdr[i+1])
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, nil
-	}
-	return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(out)
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
 func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
@@ -705,12 +686,6 @@ func (s *server) runLink(ctx context.Context, c *call, on *entity, tied bool, id
 	return c.cfg.ExternalURL + "/dag-runs/" + dag + "/" + id, true
 }
 
-type provider struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Mount  string `json:"mount"`
-}
-
 // runFragment is what opens a run in the Runs tab: this engine and the run's
 // id, as the tab takes them.
 func (s *server) runFragment(dag, id string) string {
@@ -720,16 +695,11 @@ func (s *server) runFragment(dag, id string) string {
 // runsTab is the path of e's Runs tab of the workflows plugin, or "" when there is none, for
 // any reason: another link does instead.
 func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
-	providers := func(capability string) []provider {
-		var ans struct {
-			Items []provider `json:"items"`
-		}
-		if code, err := s.coreGet(ctx, c.identity, "/_kigumi/providers/"+capability, &ans); err != nil || code != http.StatusOK {
-			return nil
-		}
-		return slices.DeleteFunc(ans.Items, func(p provider) bool { return p.Status != "ready" && p.Status != "degraded" })
+	providers := func(capability string) []core.Provider {
+		ps, _ := s.providers(ctx, capability, c.identity)
+		return slices.DeleteFunc(ps, func(p core.Provider) bool { return !p.Ready() })
 	}
-	if !slices.ContainsFunc(providers(extensionCapability), func(p provider) bool { return p.Name == runsPlugin }) {
+	if !slices.ContainsFunc(providers(extensionCapability), func(p core.Provider) bool { return p.Name == runsPlugin }) {
 		return ""
 	}
 	catalog := providers("catalog.v1")
@@ -739,9 +709,9 @@ func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 	var ans struct {
 		Items []extension `json:"items"`
 	}
-	path := "/_kigumi/cap/" + extensionCapability + "@" + runsPlugin + "/extensions"
 	// Asked as the catalog asks, applying not as it does.
-	if code, err := s.coreGet(ctx, "", path, &ans, entitymatch.Header, "not"); err != nil || code != http.StatusOK {
+	r := core.Request{Path: core.Path(extensionCapability, runsPlugin, "/extensions"), Header: http.Header{entitymatch.Header: {"not"}}, MaxAnswer: maxAnswer}
+	if err := s.calls().JSON(ctx, r, &ans); err != nil {
 		return ""
 	}
 	for _, x := range ans.Items {

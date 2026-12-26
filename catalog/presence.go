@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"maps"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // Presence: an extension that declares presence says, per entity and user,
@@ -134,26 +134,14 @@ func (s *server) absentExtensions(ctx context.Context, identity, ref string, ext
 // fetchPresence asks plugin p about the entity ref, as the user, and answers
 // the extension ids with nothing for it.
 func (s *server) fetchPresence(ctx context.Context, identity, p, ref string) (map[string]bool, error) {
-	path := "/_kigumi/cap/" + extensionCapability + "@" + url.PathEscape(p) + "/presence?entity=" + url.QueryEscape(ref)
-	resp, err := s.extensionGet(ctx, path, identity, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPresenceAnswer))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, answerError(resp.StatusCode, raw)
-	}
 	var ans struct {
 		Items map[string]struct {
 			Present *bool `json:"present"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &ans); err != nil {
-		return nil, err
+	err := s.calls().JSON(ctx, core.Request{Path: core.Path(extensionCapability, p, "/presence?entity="+url.QueryEscape(ref)), Identity: identity, MaxAnswer: maxPresenceAnswer}, &ans)
+	if err != nil {
+		return nil, answerError(err)
 	}
 	absent := map[string]bool{}
 	for id, it := range ans.Items {

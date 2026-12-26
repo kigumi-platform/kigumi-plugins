@@ -196,6 +196,13 @@ func TestWatchTellsWaits(t *testing.T) {
 		return true
 	}
 	ctx := context.Background()
+	// Whose it is isn't known until the catalog has read every source.
+	wd.incomplete = true
+	if err := wd.s.watchOnce(ctx); err != nil || len(wd.notified) != 0 {
+		t.Fatalf("told before the catalog is read: %v, %v", err, wd.notified)
+	}
+	wd.incomplete = false
+	wd.s.workflows.Invalidate()
 	if err := wd.s.watchOnce(ctx); err != nil || len(wd.notified) != 1 {
 		t.Fatalf("%v, notified %v", err, wd.notified)
 	}

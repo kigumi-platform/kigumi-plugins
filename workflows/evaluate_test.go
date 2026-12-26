@@ -149,6 +149,7 @@ type trigWorld struct {
 	audited      []string
 	notified     []map[string]any // notify.v1's notifications
 	unreadable   []string         // the entities the caller can't read
+	incomplete   bool             // the catalog hasn't read every source: no Workflows yet
 }
 
 const triggeredWorkflow = `{"kind": "Workflow", "metadata": {"name": "build", "namespace": "default"},
@@ -231,6 +232,10 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.sent[from:to], ","), to)
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == "workflow":
+		if tw.incomplete {
+			w.Write([]byte(`{"items": [], "total": 0, "complete": false}`))
+			return
+		}
 		fmt.Fprintf(w, `{"items": [%s], "total": 1, "complete": true}`, tw.workflow)
 	case r.URL.Path == "/_kigumi/service-identities":
 		var in struct{ Sub, For string }
@@ -1302,5 +1307,37 @@ func TestTriggerKinds(t *testing.T) {
 	both := parseTrigger(t, `{"name": "a", "serviceAccount": "ci", "repository": {"ref": "acme", "push": {}, "tag": {}}}`)
 	if got := triggerOn(*both); !slices.Equal(got, []string{"push", "tag"}) {
 		t.Errorf("on %v", got)
+	}
+}
+
+// An approval given while the catalog isn't all read is not lost as if its
+// Workflow were gone: it waits on.
+func TestApproveCatalogIncomplete(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
+	tw.incomplete, tw.mayApprove = true, true
+	a := approval{ID: "0123456789abcdef", Workflow: "workflow:default/build", Trigger: "pr", PullRequest: 9}
+	tw.ev.state.Approvals = []approval{a}
+	rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+a.ID, `{"approve": true}`)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "catalog_unavailable") || len(tw.ev.state.Approvals) != 1 {
+		t.Errorf("%d %s, %d waiting", rec.Code, rec.Body, len(tw.ev.state.Approvals))
+	}
+	tw.ev.state.Approvals = nil
+	tw.ev.approve(context.Background(), a, "user:default/alice")
+	if len(tw.ev.state.Approvals) != 1 || len(tw.starts) != 0 {
+		t.Errorf("%d waiting, %d started", len(tw.ev.state.Approvals), len(tw.starts))
+	}
+}
+
+// A run that ends while the catalog isn't all read is caught up on.
+func TestChainCatalogIncomplete(t *testing.T) {
+	tw := newTrigWorld(t, buildOnMain)
+	defer func(d time.Duration) { chainRetry = d }(chainRetry)
+	chainRetry = time.Millisecond
+	tw.incomplete = true
+	tw.ev.followRun(context.Background(), runChange{run: "r1", workflows: []string{"workflow:default/build"}})
+	select {
+	case <-tw.ev.chainRelist:
+	case <-time.After(5 * time.Second):
+		t.Error("the run is not caught up on")
 	}
 }

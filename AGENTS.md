@@ -11,7 +11,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | Path | What is there |
 |---|---|
 | `<plugin>/` | One plugin per directory, each its own Go module with a `Makefile`, `README.md` and often `docs/` and `schemas/` |
-| `sdk/go` | The Go SDK every plugin uses (listener, health, catalog client, events, metrics, logs) |
+| `sdk/go` | The Go SDK every plugin uses (listener, health, calls to core, catalog client, events, metrics, logs) |
 | `ui-shell/` | The web shell, `kit.css`, icons and the browser APIs plugin pages use |
 | `guides/` | Cross-plugin guides (pickers, expressions, backup) |
 | `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |

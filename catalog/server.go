@@ -496,6 +496,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{"catalog.v1", pickerCapability, statusCapability},
 		"requires":    []string{"catalog-source.v1"},
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
+		"whenDown":    map[string]string{"catalog-source.v1": "stale", "permission.v1": "refuse", "catalog-entity-ui.v1": "stale", "entity-validator.v1": "hide", "entity-defaults.v1": "stale"},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},

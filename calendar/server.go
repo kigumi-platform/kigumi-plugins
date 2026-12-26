@@ -249,6 +249,7 @@ func (s *server) manifest() map[string]any {
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"optional":   []string{sourceCapability},
+		"whenDown":   map[string]string{"catalog.v1": "hide", "calendar-source.v1": "hide"},
 		"mount":      defaultMount,
 		"public":     []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"ui":         map[string]any{"entry": "/", "nav": map[string]any{"label": "Calendar", "icon": "calendar", "order": 35}},

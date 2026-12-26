@@ -1,18 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 const defaultPrefix = "/auth"
@@ -202,34 +201,26 @@ func (s *server) handOver(ctx context.Context, login string, u *User, cfg *confi
 	if s.core == "" {
 		return "", errors.New("KIGUMI_CORE is not set")
 	}
-	body, _ := json.Marshal(map[string]any{
+	ans, err := (&core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}).Do(ctx, core.Request{Method: http.MethodPost, Path: "/_kigumi/login/tickets", MaxAnswer: maxBodyBytes, Body: map[string]any{
 		"login":      login,
 		"identity":   identity{Sub: u.Username, Groups: u.Groups},
 		"externalId": fingerprint(s.key, u.PasswordHash),
 		"notAfter":   time.Now().Add(cfg.SessionTTL).UTC().Format(time.RFC3339),
-	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+"/_kigumi/login/tickets", bytes.NewReader(body))
+	}})
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
 	var out struct {
 		Redirect string `json:"redirect"`
 	}
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	case ans.Status == http.StatusNotFound:
 		return "", errLoginGone
-	case resp.StatusCode == http.StatusServiceUnavailable:
-		return "", fmt.Errorf("%w: core answered %s", errCoreBusy, resp.Status)
-	case resp.StatusCode != http.StatusCreated:
-		return "", fmt.Errorf("core answered %s", resp.Status)
-	case json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&out) != nil || safeNext(out.Redirect) != out.Redirect:
+	case ans.Status == http.StatusServiceUnavailable:
+		return "", fmt.Errorf("%w: core answered %d", errCoreBusy, ans.Status)
+	case ans.Status != http.StatusCreated:
+		return "", fmt.Errorf("core answered %d", ans.Status)
+	case ans.Decode(&out) != nil || safeNext(out.Redirect) != out.Redirect:
 		return "", errors.New("core answered no redirect")
 	}
 	return out.Redirect, nil

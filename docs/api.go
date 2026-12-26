@@ -159,6 +159,10 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	case errors.As(err, &se):
 		slog.WarnContext(r.Context(), "docs source", "code", se.errCode, "err", se.msg)
+		if se.errCode == errSourceDown {
+			writeError(w, http.StatusServiceUnavailable, errSourceDown, se.msg)
+			return
+		}
 		writeError(w, http.StatusBadGateway, "source_error", se.msg)
 		return
 	case err != nil:

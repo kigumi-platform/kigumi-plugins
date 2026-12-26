@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
-	"net/http"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +17,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // entity-defaults.v1: plugins fill in the fields an entity's file left out,
@@ -210,7 +210,7 @@ func (d *defaulted) fingerprint() string { return hashOf([]any{d, d.complete}) }
 // A provider that cannot be asked, or is starting, gives its last answer
 // for an unchanged entity and unchanged inputs, marked stale, so fields
 // permission checks may rely on stay.
-func (s *server) loadDefaults(ctx context.Context, st *defaultsState, provs []validatorInfo, listErr error, ents, pool []*Entity, global []string) *defaulted {
+func (s *server) loadDefaults(ctx context.Context, st *defaultsState, provs []core.Provider, listErr error, ents, pool []*Entity, global []string) *defaulted {
 	d := &defaulted{Fills: map[string][]pendingFill{}}
 	st.pending = false
 	if listErr != nil {
@@ -421,7 +421,7 @@ func (s *server) defaultsInputs(ctx context.Context, name string) ([]string, err
 	var out struct {
 		Items []string `json:"items"`
 	}
-	if err := s.coreJSON(ctx, http.MethodGet, defaultsBase(name)+"/inputs", nil, &out); err != nil {
+	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/inputs"), nil, &out); err != nil {
 		return nil, err
 	}
 	if out.Items == nil {
@@ -450,7 +450,7 @@ func (s *server) defaultsBatch(ctx context.Context, name, mode string, batch, in
 		Problems []defaultsProblem `json:"problems"`
 	}
 	body := map[string]any{"mode": mode, "entities": batch, "inputs": inputs, "globalNamespaces": global}
-	if err := s.coreJSON(ctx, http.MethodPost, defaultsBase(name)+"/defaults", body, &ans); err != nil {
+	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/defaults"), body, &ans); err != nil {
 		return nil, nil, err
 	}
 	sent := map[string]bool{}
@@ -480,10 +480,6 @@ func (s *server) defaultsBatch(ctx context.Context, name, mode string, batch, in
 		others = append(others, pr)
 	}
 	return got, others, nil
-}
-
-func defaultsBase(name string) string {
-	return "/_kigumi/cap/" + defaultsCapability + "@" + url.PathEscape(name)
 }
 
 // checkDefaults asks every defaults provider, in mode check, what it would

@@ -237,3 +237,28 @@ func TestLiveStartedLabel(t *testing.T) {
 		t.Errorf("%s may be set in the config", entityLabel)
 	}
 }
+
+// TestLiveWaitsForCatalog: a run that changes before the catalog has read
+// every source is told of once it has, for its Workflow.
+func TestLiveWaitsForCatalog(t *testing.T) {
+	wd := newWorld(t)
+	wd.workflows = watchedWorkflows
+	wd.s.now = func() time.Time { return watchNow }
+	wd.s.started = watchNow
+	got := publishing(t, wd)
+	ctx := context.Background()
+	wd.runs = runs(liveRunOf("r1", "running"))
+	wd.s.lookAtRuns(ctx)
+	wd.incomplete = true
+	wd.s.workflows.Invalidate()
+	wd.runs = runs(liveRunOf("r1", "succeeded"))
+	if active, err := wd.s.lookAtRuns(ctx); !active || err != nil {
+		t.Errorf("active %v, %v: the change is looked at again soon", active, err)
+	}
+	wd.incomplete = false
+	wd.s.workflows.Invalidate()
+	wd.s.lookAtRuns(ctx)
+	if evs := got(3); len(evs) == 0 || !strings.Contains(strings.Join(evs, " "), `"workflows":["workflow:default/new-service"]`) {
+		t.Errorf("told %v", evs)
+	}
+}

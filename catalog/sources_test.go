@@ -324,7 +324,7 @@ func TestNoCoreIsProblem(t *testing.T) {
 	s.sourceCore = ""
 	applyAndWait(t, s, `{}`)
 	// Neither the sources nor the defaults providers can be listed.
-	if got := problemTexts(s.index()); len(got) != 2 || !strings.Contains(got[0], "KIGUMI_CORE is not set") || !strings.Contains(got[1], "entity-defaults providers: KIGUMI_CORE is not set") {
+	if got := problemTexts(s.index()); len(got) != 2 || !strings.Contains(got[0], "KIGUMI_CORE is not set") || !strings.Contains(got[1], "entity-defaults providers: unavailable: KIGUMI_CORE is not set") {
 		t.Fatalf("%v", got)
 	}
 }

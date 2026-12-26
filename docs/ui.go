@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 //go:embed web templates
@@ -199,6 +201,10 @@ func (s *server) docFailed(w http.ResponseWriter, v *view, d *doc, err error) {
 	var se *sourceError
 	if errors.As(err, &se) {
 		slog.Warn("docs source", "code", se.errCode, "err", se.msg)
+		if se.errCode == errSourceDown {
+			s.message(w, http.StatusServiceUnavailable, v, "Couldn't load this documentation", se.msg+". Try again in a moment.")
+			return
+		}
 		s.message(w, http.StatusBadGateway, v, "Couldn't load this documentation", "Its source returned an error: "+se.msg)
 		return
 	}
@@ -376,12 +382,12 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 		http.Error(w, "the file cannot be read", http.StatusBadGateway)
 		return
 	}
-	if isImage(rel) || r.URL.Query().Has("raw") || len(c.body) > maxCodeBytes || !utf8.Valid(c.body) || bytes.IndexByte(c.body, 0) >= 0 {
+	if isImage(rel) || r.URL.Query().Has("raw") || len(c.Body) > maxCodeBytes || !utf8.Valid(c.Body) || bytes.IndexByte(c.Body, 0) >= 0 {
 		serveFile(w, rel, c)
 		return
 	}
 	st := d.site
-	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.body))), RawHref: st.href(rel) + "?raw",
+	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.Body))), RawHref: st.href(rel) + "?raw",
 		Problems: s.problemCount(d), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, rel)
 	if st.edit != nil {
@@ -474,12 +480,12 @@ func refName(ref string) string {
 // serveFile passes on a file of the doc's source, such as an image. Markup
 // other than SVG is served as text, and a binary that is not an image as a
 // download.
-func serveFile(w http.ResponseWriter, rel string, c *call) {
-	ctype := c.header.Get("Content-Type")
+func serveFile(w http.ResponseWriter, rel string, c *core.Answer) {
+	ctype := c.Header.Get("Content-Type")
 	mt, _, _ := mime.ParseMediaType(ctype)
 	switch {
 	case isImage(rel) && strings.HasPrefix(mt, "image/"):
-	case utf8.Valid(c.body) && bytes.IndexByte(c.body, 0) < 0:
+	case utf8.Valid(c.Body) && bytes.IndexByte(c.Body, 0) < 0:
 		ctype = "text/plain; charset=utf-8"
 	default:
 		ctype = "application/octet-stream"
@@ -490,10 +496,10 @@ func serveFile(w http.ResponseWriter, rel string, c *call) {
 	h.Set("Content-Security-Policy", fileCSP)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "private, no-cache")
-	if et := c.header.Get("ETag"); et != "" {
+	if et := c.Header.Get("ETag"); et != "" {
 		h.Set("ETag", et)
 	}
-	w.Write(c.body)
+	w.Write(c.Body)
 }
 
 // problemCount is how many links of d lead nowhere: in its site, and to

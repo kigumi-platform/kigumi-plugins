@@ -4,12 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -110,13 +107,6 @@ func (c *extensionCache) entry(plugin string) *extensionEntry {
 	return e
 }
 
-type extensionProvider struct {
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	Mount     string `json:"mount"`
-	Isolation string `json:"isolation"`
-}
-
 // extensionsFor returns the extensions that apply to e for the user whose
 // X-Kigumi-Identity is identity, tabs and cards in provider order. Failures
 // only leave extensions out; the entity page always renders.
@@ -136,7 +126,7 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 		if p.Mount == "" {
 			continue
 		}
-		if p.Status != "ready" && p.Status != "degraded" {
+		if !p.Ready() {
 			lists[i] = s.lastExtensions(p)
 			continue
 		}
@@ -158,59 +148,23 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 	return out
 }
 
-// extensionGet calls core with the catalog's token and, when identity is
-// set, the user's identity.
-func (s *server) extensionGet(ctx context.Context, path, identity string, hdr http.Header) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range hdr {
-		req.Header[k] = v
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return nil, err
-	}
-	return resp, nil
+// calls is the client the pages' calls go through, for permissions and
+// extensions; sources and validators have sourceCalls, which waits longer.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
 // extensionProviders lists the providers the user may access.
-func (s *server) extensionProviders(ctx context.Context, identity string) ([]extensionProvider, error) {
+func (s *server) extensionProviders(ctx context.Context, identity string) ([]core.Provider, error) {
 	ctx, cancel := context.WithTimeout(ctx, extensionTimeout)
 	defer cancel()
-	resp, err := s.extensionGet(ctx, "/_kigumi/providers/"+extensionCapability, identity, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxListResponse))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, answerError(resp.StatusCode, raw)
-	}
-	var out struct {
-		Items []extensionProvider `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("malformed provider list: %v", err)
-	}
-	return out.Items, nil
+	ps, err := s.calls().Providers(ctx, extensionCapability, identity)
+	return ps, answerError(err)
 }
 
 // providerExtensions returns p's extensions, from the cache while fresh.
 // When asking fails the last good list is kept.
-func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []extension {
+func (s *server) providerExtensions(ctx context.Context, p core.Provider) []extension {
 	c := s.extensions.entry(p.Name)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -238,7 +192,7 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 // lastExtensions returns the extensions p last listed, marked unavailable,
 // without asking it, as p is down; none when it never listed any since the
 // catalog started, as no tab is made up.
-func (s *server) lastExtensions(p extensionProvider) []extension {
+func (s *server) lastExtensions(p core.Provider) []extension {
 	c := s.extensions.entry(p.Name)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -266,36 +220,25 @@ func isolationOf(configured string, kit bool) string {
 
 // fetchExtensions asks p for its extensions. With etag set and the answer
 // unchanged it returns nil items and no error. Invalid entries are left out.
-func (s *server) fetchExtensions(ctx context.Context, p extensionProvider, etag string) ([]extension, string, error) {
+func (s *server) fetchExtensions(ctx context.Context, p core.Provider, etag string) ([]extension, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, extensionTimeout)
 	defer cancel()
 	hdr := http.Header{entitymatch.Header: {"not"}}
 	if etag != "" {
 		hdr.Set("If-None-Match", etag)
 	}
-	resp, err := s.extensionGet(ctx, "/_kigumi/cap/"+extensionCapability+"@"+url.PathEscape(p.Name)+"/extensions", "", hdr)
+	ans, err := s.calls().Do(ctx, core.Request{Path: core.Path(extensionCapability, p.Name, "/extensions"), Header: hdr, MaxAnswer: maxExtensionAnswer})
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && etag != "" {
+	if ans.Status == http.StatusNotModified && etag != "" {
 		return nil, "", nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxExtensionAnswer+1))
-	if err != nil {
-		return nil, "", err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", answerError(resp.StatusCode, raw)
-	}
-	if len(raw) > maxExtensionAnswer {
-		return nil, "", errors.New("answer too large")
 	}
 	var out struct {
 		Items []extension `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, "", fmt.Errorf("malformed extension list: %v", err)
+	if err := ans.Decode(&out); err != nil {
+		return nil, "", answerError(err)
 	}
 	items := []extension{}
 	for i, x := range out.Items {
@@ -314,7 +257,7 @@ func (s *server) fetchExtensions(ctx context.Context, p extensionProvider, etag 
 		}
 		items = append(items, x)
 	}
-	return items, resp.Header.Get("ETag"), nil
+	return items, ans.Header.Get("ETag"), nil
 }
 
 // problem says what is wrong with an extension the provider sent, or "".

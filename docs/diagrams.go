@@ -6,14 +6,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +18,8 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark/ast"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // Diagrams in languages a diagram.v1 provider lists, such as D2, are drawn
@@ -140,35 +139,36 @@ func (d *diagramStore) keep(key, theme string, dr *drawn) {
 	}
 }
 
-// diagramLanguages answers, for each language a ready diagram.v1 provider
-// lists, the provider, the first in kigumi.yml winning. One that lists
+// diagramLanguages answers, for each language a diagram.v1 provider lists,
+// or listed last when it is down, the provider, the first in kigumi.yml winning. One that lists
 // mermaid draws it too, so the Docs tab shows it; else the browser does.
-func (s *server) diagramLanguages(ctx context.Context) map[string]string {
+func (s *server) diagramLanguages(ctx context.Context, p, last *providers) map[string]string {
 	out := map[string]string{}
-	var provs providerList
-	c, err := s.coreCall(ctx, "", "/_kigumi/providers/"+diagramCapability)
-	if err != nil || c.code != http.StatusOK || json.Unmarshal(c.body, &provs) != nil {
-		return out // none installed (404), or none to ask now
+	ps, err := s.calls().Providers(ctx, diagramCapability, "")
+	if err != nil {
+		p.partial = true
+		if last != nil {
+			return last.diagrams
+		}
+		return out
 	}
-	for _, it := range provs.Items {
-		if it.Status != "ready" {
-			continue
-		}
-		c, err := s.coreCall(ctx, "", "/_kigumi/cap/"+diagramCapability+"@"+url.PathEscape(it.Name)+"/languages")
-		if err != nil || c.code != http.StatusOK {
-			continue
-		}
-		var langs struct {
-			Items []struct {
-				Name string `json:"name"`
-			} `json:"items"`
-		}
-		if json.Unmarshal(c.body, &langs) != nil {
-			continue
-		}
-		for _, l := range langs.Items {
-			if _, taken := out[l.Name]; !taken && diagramLangRE.MatchString(l.Name) {
-				out[l.Name] = it.Name
+	for _, it := range ps {
+		langs, _ := s.handles(ctx, p, last, diagramCapability, it, "/languages", func(a *core.Answer) ([]string, error) {
+			var ans struct {
+				Items []struct {
+					Name string `json:"name"`
+				} `json:"items"`
+			}
+			err := a.Decode(&ans)
+			var names []string
+			for _, l := range ans.Items {
+				names = append(names, l.Name)
+			}
+			return names, err
+		})
+		for _, l := range langs {
+			if _, taken := out[l]; !taken && diagramLangRE.MatchString(l) {
+				out[l] = it.Name
 			}
 		}
 	}
@@ -245,19 +245,20 @@ func (s *server) drawDiagram(ctx context.Context, src diagramSource, theme strin
 	if provider == "" {
 		return &drawn{problem: fmt.Sprintf("Nothing draws %s diagrams now.", src.lang), at: now, retry: true}
 	}
-	body, _ := json.Marshal(map[string]string{"language": src.lang, "source": src.source, "theme": theme})
-	c, err := s.corePost(ctx, "/_kigumi/cap/"+diagramCapability+"@"+url.PathEscape(provider)+"/render", body)
+	// Drawing changes nothing, so it may be asked twice.
+	c, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path(diagramCapability, provider, "/render"), MaxAnswer: maxAnswer, Repeatable: true,
+		Body: map[string]string{"language": src.lang, "source": src.source, "theme": theme}})
 	switch {
 	case err != nil:
 		slog.WarnContext(ctx, "drawing a diagram failed", "provider", provider, "err", err)
 		return &drawn{problem: "Couldn't draw this diagram right now. Try again later.", at: now, retry: true}
-	case c.code == http.StatusOK:
-		return &drawn{svg: c.body, at: now}
-	case c.code == http.StatusBadRequest && c.errorCode() == "bad_source",
-		c.code == http.StatusRequestEntityTooLarge, c.code == http.StatusUnprocessableEntity:
-		return &drawn{problem: "Couldn't draw this diagram: " + c.errorMessage(), at: now}
+	case c.Status == http.StatusOK:
+		return &drawn{svg: c.Body, at: now}
+	case c.Status == http.StatusBadRequest && errorCode(c) == "bad_source",
+		c.Status == http.StatusRequestEntityTooLarge, c.Status == http.StatusUnprocessableEntity:
+		return &drawn{problem: "Couldn't draw this diagram: " + errorMessage(c), at: now}
 	}
-	slog.WarnContext(ctx, "drawing a diagram failed", "provider", provider, "status", c.code, "error", c.errorMessage())
+	slog.WarnContext(ctx, "drawing a diagram failed", "provider", provider, "status", c.Status, "error", errorMessage(c))
 	return &drawn{problem: "Couldn't draw this diagram right now. Try again later.", at: now, retry: true}
 }
 
@@ -280,29 +281,6 @@ func problemSVG(msg string) []byte {
 	}
 	b.WriteString(`</svg>`)
 	return b.Bytes()
-}
-
-// corePost calls a capability as the plugin with a JSON body.
-func (s *server) corePost(ctx context.Context, path string, body []byte) (*call, error) {
-	if s.core == "" {
-		return nil, fmt.Errorf("core's address is not known")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
-	if err != nil {
-		return nil, err
-	}
-	return &call{resp.StatusCode, resp.Header, b}, nil
 }
 
 // ---- in pages ----

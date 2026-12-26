@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"log/slog"
 	"net/http"
@@ -383,20 +382,14 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 // engineTitle names the engine plugin as core does, by the title the
 // operator gives it, else its own; its name when core does not say.
 func (s *server) engineTitle(ctx context.Context, identity, name string) string {
-	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/providers/workflow.v1", nil)
-	var ans struct {
-		Items []struct {
-			Name  string `json:"name"`
-			Title string `json:"title"`
-		} `json:"items"`
-	}
-	if err != nil || code != http.StatusOK || json.Unmarshal(body, &ans) != nil {
-		slog.WarnContext(ctx, "cannot list the workflow engines", "status", code, "err", err)
+	ps, err := s.calls().Providers(ctx, "workflow.v1", identity)
+	if err != nil {
+		slog.WarnContext(ctx, "cannot list the workflow engines", "err", err)
 		return name
 	}
-	for _, p := range ans.Items {
-		if p.Name == name && p.Title != "" {
-			return p.Title
+	for _, p := range ps {
+		if p.Name == name {
+			return p.Label()
 		}
 	}
 	return name
@@ -512,25 +505,21 @@ func relay(w http.ResponseWriter, code int, body []byte) {
 	w.Write(body)
 }
 
-// core_ calls core for the user and returns the status and the body.
+// calls is the client of core and of other plugins' capabilities.
+func (s *server) calls() *core.Client {
+	return &core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}
+}
+
+// coreCall calls core for the user, or the plugin itself when identity is
+// "", and returns the status and the body, whatever the status.
 func (s *server) coreCall(ctx context.Context, method, identity, path string, body []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, s.core+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("X-Kigumi-Identity", identity)
+	r := core.Request{Method: method, Path: path, Identity: identity, MaxAnswer: maxAnswer}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		r.Body = body
 	}
-	resp, err := s.client.Do(req)
+	ans, err := s.calls().Do(ctx, r)
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
-	ans, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
-	if err == nil && len(ans) > maxAnswer {
-		return resp.StatusCode, nil, errTooLarge
-	}
-	return resp.StatusCode, ans, err
+	return ans.Status, ans.Body, nil
 }

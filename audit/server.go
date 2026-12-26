@@ -284,6 +284,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Search core's audit trail of recent weeks, export it for auditors, and see what was done to each catalog entity and by each user",
 		"provides":    []string{sinkCapability, uiCapability, picker.Capability},
 		"requires":    []string{"permission.v1"},
+		"whenDown":    map[string]string{"permission.v1": "refuse"},
 		"permissions": []map[string]any{
 			{"name": s.permRead(), "description": "Read every event of the audit trail on the Audit page; without it, people see only what they did themselves"},
 			{"name": s.permExport(), "description": "Export events of the audit trail, and the signed bundles auditors verify with kigumi audit verify"},

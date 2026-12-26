@@ -24,6 +24,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | [`listener`](docs/running.md#listener) | Serves on the address you are given, and answers container health checks. |
 | [`envfile`](docs/running.md#envfile) | Reads the token from a mounted file. |
 | [`health`](docs/running.md#health) | Answers core's health check, with conditions for admins. |
+| [`core`](docs/running.md#core) | Calls core and other plugins, and tells "down" from "not there". |
 | [`logs`](docs/running.md#logs) | Logs so that core can read it, and passes request ids and traces on. |
 | [`tracing`](docs/running.md#tracing) | Sends the plugin's own spans. |
 | [`metrics`](docs/running.md#metrics) | Serves Prometheus metrics. |

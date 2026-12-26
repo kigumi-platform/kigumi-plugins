@@ -816,6 +816,7 @@ func (s *server) manifest() map[string]any {
 		// What it may make the catalog do when it reads for a person.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"requires":   []string{"catalog.v1", "permission.v1"},
+		"whenDown":   map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse"},
 		"events":     map[string]any{"provides": []string{typePush, typePullRequest, typeTag}},
 		"configSchema": map[string]any{
 			"type":                 "object",

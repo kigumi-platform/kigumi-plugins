@@ -486,6 +486,7 @@ func (s *server) manifest() map[string]any {
 			},
 		},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1", picker.Capability},
+		"whenDown":      map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse", "catalog-entity-ui.v1": "hide", "notify.v1": "hide", "entity-status.v1": "hide", "picker.v1": "refuse"},
 		"notifications": topics,
 		"configSchema": map[string]any{
 			"type":                 "object",

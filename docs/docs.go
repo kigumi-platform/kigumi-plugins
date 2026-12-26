@@ -105,7 +105,7 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 			if err != nil {
 				return nil, err
 			}
-			return c.body, nil
+			return c.Body, nil
 		})
 		if err != nil {
 			return &doc{entity: e, provider: provider}, err

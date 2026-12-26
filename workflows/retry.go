@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -265,6 +264,3 @@ func lowerAll(in []string) []string {
 	}
 	return out
 }
-
-// errTooLarge is an answer over maxAnswer, which can't be read in part.
-var errTooLarge = errors.New("the answer is too large")

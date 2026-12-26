@@ -2,15 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // The event types that may leave kigumi, as core lists them
@@ -104,27 +104,15 @@ func (c *typeCache) fetch(ctx context.Context) (eventTypes, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.core, "/")+"/_kigumi/event-types", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("core answered %d listing event types", resp.StatusCode)
-	}
 	var out struct {
 		Items []struct {
 			Type   string  `json:"type"`
 			Export *export `json:"export"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("core's event types: %w", err)
+	calls := &core.Client{URL: strings.TrimRight(c.core, "/"), Token: c.token, HTTP: c.client}
+	if err := calls.JSON(ctx, core.Request{Path: "/_kigumi/event-types", MaxAnswer: 8 << 20}, &out); err != nil {
+		return nil, fmt.Errorf("listing event types: %w", err)
 	}
 	types := eventTypes{}
 	for _, it := range out.Items {

@@ -555,6 +555,7 @@ func (s *server) manifest() map[string]any {
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"optional":   []string{"entity-status.v1", "permission.v1"},
+		"whenDown":   map[string]string{"catalog.v1": "stale", "entity-status.v1": "hide", "permission.v1": "refuse"},
 		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",

@@ -2,16 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 const declaredPath = "/_kigumi/permissions"
@@ -43,37 +41,28 @@ func (s *server) declared(ctx context.Context) ([]Declared, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core.base+declaredPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.core.token)
 	s.decl.mu.Lock()
 	etag, items := s.decl.etag, s.decl.items
 	s.decl.mu.Unlock()
+	hdr := http.Header{}
 	if etag != "" {
-		req.Header.Set("If-None-Match", etag)
+		hdr.Set("If-None-Match", etag)
 	}
-	client := s.core.client
-	if client == nil {
-		client = &http.Client{Transport: logs.Transport(nil)}
-	}
-	resp, err := client.Do(req)
+	resp, err := s.core.calls().Do(ctx, core.Request{Path: declaredPath, Header: hdr, MaxAnswer: maxBodyBytes})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch resp.Status {
 	case http.StatusNotModified:
 		return items, nil
 	case http.StatusOK:
 	default:
-		return nil, fmt.Errorf("core answered %d", resp.StatusCode)
+		return nil, fmt.Errorf("core answered %d", resp.Status)
 	}
 	var body struct {
 		Items []Declared `json:"items"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&body); err != nil {
+	if err := resp.Decode(&body); err != nil {
 		return nil, fmt.Errorf("core's answer is not valid: %v", err)
 	}
 	s.decl.mu.Lock()

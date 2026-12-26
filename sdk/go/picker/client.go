@@ -2,15 +2,13 @@ package picker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
 // Client calls picker.v1 providers through core, for a plugin that checks
@@ -42,8 +40,6 @@ var ErrNotFound = errors.New("picker.v1: no such picker")
 
 // maxAnswer bounds what is read of an answer.
 const maxAnswer = 4 << 20
-
-var defaultClient = &http.Client{Transport: logs.Transport(nil)}
 
 // Named lists the named pickers the user whose identity is forwarded may
 // use, by name.
@@ -128,44 +124,19 @@ var (
 )
 
 func (c *Client) get(ctx context.Context, path, identity string, v any) error {
-	if c.Core == "" {
-		return errors.New("picker.v1: core's address is not known")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Core+path, nil)
-	if err != nil {
+	err := (&core.Client{URL: c.Core, Token: c.Token, HTTP: c.HTTP}).JSON(ctx, core.Request{Path: path, Identity: identity, MaxAnswer: maxAnswer}, v)
+	e := (*core.Error)(nil)
+	switch {
+	case !errors.As(err, &e):
 		return err
+	case errors.Is(err, core.ErrNotInstalled) || e.Code == "picker_not_found",
+		e.Status == http.StatusForbidden && e.Code == "forbidden":
+		// A provider the user may not access is, to them, not there.
+		return errNotThere
+	case errors.Is(err, core.ErrNotFound):
+		// The contract: a provider without lookup answers 404 without
+		// picker_not_found.
+		return errNoOperation
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	if identity != "" {
-		req.Header.Set(IdentityHeader, identity)
-	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = defaultClient
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body := io.LimitReader(resp.Body, maxAnswer)
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct{ Code, Message string } `json:"error"`
-		}
-		json.NewDecoder(body).Decode(&e)
-		switch {
-		case resp.StatusCode == http.StatusNotFound && (e.Error.Code == "picker_not_found" || e.Error.Code == "capability_not_found"):
-			return errNotThere
-		case resp.StatusCode == http.StatusForbidden && e.Error.Code == "forbidden":
-			// A provider the user may not access is, to them, not there.
-			return errNotThere
-		case resp.StatusCode == http.StatusNotFound:
-			// The contract: a provider without lookup answers 404 without
-			// picker_not_found.
-			return errNoOperation
-		}
-		return &Error{Status: resp.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
-	}
-	return json.NewDecoder(body).Decode(v)
+	return &Error{Status: e.Status, Code: e.Code, Message: e.Message}
 }

@@ -9,13 +9,11 @@
 package catalog
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -26,9 +24,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -59,13 +57,19 @@ type Query struct {
 	Namespace string
 }
 
-// Error is an answer from core other than 200, with its error code.
+// Error is an answer from core other than 200, with its error code. It is
+// the kinds of failure core.Error is, such as core.ErrUnavailable.
 type Error struct {
 	Status int
 	Code   string
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("catalog.v1: status %d %s", e.Status, e.Code) }
+
+// Is tells which kind of failure it is.
+func (e *Error) Is(target error) bool {
+	return (&core.Error{Status: e.Status, Code: e.Code}).Is(target)
+}
 
 // List calls each with every entity q names, as the plugin or, with
 // identity (an X-Kigumi-Identity token, sent on unchanged), as that
@@ -381,43 +385,20 @@ func (c *Client) get(ctx context.Context, path, identity string, v any) error {
 // do calls core, with body as JSON when it is not nil, and decodes the
 // answer into v.
 func (c *Client) do(ctx context.Context, method, path, identity string, body any, v any) error {
-	var in io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		in = bytes.NewReader(b)
+	err := c.calls().JSON(ctx, core.Request{Method: method, Path: path, Identity: identity, Body: body, MaxAnswer: maxResponse, Repeatable: true}, v)
+	return asError(err)
+}
+
+func (c *Client) calls() *core.Client {
+	return &core.Client{URL: c.Core, Token: c.Token, HTTP: c.HTTP}
+}
+
+// asError is err with an answer that is no success as an *Error.
+func asError(err error) error {
+	if e := (*core.Error)(nil); errors.As(err, &e) {
+		return &Error{e.Status, e.Code}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.Core+path, in)
-	if err != nil {
-		return err
-	}
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	if identity != "" {
-		req.Header.Set("X-Kigumi-Identity", identity)
-	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = defaultClient
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	out := io.LimitReader(resp.Body, maxResponse)
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct{ Code string } `json:"error"`
-		}
-		json.NewDecoder(out).Decode(&e)
-		return &Error{resp.StatusCode, e.Error.Code}
-	}
-	return json.NewDecoder(out).Decode(v)
+	return err
 }
 
 // Cache holds what a plugin last read from the catalog and reads it again
@@ -487,10 +468,6 @@ func (c *Cache[T]) Forget() {
 	c.val, c.read, c.complete = zero, false, false
 }
 
-// defaultClient is the client when none is given: it sends the request's id
-// and trace on to core (see logs.Transport).
-var defaultClient = &http.Client{Transport: logs.Transport(nil)}
-
 // Hierarchy is the catalog's hierarchy, as listAncestors answers it.
 type Hierarchy struct {
 	// Ancestors are, by the lower-case ref of every entity inside another
@@ -514,24 +491,15 @@ func (c *Client) Hierarchy(ctx context.Context, last *Hierarchy) (*Hierarchy, er
 	if c.Core == "" {
 		return nil, errors.New("catalog.v1: core's address is not known")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Core+ancestorsPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	hdr := http.Header{}
 	if last != nil && last.ETag != "" {
-		req.Header.Set("If-None-Match", last.ETag)
+		hdr.Set("If-None-Match", last.ETag)
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = defaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.calls().Do(ctx, core.Request{Path: ancestorsPath, Header: hdr, MaxAnswer: maxHierarchy})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch resp.Status {
 	case http.StatusNotModified:
 		if last != nil {
 			return last, nil
@@ -541,11 +509,7 @@ func (c *Client) Hierarchy(ctx context.Context, last *Hierarchy) (*Hierarchy, er
 		return nil, ErrNoCatalog
 	case http.StatusOK:
 	default:
-		var e struct {
-			Error struct{ Code string } `json:"error"`
-		}
-		json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&e)
-		return nil, &Error{resp.StatusCode, e.Error.Code}
+		return nil, asError(resp.Err())
 	}
 	var ans struct {
 		Items []struct {
@@ -554,7 +518,7 @@ func (c *Client) Hierarchy(ctx context.Context, last *Hierarchy) (*Hierarchy, er
 		} `json:"items"`
 		Complete bool `json:"complete"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxHierarchy)).Decode(&ans); err != nil {
+	if err := resp.Decode(&ans); err != nil {
 		return nil, fmt.Errorf("catalog.v1: listAncestors: %w", err)
 	}
 	h := &Hierarchy{Ancestors: make(map[string][]string, len(ans.Items)), Complete: ans.Complete, ETag: resp.Header.Get("ETag")}

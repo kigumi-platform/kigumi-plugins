@@ -112,6 +112,41 @@ You can now follow a request from core's log into the plugin's, and into the cal
 
 The SDK's own clients use `Transport` already. `http.DefaultTransport` stays as it is.
 
+Together they also keep your calls in time. `Middleware` reads [how long you have](../../../kigumi/docs/plugins/requests.md#how-long-you-have), and `Transport` ends a call to core a little before that. You then still have a moment to answer. The limit is gone once your answer starts.
+
+## `core`
+
+Use it for every call to core, and to another plugin through core:
+
+```go
+c := &core.Client{URL: os.Getenv("KIGUMI_CORE"), Token: os.Getenv("KIGUMI_TOKEN")}
+
+var run Run
+err := c.JSON(ctx, core.Request{
+	Path:     core.Path("workflow.v1", "workflow-dagu", "/runs/"+url.PathEscape(id)),
+	Identity: r.Header.Get(core.IdentityHeader), // leave it out to ask as the plugin
+}, &run)
+switch {
+case errors.Is(err, core.ErrUnavailable):
+	// 503: the provider is down or too slow, or its answer can't be read
+case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrForbidden):
+	// 404: there is no such run, or none this person can see
+case errors.Is(err, core.ErrNotInstalled):
+	// no plugin provides workflow.v1
+}
+```
+
+**Never treat `ErrUnavailable` as "there is none".** It means you don't know yet. Decide what people see then, and declare it in the manifest as [`whenDown`](../../../kigumi/docs/plugins/capabilities.md#when-a-provider-is-down).
+
+- **`JSON`** reads a successful answer. Any other status is a `*core.Error`, with the status, code and message.
+- **`Do`** gives you the answer whatever its status, such as a `304`.
+- **`Open`** leaves the body to you, for a long log that you pass on as it comes.
+- **`Providers`** lists who provides a capability, also those that are down. None installed is an empty list, not an error. `Ready` is true for a provider you can call.
+
+A `GET` whose connection broke is tried once more. For a `POST` that changes nothing, such as a check, set `Repeatable` to get the same. A provider that is down or slow isn't asked again at once.
+
+The SDK's tests fail a plugin in this repository that calls core by hand.
+
 ## `tracing`
 
 Send your plugin's own spans, in the traces core started:

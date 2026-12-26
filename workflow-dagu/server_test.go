@@ -105,8 +105,11 @@ type world struct {
 	daguURL   string
 	key       string
 	notifyOff bool
-	notifyAns int
-	notified  []map[string]any
+	// notifyDown has it installed but down; notifyUnknown has core not answer
+	// whether it is.
+	notifyDown, notifyUnknown bool
+	notifyAns                 int
+	notified                  []map[string]any
 }
 
 // query is catalog.v1's queryEntities over the entities of wd.catalog the
@@ -270,6 +273,14 @@ func newWorld(t *testing.T) *world {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case r.URL.Path == "/_kigumi/providers/notify.v1":
+			if wd.notifyUnknown {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if wd.notifyDown {
+				w.Write([]byte(`{"items": [{"name": "notifications", "status": "unhealthy"}]}`))
+				return
+			}
 			if wd.notifyOff {
 				w.Write([]byte(`{"items": []}`))
 				return
@@ -278,6 +289,10 @@ func newWorld(t *testing.T) *world {
 		case r.Method == "POST" && r.URL.Path == "/_kigumi/cap/notify.v1/notifications":
 			if r.Header.Get("Authorization") != "Bearer "+testToken || id != "" {
 				t.Errorf("notify.v1 called with %q as %q", r.Header.Get("Authorization"), id)
+			}
+			if wd.notifyDown {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
 			var b map[string]any
 			json.NewDecoder(r.Body).Decode(&b)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 )
 
@@ -180,8 +181,12 @@ func (e *exporter) add(ref string, it item) {
 }
 
 // resyncAll queues a resync for every subscription that is not suspended.
+// Those the catalog hasn't read yet get theirs once it has (reconcile).
 func (e *exporter) resyncAll(ctx context.Context, why string) {
-	subs, _ := e.s.subs.Load(ctx)
+	subs, complete := e.s.subs.Load(ctx)
+	if !complete {
+		e.missed.Store(true)
+	}
 	for _, sub := range subs {
 		if !sub.Suspend {
 			e.add(sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: why})
@@ -209,17 +214,12 @@ func (e *exporter) queue(ref string) (*queue, error) {
 func (e *exporter) probe(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.s.catalog.Core+"/_kigumi/events?exportable=true&limit=0", nil)
+	calls := &core.Client{URL: e.s.catalog.Core, Token: e.s.coreToken, HTTP: e.s.coreHTTP}
+	ans, err := calls.Do(ctx, core.Request{Path: "/_kigumi/events?exportable=true&limit=0"})
 	if err != nil {
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+e.s.coreToken)
-	resp, err := e.s.coreHTTP.Do(req)
-	if err != nil {
-		return
-	}
-	resp.Body.Close()
-	e.refused.Store(resp.StatusCode == http.StatusForbidden)
+	e.refused.Store(ans.Status == http.StatusForbidden)
 }
 
 // reconcile follows the subscriptions: a sender for each, a resync for

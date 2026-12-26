@@ -388,6 +388,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{"auth.v1", "catalog-entity-ui.v1", "cli-login.v1", "token-exchange.v1", "entity-validator.v1"},
 		"public":      []string{accountCardModule}, // the catalog card, loaded by sandboxed frames
 		"optional":    []string{"permission.v1", "catalog.v1", "notify.v1"},
+		"whenDown":    map[string]string{"permission.v1": "refuse", "catalog.v1": "refuse", "notify.v1": "hide"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},

@@ -281,7 +281,7 @@ func (s *server) groupEmail(ctx context.Context, group, raw string) string {
 		} `json:"spec"`
 	}
 	ns, name, _ := strings.Cut(strings.TrimPrefix(group, "group:"), "/")
-	if _, err := s.coreGetAs(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, raw, &e); err != nil {
+	if err := s.coreGetAs(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, raw, &e); err != nil {
 		return ""
 	}
 	return e.Spec.Profile.Email

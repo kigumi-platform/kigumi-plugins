@@ -205,11 +205,25 @@ func (e *evaluator) take(workflow, id string) (approval, bool) {
 	return a, true
 }
 
+// putBack has a wait for approval again.
+func (e *evaluator) putBack(a approval) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.state.Approvals = append(e.state.Approvals, a)
+	e.saveState()
+}
+
 // approve starts the runs of an approved change as its trigger would
 // have, had it not waited.
 func (e *evaluator) approve(ctx context.Context, a approval, by string) {
-	wfs, _ := e.workflows.Load(ctx)
+	wfs, complete := e.workflows.Load(ctx)
 	i := slices.IndexFunc(wfs, func(w triggerWorkflow) bool { return strings.ToLower(w.ref) == a.Workflow })
+	if i < 0 && !complete {
+		// Not read yet isn't gone: the approval waits to be given again.
+		slog.WarnContext(ctx, "cannot start an approved change: the catalog isn't all read; it waits for approval again", "workflow", a.Workflow, "approval", a.ID)
+		e.putBack(a)
+		return
+	}
 	if i < 0 {
 		e.recordApproval(a, reasonWorkflowNotReady, "The Workflow is gone")
 		return
@@ -337,6 +351,12 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	}
+	if *in.Approve {
+		if _, complete := s.evaluator.workflows.Load(r.Context()); !complete {
+			writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "Couldn't read the workflow from the catalog. Try again in a moment.")
+			return
+		}
+	}
 	if a, ok = s.evaluator.take(ref, id); !ok {
 		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer commit or withdrawn")
 		return
@@ -353,10 +373,7 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 	if err := s.audit.Record(r.Context(), r, audit.Event{Type: typ, Outcome: audit.Success,
 		Resource: &audit.Resource{Type: "entity", Kind: "Workflow", Namespace: ns2, Name: name2}, Data: data}); err != nil {
 		// Unrecorded, it does not happen: the approval waits again.
-		s.evaluator.mu.Lock()
-		s.evaluator.state.Approvals = append(s.evaluator.state.Approvals, a)
-		s.evaluator.saveState()
-		s.evaluator.mu.Unlock()
+		s.evaluator.putBack(a)
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit trail can't take the decision now; try again")
 		return
 	}
