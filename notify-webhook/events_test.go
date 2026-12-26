@@ -483,3 +483,23 @@ func TestCatalogIncompleteSubscriptions(t *testing.T) {
 		t.Errorf("read: %+v", o)
 	}
 }
+
+// TestFinishing: a request under way outlives its sender's turn for a
+// moment, and ends with its own.
+func TestFinishing(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	under, end := finishing(ctx)
+	stop()
+	select {
+	case <-under.Done():
+		t.Error("cut off as its sender stops")
+	case <-time.After(50 * time.Millisecond):
+	}
+	end()
+	if under.Err() == nil {
+		t.Error("goes on after its end")
+	}
+	if sendGrace >= 10*time.Second {
+		t.Error("longer than core waits for a plugin to end, and than a lost lease has left")
+	}
+}

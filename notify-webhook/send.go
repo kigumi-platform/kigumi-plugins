@@ -113,6 +113,25 @@ func (s *server) send(ctx context.Context, q *queues, ref string, kick <-chan st
 	}
 }
 
+// sendGrace is how long a request under way may go on once its sender is to
+// stop: less than what is left of its lease then, and than core waits for a
+// plugin to end.
+const sendGrace = 5 * time.Second
+
+// finishing is ctx for a request: it ends sendGrace after ctx does. Cut off
+// at once, one that had arrived would count as not sent, and be sent again.
+func finishing(ctx context.Context) (context.Context, func()) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-out.Done():
+		case <-time.After(sendGrace):
+			cancel()
+		}
+	})
+	return out, func() { stop(); cancel() }
+}
+
 // sendItem tries it once for the subscription ref.
 func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 	c := s.config()
@@ -161,7 +180,12 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 	if ok, wait := s.take(c, h.Name); !ok {
 		return outcome{wait: wait}
 	}
-	res := s.post(ctx, c, h, request{id: it.ID, contentType: ceType, body: func(time.Time) ([]byte, error) { return body, nil }, headers: sub.Headers})
+	if ctx.Err() != nil {
+		return outcome{} // stopping: whoever is next sends it
+	}
+	under, end := finishing(ctx)
+	defer end()
+	res := s.post(under, c, h, request{id: it.ID, contentType: ceType, body: func(time.Time) ([]byte, error) { return body, nil }, headers: sub.Headers})
 	note := strings.Replace(res.note, "notification", "event", 1)
 	switch {
 	case res.sent:
