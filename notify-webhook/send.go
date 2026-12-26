@@ -15,6 +15,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // Each subscription's sender takes its queue's oldest item and sends it,
@@ -53,38 +54,60 @@ type outcome struct {
 	note   string
 }
 
-// send sends q's items until ctx ends.
-func (s *server) send(ctx context.Context, q *queue) {
+// send sends ref's items until ctx ends.
+func (s *server) send(ctx context.Context, q *queues, ref string, kick <-chan struct{}) {
 	attempts := 0
+	pause := func(d time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
 	for ctx.Err() == nil {
-		it, ok := q.head()
+		it, ok, err := q.head(ctx, ref)
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, store.ErrUnavailable) {
+				slog.Error("cannot read an event subscription's queue; trying again", "subscription", ref, "err", err)
+			}
+			pause(2 * time.Second)
+			continue
+		}
 		if !ok {
 			select {
 			case <-ctx.Done():
 				return
-			case <-q.kick:
+			case <-kick:
 			}
 			continue
 		}
 		attempts++
-		o := s.sendItem(ctx, q.ref, it)
+		o := s.sendItem(ctx, ref, it)
 		if o.reason != "" {
-			s.reportSending(q.ref, o)
+			s.reportSending(ref, o)
 		}
 		if o.done == "" {
 			wait := max(o.wait, min(retryMin<<min(attempts-1, 10), retryMax))
 			s.m.deliveries.WithLabelValues(resultRetried).Inc()
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
+			pause(wait)
 			continue
 		}
 		s.m.deliveries.WithLabelValues(o.done).Inc()
-		s.records.add(q.ref, it, o, attempts, s.now().UTC())
-		if err := q.finish(it.Seq); err != nil {
-			slog.Error("cannot take a sent event off its queue; it may be sent again", "subscription", q.ref, "err", err)
+		// It was sent, so that is kept also while stopping, and not sent
+		// again only because the store was away for a moment.
+		at := s.now().UTC()
+		for try := 0; ; try++ {
+			err := s.records.finish(context.WithoutCancel(ctx), ref, it, o, attempts, at)
+			if err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				slog.Error("cannot take a sent event off its queue; it may be sent again", "subscription", ref, "err", err)
+				break
+			}
+			if try == 0 {
+				slog.Error("cannot take a sent event off its queue; trying again before the next", "subscription", ref, "err", err)
+			}
+			pause(min(time.Second<<min(try, 5), 30*time.Second))
 		}
 		attempts = 0
 	}

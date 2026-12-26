@@ -4,6 +4,8 @@ What each plugin keeps on disk, whether to back it up, and what happens if you l
 
 Each plugin has its own folder, `<dataDir>/<plugin>`. `server.dataDir` in kigumi.yml sets `dataDir`, which is `data` by default. For a plugin that core doesn't run, you set the folder with `KIGUMI_DATA_DIR`.
 
+With [PostgreSQL](../../kigumi/docs/configuration/database.md), what is in `store.db` here is in the database instead. Back that up.
+
 Plugins that aren't listed here keep nothing.
 
 ## What to back up
@@ -34,16 +36,12 @@ Plugins that aren't listed here keep nothing.
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `signins.json` | Users seen signing in | Cache | Users come back as they sign in |
 | `docs-source-git` | `repos/` | Clones of the repositories | Cache | Cloned again at start |
-| `event-intake` | `events.jsonl`, `events.jsonl.published` | The day of delivery events taken, and how far core has them | Yes, while it runs | Events taken and not yet published are lost; `listEvents` starts empty; an event sent again may be taken twice |
-| `event-intake` | `received/` | Each IncomingWebhook's latest requests, with credentials left out | No | The Received tabs start empty |
+| `event-intake` | `store.db` | The day of delivery events taken, how far core has them, and each IncomingWebhook's latest requests with credentials left out | Yes, while it runs | Events taken and not yet published are lost; `listEvents` and the Received tabs start empty; an event sent again may be taken twice |
 | `notifications` | `inboxes.json`, `preferences.json`, `silences.json`, `deliveries.json`, `platform-health.json` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
-| `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
-| `notify-webhook` | `events/` | Each event subscription's queue, deliveries and dead letters, and how far it has read kigumi's events | Yes | Waiting events and dead letters are gone; each subscription is sent a resync |
-| `registry` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Pushes taken and not yet published start no runs |
-| `registry` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
-| `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |
-| `scm` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
+| `notify-webhook` | `store.db` | Each event subscription's queue, deliveries and dead letters, how far it has read kigumi's events, and the notifications sent in the last week | Yes, while it runs | Waiting events and dead letters are gone; each subscription is sent a resync; a notification retried after a lost answer may be sent twice |
+| `registry` | `store.db` | Webhooks taken and not yet made into events, the events of the last day, and how far core has them | Yes, while it runs | Pushes taken and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
+| `scm` | `store.db` | Webhooks taken and not yet made into events, the events of the last day, and how far core has them | Yes, while it runs | Changes taken and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `secrets` | `seen.json` | What owners were told of their secrets, by name; never a value | No | Owners are told of open problems again |
 | `workflows` | `scm-cursor-since`, `registry-cursor-since`, `cdevents-cursor-since` | Since when each plugin's events start runs | No | Set anew when its cursor is lost too |
 | `workflows` | `trigger-state.json` | The runs Workflow triggers follow, the runs, events and approvals that wait | Yes | What waited starts no runs; pull requests from forks have to be updated to ask again |
@@ -56,7 +54,7 @@ Plugins that aren't listed here keep nothing.
 
 ## Make a backup
 
-1. **Stop kigumi, or copy while it runs.** Copies are safe, because plugins replace a file as a whole. Only SQLite files (`audit.db`) need `.backup` while kigumi runs.
+1. **Stop kigumi, or copy while it runs.** Copies are safe, because plugins replace a file as a whole. Only SQLite files (`audit.db`, `store.db`) need `.backup` while kigumi runs.
 2. **Copy core's audit directory at the same time,** so that a restore brings both back to one moment.
 
 In production, give plugins their keys from your secret store, with `auth-token`'s `keyFile` and core's `audit.signingKeyFile`. Those keys are then not in the data directory.

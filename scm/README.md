@@ -205,12 +205,14 @@ spec:
 
 ## Data
 
-In its data directory, the plugin keeps:
+In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps:
 
-- `spool/`: webhooks waiting to become events. Each is on disk before the host gets its answer, so a restart loses none. A slow host doesn't hold up the others, and each repository's changes stay in order.
-- `events.jsonl` and `events.jsonl.published`: the last day's events, and which of them kigumi has. The rest are published when the plugin starts.
+- **Webhooks waiting to become events.** Each is kept before the host gets its answer, so a restart loses none. A slow host doesn't hold up the others, and each repository's changes stay in order.
+- **The last day's events,** and which of them kigumi has. The rest are published when the plugin starts.
 
 An event can have 16 KiB. A change with more files than fit is published without them, with `filesComplete` false. `listEvents` has them all, up to 1 MiB.
+
+While the database is down, a host gets `503` for its webhooks. Not every host sends them again by itself: on GitHub, redeliver them from the webhook's page.
 
 See [Backing up the plugins](../guides/backup.md).
 

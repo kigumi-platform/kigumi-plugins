@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const testToken = "test-token"
@@ -87,16 +88,18 @@ func (g *rig) start() {
 	if g.stop != nil {
 		g.stop()
 	}
-	s, err := newServer(testToken, g.core.URL, g.data)
+	db, err := store.Open(context.Background(), store.Options{DataDir: g.data, Migrations: migrations})
 	if err != nil {
 		g.t.Fatal(err)
 	}
+	s := newServer(testToken, g.core.URL, db)
 	g.s = s
 	g.configure(g.cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	g.stop = func() {
 		cancel()
 		s.bg.Wait()
+		db.Close()
 	}
 	g.t.Cleanup(g.stop)
 	s.run(ctx)

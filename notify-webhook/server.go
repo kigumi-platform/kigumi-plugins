@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -48,7 +51,7 @@ const (
 )
 
 // deliveryIDRE is what the plugin takes as a delivery id: it is the
-// webhook-id receivers deduplicate on, and goes into sent.json.
+// webhook-id receivers deduplicate on, and is kept with those sent.
 var deliveryIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // config is the platform's: where secrets are and which endpoints teams'
@@ -79,6 +82,7 @@ type server struct {
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	catalog    *catalog.Client   // to read outgoing webhook entities; Core is set from KIGUMI_CORE
 	api        *http.ServeMux
+	db         *store.DB
 	sent       *sentLog
 	now        func() time.Time
 	client     *http.Client // to the endpoints
@@ -114,19 +118,22 @@ type budget struct {
 	filled time.Time
 }
 
-func newServer(token, dataDir string) (*server, error) {
-	sent, err := openSent(dataDir)
-	if err != nil {
-		return nil, err
-	}
+// The schema of what the plugin keeps.
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = store.MustLoad(migrationFiles, "migrations")
+
+func newServer(token string, db *store.DB) *server {
 	coreHTTP := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, budgets: map[string]*budget{},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: &sentLog{db}, db: db, now: time.Now, budgets: map[string]*budget{},
 		catalog: &catalog.Client{Token: token, HTTP: coreHTTP}, coreToken: token, coreHTTP: coreHTTP}
 	s.client, s.transport = newClient(s.config)
 	s.hooks = newWebhookCache(s)
 	s.subs = newSubscriptionCache(s)
 	s.types = &typeCache{token: token, client: coreHTTP, now: func() time.Time { return s.now() }}
-	s.records = newRecords(dataDir, func() time.Time { return s.now() })
+	s.records = &records{db: db, now: func() time.Time { return s.now() }}
 	s.authz = &authz.Client{Token: token}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -144,7 +151,7 @@ func newServer(token, dataDir string) (*server, error) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	s.api.HandleFunc("/", s.serveUI)
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -451,18 +458,35 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 	// A delivery sent before, on an earlier try whose answer was lost, is
 	// not sent again.
-	if at, ok := s.sent.get(d.ID); ok {
+	at, busy, err := s.sent.begin(r.Context(), d.ID, s.now())
+	if err != nil {
+		// Sent now, it could be sent twice; the hub tries again.
+		slog.ErrorContext(r.Context(), "cannot tell whether a webhook was sent before; it will be tried again", "delivery", d.ID, "err", err)
+		notifychannel.Delivered(notifychannel.Retry)
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the plugin's database can't be reached right now; try again")
+		return
+	}
+	if !at.IsZero() {
 		notifychannel.Delivered(notifychannel.Duplicate)
 		writeJSON(w, http.StatusAccepted, map[string]string{"message": "sent before, at " + at.UTC().Format(time.RFC3339)})
 		return
 	}
-	if !s.sent.begin(d.ID) {
+	if busy {
 		notifychannel.Delivered(notifychannel.Retry)
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "this delivery is being sent now")
 		return
 	}
-	defer s.sent.done(d.ID)
+	sent := false
+	defer func() {
+		if sent {
+			return
+		}
+		if err := s.sent.failed(context.WithoutCancel(r.Context()), d.ID); err != nil {
+			slog.ErrorContext(r.Context(), "cannot let a webhook be tried again at once", "delivery", d.ID, "after", sendingFor.String(), "err", err)
+		}
+	}()
 	if ok, wait := s.take(c, h.Name); !ok {
 		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
@@ -499,7 +523,8 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "rejected", res.message)
 		return
 	}
-	if err := s.sent.add(d.ID, s.now()); err != nil {
+	sent = true
+	if err := s.sent.add(context.WithoutCancel(r.Context()), d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent webhook; a retry may send it twice", "delivery", d.ID, "err", err)
 	}
 	slog.InfoContext(r.Context(), "webhook sent", append(log, "topic", d.Notification.Plugin+"/"+d.Notification.Topic, "answer", res.message)...)
@@ -524,6 +549,7 @@ func (s *server) reportDelivery(h *webhook, res result) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -535,6 +561,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -647,6 +674,11 @@ func (s *server) initMetrics() {
 		_, age := s.exporter.depth()
 		return age.Seconds()
 	})
-	r.GaugeFunc("event_dead_letters", "Dead letters kept, which may be tried again on the Deliveries tab.", func() float64 { return float64(s.records.deadLetters()) })
+	r.GaugeFunc("event_dead_letters", "Dead letters kept, which may be tried again on the Deliveries tab.", func() float64 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		n, _ := s.records.deadLetters(ctx)
+		return float64(n)
+	})
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }

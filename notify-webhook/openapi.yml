@@ -145,7 +145,7 @@ components:
       description: >
         400 bad_entity, bad_request or bad_cursor; 401 without a user; 403
         forbidden without the permission; 404 not_found; 503
-        catalog_unavailable, permission_unavailable, unavailable or
+        catalog_unavailable, permission_unavailable, store_unavailable, unavailable or
         audit_unavailable.
       content:
         application/json:

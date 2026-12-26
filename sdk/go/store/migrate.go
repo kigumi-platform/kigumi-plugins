@@ -20,7 +20,10 @@ import (
 // Migration is one step of the schema. Once released it never changes: a
 // store remembers what ran, and refuses one that differs.
 type Migration struct {
-	// Version is its number, from 1, without gaps.
+	// Part is the SDK package whose tables the step makes, such as spool;
+	// "" is the plugin's own. Each part has its own numbers.
+	Part string
+	// Version is its number in its part, from 1, without gaps.
 	Version int
 	// Name says what it does, such as add-owner.
 	Name string
@@ -104,13 +107,38 @@ func MustLoad(fsys fs.FS, dir string) []Migration {
 	return ms
 }
 
+// Of is ms as the steps of an SDK package's part.
+func Of(part string, ms []Migration) []Migration {
+	out := slices.Clone(ms)
+	for i := range out {
+		out[i].Part = part
+	}
+	return out
+}
+
+// Join is the schema of a plugin that uses SDK packages with tables of
+// their own beside, or instead of, its own:
+//
+//	var migrations = store.Join(own, spool.Migrations, eventlog.Migrations)
+func Join(parts ...[]Migration) []Migration { return slices.Concat(parts...) }
+
+// title names the step in messages and logs.
+func (m *Migration) title() string {
+	if m.Part != "" {
+		return fmt.Sprintf("%s %d (%s)", m.Part, m.Version, m.Name)
+	}
+	return fmt.Sprintf("%d (%s)", m.Version, m.Name)
+}
+
 func checkMigrations(ms []Migration) error {
 	if len(ms) == 0 {
 		return errors.New("the store has no migrations")
 	}
-	for i, m := range ms {
-		if m.Version != i+1 {
-			return fmt.Errorf("migration %d has number %d: they count from 1 without gaps", i+1, m.Version)
+	last := map[string]int{}
+	for _, m := range ms {
+		last[m.Part]++
+		if n := last[m.Part]; m.Version != n {
+			return fmt.Errorf("migration %d has number %d: they count from 1 without gaps", n, m.Version)
 		}
 		if m.Name == "" || strings.TrimSpace(m.SQL) == "" {
 			return fmt.Errorf("migration %d has no name or no SQL", m.Version)
@@ -137,15 +165,18 @@ func (e *SchemaError) Error() string { return e.msg }
 const lockKey = "kigumi-store-migrate:"
 
 const historyTable = `CREATE TABLE IF NOT EXISTS kigumi_migrations (
-	version  BIGINT PRIMARY KEY,
+	part     TEXT NOT NULL,
+	version  BIGINT NOT NULL,
 	name     TEXT NOT NULL,
 	checksum TEXT NOT NULL,
 	breaking BIGINT NOT NULL,
-	applied  BIGINT NOT NULL
+	applied  BIGINT NOT NULL,
+	PRIMARY KEY (part, version)
 )`
 
 // applied is a migration the store had.
 type applied struct {
+	part           string
 	version        int
 	name, checksum string
 	breaking       bool
@@ -165,22 +196,30 @@ func (d *DB) migrate(ctx context.Context, run bool) error {
 			return err
 		}
 		schemaVersion.Set(float64(len(have)))
-		pending := len(d.opts.Migrations) - len(have)
-		if pending <= 0 {
+		pending := d.pending(have)
+		if len(pending) == 0 {
 			return nil
 		}
 		if !run {
-			return &PendingError{Pending: pending}
+			return &PendingError{Pending: len(pending)}
 		}
-		if err := d.step(ctx, len(have)); err != nil {
+		if err := d.step(ctx, pending[0]); err != nil {
 			return err
 		}
 	}
 }
 
-// step runs the migration after the first n, unless another replica did.
-func (d *DB) step(ctx context.Context, n int) error {
-	m := d.opts.Migrations[n]
+// pending is the migrations that did not run yet.
+func (d *DB) pending(have []applied) []Migration {
+	ran := map[string]int{}
+	for _, a := range have {
+		ran[a.part]++
+	}
+	return slices.DeleteFunc(slices.Clone(d.opts.Migrations), func(m Migration) bool { return m.Version <= ran[m.Part] })
+}
+
+// step runs m, unless another replica did.
+func (d *DB) step(ctx context.Context, m Migration) error {
 	start := time.Now()
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -192,35 +231,37 @@ func (d *DB) step(ctx context.Context, n int) error {
 		for _, q := range []string{`SET LOCAL statement_timeout = 0`, `SET LOCAL lock_timeout = '30s'`,
 			`SELECT pg_advisory_xact_lock(hashtextextended('` + lockKey + `' || current_schema(), 0))`} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return fmt.Errorf("migration %d (%s): %w", m.Version, m.Name, err)
+				return fmt.Errorf("migration %s: %w", m.title(), err)
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, historyTable); err != nil {
-		return err
+	for _, q := range []string{historyTable, leaseTable} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
 	}
 	var last sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT MAX(version) FROM kigumi_migrations`).Scan(&last); err != nil {
+	if err := tx.QueryRowContext(ctx, d.bind(`SELECT MAX(version) FROM kigumi_migrations WHERE part = ?`), m.Part).Scan(&last); err != nil {
 		return err
 	}
-	if last.Int64 != int64(n) {
+	if last.Int64 != int64(m.Version-1) {
 		return nil // another replica ran it while this one waited
 	}
 	if _, err := tx.ExecContext(ctx, m.sql(d.engine)); err != nil {
-		return fmt.Errorf("migration %d (%s): %w", m.Version, m.Name, err)
+		return fmt.Errorf("migration %s: %w", m.title(), err)
 	}
 	breaking := 0
 	if m.Breaking {
 		breaking = 1
 	}
-	if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO kigumi_migrations (version, name, checksum, breaking, applied) VALUES (?, ?, ?, ?, ?)`),
-		m.Version, m.Name, m.checksum(), breaking, time.Now().UnixNano()); err != nil {
+	if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO kigumi_migrations (part, version, name, checksum, breaking, applied) VALUES (?, ?, ?, ?, ?, ?)`),
+		m.Part, m.Version, m.Name, m.checksum(), breaking, time.Now().UnixNano()); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("migration %d (%s): %w", m.Version, m.Name, err)
+		return fmt.Errorf("migration %s: %w", m.title(), err)
 	}
-	slog.Info("changed the store's schema", "version", m.Version, "name", m.Name, "took", time.Since(start).Round(time.Millisecond).String())
+	slog.Info("changed the store's schema", "part", m.Part, "version", m.Version, "name", m.Name, "took", time.Since(start).Round(time.Millisecond).String())
 	return nil
 }
 
@@ -242,10 +283,10 @@ func (d *DB) history(ctx context.Context) ([]applied, error) {
 		return nil, err
 	}
 	var out []applied
-	err := each(d.db.QueryContext(ctx, `SELECT version, name, checksum, breaking, applied FROM kigumi_migrations ORDER BY version`))(func(scan func(...any) error) error {
+	err := each(d.db.QueryContext(ctx, `SELECT part, version, name, checksum, breaking, applied FROM kigumi_migrations ORDER BY part, version`))(func(scan func(...any) error) error {
 		var a applied
 		var breaking, at int64
-		if err := scan(&a.version, &a.name, &a.checksum, &breaking, &at); err != nil {
+		if err := scan(&a.part, &a.version, &a.name, &a.checksum, &breaking, &at); err != nil {
 			return err
 		}
 		a.breaking, a.at = breaking != 0, Time(at)
@@ -258,18 +299,27 @@ func (d *DB) history(ctx context.Context) ([]applied, error) {
 // checkHistory refuses a store whose schema is not this plugin's, or is one
 // it cannot use.
 func (d *DB) checkHistory(have []applied) error {
-	for i, a := range have {
-		if a.version != i+1 {
-			return &SchemaError{fmt.Sprintf("the store's list of schema changes has no number %d: restore it from a backup", i+1)}
+	known := map[string][]Migration{}
+	for _, m := range d.opts.Migrations {
+		known[m.Part] = append(known[m.Part], m)
+	}
+	ran := map[string]int{}
+	for _, a := range have {
+		ran[a.part]++
+		n := ran[a.part]
+		title := (&Migration{Part: a.part, Version: a.version, Name: a.name}).title()
+		if a.version != n {
+			return &SchemaError{fmt.Sprintf("the store's list of schema changes has no number %d: restore it from a backup", n)}
 		}
-		if i >= len(d.opts.Migrations) {
+		ms := known[a.part]
+		if n > len(ms) {
 			if a.breaking {
-				return &SchemaError{fmt.Sprintf("a newer version of the plugin changed the store (%d, %s) in a way this one can't use: run the newer version, or restore a backup from before", a.version, a.name)}
+				return &SchemaError{fmt.Sprintf("a newer version of the plugin changed the store, %s, in a way this one can't use: run the newer version, or restore a backup from before", title)}
 			}
 			continue
 		}
-		if m := d.opts.Migrations[i]; a.checksum != m.checksum() {
-			return &SchemaError{fmt.Sprintf("the store's schema change %d (%s) is not the one this plugin has (%s): the data is another plugin's, or a released change was edited", a.version, a.name, m.Name)}
+		if m := ms[n-1]; a.checksum != m.checksum() {
+			return &SchemaError{fmt.Sprintf("the store's schema change %s is not the one this plugin has (%s): the data is another plugin's, or a released change was edited", title, m.Name)}
 		}
 	}
 	return nil

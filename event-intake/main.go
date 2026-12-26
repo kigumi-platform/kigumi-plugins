@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -29,6 +30,7 @@ const usage = `usage:
   event-intake [--listen ADDR] [--data-dir DIR]   run the plugin server
   event-intake --manifest                         print the manifest as JSON (for kigumi validate)
   event-intake --probe                            exit 0 if the plugin serving on its address is ready (container health checks)
+  event-intake db status|migrate|check            look at or change its database (kigumi db runs it)
   event-intake -h                                 show this help
 
 Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (required:
@@ -42,6 +44,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("event-intake", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -83,30 +88,34 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "event-intake: %v\n", err)
+		return 2
+	}
+	records.DataDir = *dataDir
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "event-intake: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig, core string) error {
 	core = strings.TrimRight(core, "/")
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
 	case core == "":
 		return errors.New("KIGUMI_CORE is required")
-	case dataDir == "":
-		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass --data-dir")
 	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
-	s, err := newServer(token, core, dataDir)
+	records.Migrations = migrations
+	db, err := store.Open(context.Background(), records)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(token, core, db)
 	if name != "" {
 		s.name = name
 	}

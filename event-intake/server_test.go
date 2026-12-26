@@ -19,6 +19,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -94,10 +95,11 @@ func (g *rig) start(cfg string) {
 	if g.stop != nil {
 		g.stop()
 	}
-	s, err := newServer(testToken, g.core.URL, g.dir)
+	db, err := store.Open(context.Background(), store.Options{DataDir: g.dir, Migrations: migrations})
 	if err != nil {
 		g.t.Fatal(err)
 	}
+	s := newServer(testToken, g.core.URL, db)
 	s.now = func() time.Time { return g.now }
 	s.verify = func(_ context.Context, tok string) (identity.Identity, error) {
 		if tok == "bad" {
@@ -137,6 +139,7 @@ func (g *rig) start(cfg string) {
 	g.stop = func() {
 		cancel()
 		s.bg.Wait()
+		db.Close()
 	}
 	g.t.Cleanup(g.stop)
 	s.run(ctx)

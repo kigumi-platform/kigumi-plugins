@@ -155,12 +155,14 @@ If nothing applies, the event is `unmatched`. It is also `unmatched` if it names
 
 ## Data
 
-In its data directory, the plugin keeps:
+In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps:
 
-- `events.jsonl` and `events.jsonl.published`: the last day's events, and which of them kigumi has. The rest are published when the plugin starts.
-- `received/`: the latest requests to each incoming webhook.
+- **The last day's events,** and which of them kigumi has. The rest are published when the plugin starts.
+- **The latest requests** to each incoming webhook.
 
-See [Backing up the plugins](../guides/backup.md). Run one replica, as these files aren't shared.
+While the database is down, senders get `503` and should try again.
+
+See [Backing up the plugins](../guides/backup.md).
 
 ## Metrics
 

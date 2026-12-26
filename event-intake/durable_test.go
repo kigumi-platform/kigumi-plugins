@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -158,7 +157,15 @@ func TestHookStrangers(t *testing.T) {
 		}
 	}
 	const dev = "group:default/dev"
-	for _, rec := range g.s.received.list(ghRef, dev) {
+	list := func(r *received, owner string) []request {
+		t.Helper()
+		recs, err := r.list(t.Context(), ghRef, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recs
+	}
+	for _, rec := range list(g.s.received, dev) {
 		if rec.Result != resultRefused || rec.Exchange.Body != "" {
 			t.Errorf("kept %+v", rec)
 		}
@@ -166,14 +173,13 @@ func TestHookStrangers(t *testing.T) {
 
 	// Another team's incoming webhook of the same name starts with none of
 	// what was sent to the one before.
-	if len(g.s.received.list(ghRef, dev)) != 2 || len(g.s.received.list(ghRef, "group:default/ops")) != 0 {
+	if len(list(g.s.received, dev)) != 2 || len(list(g.s.received, "group:default/ops")) != 0 {
 		t.Error("records don't follow the owner")
 	}
-	g.s.received.flush()
-	r := newReceived(filepath.Join(g.dir, "received"))
-	r.only(map[string]string{ghRef: "group:default/ops"})
-	r.flush()
-	if left, _ := filepath.Glob(filepath.Join(g.dir, "received", "*.json")); len(left) != 1 || len(r.list(ghRef, dev)) != 0 {
-		t.Errorf("left %v", left)
+	if err := g.s.received.only(t.Context(), map[string]string{ghRef: "group:default/ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(list(g.s.received, dev)); n != 0 {
+		t.Errorf("%d left once another team has it", n)
 	}
 }

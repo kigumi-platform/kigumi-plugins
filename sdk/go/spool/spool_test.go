@@ -3,13 +3,15 @@ package spool
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 type rig struct {
@@ -21,7 +23,7 @@ type rig struct {
 
 func (r *rig) put(lane, id, group string) {
 	r.t.Helper()
-	if err := r.sp.Put(&Item{ID: id, Lane: lane, Received: time.Now(), Body: []byte(group)}); err != nil {
+	if err := r.sp.Put(r.t.Context(), &Item{ID: id, Lane: lane, Received: time.Now(), Body: []byte(group)}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -35,7 +37,7 @@ func (r *rig) work(ctx context.Context, do func(context.Context, *Item) error) {
 		r.did = append(r.did, it.ID)
 		r.mu.Unlock()
 		return nil
-	}, nil)
+	})
 }
 
 func (r *rig) wait(want ...string) {
@@ -53,17 +55,31 @@ func (r *rig) wait(want ...string) {
 	}
 }
 
-func newRig(t *testing.T, dir string) *rig {
-	sp, err := Open(dir, 100)
+func newRig(t *testing.T, e *storetest.Env) *rig { return &rig{t: t, sp: New(e.Open(t), 100)} }
+
+func (r *rig) has(lane, id string) bool {
+	r.t.Helper()
+	ok, err := r.sp.Has(r.t.Context(), lane, id)
 	if err != nil {
-		t.Fatal(err)
+		r.t.Fatal(err)
 	}
-	return &rig{t: t, sp: sp}
+	return ok
+}
+
+func (r *rig) empty() {
+	r.t.Helper()
+	for end := time.Now().Add(5 * time.Second); r.sp.Depth() > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			r.t.Fatalf("%d left", r.sp.Depth())
+		}
+	}
 }
 
 // A host that doesn't answer holds up no other.
-func TestLanes(t *testing.T) {
-	r := newRig(t, t.TempDir())
+func TestLanes(t *testing.T) { storetest.Run(t, Migrations, testLanes) }
+
+func testLanes(t *testing.T, e *storetest.Env) {
+	r := newRig(t, e)
 	free := make(chan struct{})
 	r.put("slow", "s1", "")
 	r.put("fast", "f1", "")
@@ -78,15 +94,17 @@ func TestLanes(t *testing.T) {
 	r.put("new", "n1", "") // a lane of no item before
 	for end := time.Now().Add(5 * time.Second); r.sp.Depth() > 1 && time.Now().Before(end); time.Sleep(time.Millisecond) {
 	}
-	if !r.sp.Has("slow", "s1") || r.sp.Has("fast", "f2") || r.sp.Has("new", "n1") {
+	if !r.has("slow", "s1") || r.has("fast", "f2") || r.has("new", "n1") {
 		t.Error("the slow lane held up another")
 	}
 	close(free)
 }
 
 // An item that waits holds up its repository's, in order, and no others.
-func TestLater(t *testing.T) {
-	r := newRig(t, t.TempDir())
+func TestLater(t *testing.T) { storetest.Run(t, Migrations, testLater) }
+
+func testLater(t *testing.T, e *storetest.Env) {
+	r := newRig(t, e)
 	r.put("gh", "a1", "a")
 	r.put("gh", "a2", "a")
 	r.put("gh", "b1", "b")
@@ -103,29 +121,33 @@ func TestLater(t *testing.T) {
 }
 
 // Items stay until worked on: through an error, a stop in the middle and
-// a restart. What was half written or is damaged holds up nothing.
-func TestRestart(t *testing.T) {
-	dir := t.TempDir()
-	r := newRig(t, dir)
+// a restart.
+func TestRestart(t *testing.T) { storetest.Run(t, Migrations, testRestart) }
+
+func testRestart(t *testing.T, e *storetest.Env) {
+	db, err := store.Open(t.Context(), e.Opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{t: t, sp: New(db, 100)}
 	r.put("gh", "a", "")
-	time.Sleep(time.Millisecond)
 	r.put("gh", "b", "")
 	ctx, cancel := context.WithCancel(t.Context())
-	began := make(chan struct{})
-	r.work(ctx, func(ctx context.Context, _ *Item) error {
-		close(began)
-		<-ctx.Done()
-		return errors.New("cut short")
-	})
+	began, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		r.sp.Work(ctx, func(*Item) string { return "" }, func(ctx context.Context, _ *Item) error {
+			close(began)
+			<-ctx.Done()
+			return errors.New("cut short")
+		})
+	}()
 	<-began
 	cancel()
-	for name, body := range map[string]string{".tmp-1~gh~x.json": "{", "00~gh~bad.json": "{"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r = newRig(t, dir)
-	if r.sp.Depth() != 3 || !r.sp.Has("gh", "a") {
+	<-ended
+	db.Close()
+	r = newRig(t, e)
+	if r.sp.Depth() != 2 || !r.has("gh", "a") {
 		t.Fatalf("%d wait", r.sp.Depth())
 	}
 	failed := false
@@ -137,22 +159,60 @@ func TestRestart(t *testing.T) {
 		return nil
 	})
 	r.wait("a", "b")
-	for end := time.Now().Add(5 * time.Second); r.sp.Depth() > 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	r.empty()
+}
+
+func TestPut(t *testing.T) { storetest.Run(t, Migrations, testPut) }
+
+func testPut(t *testing.T, e *storetest.Env) {
+	r := newRig(t, e)
+	in := Item{Lane: "gh", ID: "x", Source: "direct", Received: time.Now().UTC(), Header: map[string][]string{"A": {"b"}}, Body: []byte{0, 255}, Confirmed: true}
+	for range 2 { // sent again, it is one
+		if err := r.sp.Put(t.Context(), &in); err != nil {
+			t.Fatal(err)
+		}
 	}
-	left, _ := os.ReadDir(dir)
-	if len(left) != 1 || !strings.HasPrefix(left[0].Name(), ".bad-") {
-		t.Errorf("left %v", left)
+	if n := r.sp.Depth(); n != 1 {
+		t.Errorf("%d wait", n)
+	}
+	got, err := (&lane{sp: r.sp, name: "gh"}).read(t.Context(), "x")
+	if err != nil || !reflect.DeepEqual(*got, in) {
+		t.Errorf("read %+v, %v", got, err)
+	}
+	r.sp.SetMax(1)
+	if err := r.sp.Put(t.Context(), &Item{Lane: "gh", ID: "z"}); !errors.Is(err, ErrFull) {
+		t.Errorf("past the limit: %v", err)
+	}
+	if !r.sp.Full() {
+		t.Error("not full")
+	}
+	if id := SafeID("a b/../c~d"); id != "a_b____c_d" {
+		t.Error(id)
+	}
+	if id := SafeID(strings.Repeat("x", 5000)); len(id) != 64 {
+		t.Errorf("%d long", len(id))
 	}
 }
 
-func TestPut(t *testing.T) {
-	r := newRig(t, t.TempDir())
-	if err := r.sp.Put(&Item{Lane: "../x", ID: "a"}); err == nil {
-		t.Error("a lane outside the directory")
-	}
-	r.sp.SetMax(1)
-	r.put("gh", SafeID("a b/../c~d"), "")
-	if err := r.sp.Put(&Item{Lane: "gh", ID: "z"}); !errors.Is(err, ErrFull) {
-		t.Errorf("past the limit: %v", err)
-	}
+// Of two replicas one works, on what either took and in order, and the
+// other goes on when it stops.
+func TestReplicas(t *testing.T) {
+	storetest.Run(t, Migrations, func(t *testing.T, e *storetest.Env) {
+		if e.Engine == store.SQLite {
+			t.Skip("one plugin has the file")
+		}
+		a, b := newRig(t, e), newRig(t, e)
+		ctx, cancel := context.WithCancel(t.Context())
+		none := func(context.Context, *Item) error { return nil }
+		a.work(ctx, none)
+		a.put("gh", "1", "g")
+		a.wait("1")
+		b.work(t.Context(), none)
+		b.put("gh", "2", "g")
+		a.wait("1", "2")
+		cancel()
+		b.put("gh", "3", "g")
+		b.wait("3")
+		b.empty()
+	})
 }

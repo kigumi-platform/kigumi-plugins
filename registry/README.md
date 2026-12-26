@@ -186,10 +186,12 @@ spec:
 
 ## Data
 
-In its data directory, the plugin keeps:
+In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps:
 
-- `spool/`: webhooks waiting to become events. Each is on disk before the registry gets its answer, so a restart loses none. A slow registry doesn't hold up the others, and each repository's pushes stay in order.
-- `events.jsonl` and `events.jsonl.published`: the last day's events, and which of them kigumi has. The rest are published when the plugin starts.
+- **Webhooks waiting to become events.** Each is kept before the registry gets its answer, so a restart loses none. A slow registry doesn't hold up the others, and each repository's pushes stay in order.
+- **The last day's events,** and which of them kigumi has. The rest are published when the plugin starts.
+
+While the database is down, a registry gets `503` for its webhooks. Not every registry sends them again by itself.
 
 See [Backing up the plugins](../guides/backup.md).
 

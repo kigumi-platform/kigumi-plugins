@@ -5,10 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // The exporter hears every event that may leave kigumi (core's
@@ -26,24 +26,27 @@ import (
 // its type. Whether the receiver may have it is decided as it is sent, as
 // the subscription's account, so a permission taken away in between holds.
 //
-// It keeps the hub's version it reached once every event before it was
-// queued (events/resource-version), and watches from there after a
+// One replica hears and sends at a time, holding the lease exporterLease;
+// another goes on where it was when it stops. So it keeps in the store the
+// hub's version it reached once every event before it was queued, and watches from there after a
 // restart. When that is gone, as after core restarted, or events came
 // while the catalog had not listed every subscription, each subscription
 // is sent a resync: its receiver reads again what it keeps.
 
 const (
-	rvFile       = "resource-version"
-	rvFlush      = time.Second
-	resyncGap    = "gap"
-	resyncBulk   = "bulk"
-	resyncStart  = "start"
-	resyncResume = "resume"
+	exporterLease = "events-out"
+	rvName        = "resource-version"
+	knownName     = "subscriptions-listed" // the catalog listed every one once
+	rvFlush       = time.Second
+	resyncGap     = "gap"
+	resyncBulk    = "bulk"
+	resyncStart   = "start"
+	resyncResume  = "resume"
 )
 
 type exporter struct {
-	s   *server
-	dir string
+	s *server
+	q *queues
 
 	// refused is set while core refuses the watch (403): kigumi.yml does
 	// not let the plugin export events.
@@ -51,29 +54,49 @@ type exporter struct {
 	// missed is set when events came before the catalog listed every
 	// subscription: once it has, each one is sent a resync.
 	missed atomic.Bool
+	// resyncing is set while the resyncs for what was missed are queued.
+	resyncing atomic.Bool
 
 	mu        sync.Mutex
-	queues    map[string]*queue // by subscription ref
-	senders   map[string]context.CancelFunc
-	suspended map[string]bool // as last seen
-	known     bool            // the catalog listed every subscription once
+	senders   map[string]*sender // by subscription ref, while this replica sends
 	rv, saved string
 }
 
-func newExporter(s *server, dir string) *exporter {
-	return &exporter{s: s, dir: dir, queues: map[string]*queue{}, senders: map[string]context.CancelFunc{}, suspended: map[string]bool{}}
+// sender sends one subscription's queue.
+type sender struct {
+	kick chan struct{} // something was queued
+	stop context.CancelFunc
+	done chan struct{}
 }
 
-// run watches until ctx ends.
-func (e *exporter) run(ctx context.Context) {
-	for ref := range keptQueues(e.dir) {
-		if _, err := e.queue(ref); err != nil {
-			slog.Error("cannot open an event subscription's queue", "subscription", ref, "err", err)
+func newExporter(s *server, db *store.DB) *exporter {
+	return &exporter{s: s, q: &queues{db}, senders: map[string]*sender{}}
+}
+
+// run hears and sends while this replica is the one to, until ctx ends.
+// changed tells when subscriptions did.
+func (e *exporter) run(ctx context.Context, changed <-chan struct{}) {
+	go e.probing(ctx)
+	e.q.db.Lead(ctx, exporterLease, func(ctx context.Context) { e.lead(ctx, changed) })
+}
+
+// lead hears and sends until ctx ends and every sender has stopped.
+func (e *exporter) lead(ctx context.Context, changed <-chan struct{}) {
+	var start string
+	for { // where to go on from has to be known
+		var err error
+		if start, err = e.q.recall(ctx, rvName); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
-	b, _ := os.ReadFile(filepath.Join(e.dir, queueDir, rvFile))
-	start := strings.TrimSpace(string(b))
+	e.mu.Lock()
 	e.rv, e.saved = start, start
+	e.mu.Unlock()
 	first := start == "" // nothing was heard before: nothing was missed
 	inf := events.NewInformer(e.s.catalog.Core, e.s.coreToken, events.InformerOptions{
 		Name: "exportable", Exportable: true, ResourceVersion: start, Resync: -1,
@@ -88,9 +111,51 @@ func (e *exporter) run(ctx context.Context) {
 		OnEvent:   func(ev events.Received) { e.heard(ev.Context(ctx), ev) },
 		OnVersion: func(rv string) { e.mu.Lock(); e.rv = rv; e.mu.Unlock() },
 	})
-	go e.flush(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { e.flush(ctx) })
+	wg.Go(func() { e.follow(ctx, changed) })
+	if e.q.db.Engine() == store.Postgres {
+		wg.Go(func() { e.look(ctx) })
+	}
 	inf.Run(ctx)
-	e.save()
+	wg.Wait()
+	e.mu.Lock()
+	senders := e.senders
+	e.senders = map[string]*sender{}
+	e.mu.Unlock()
+	for _, x := range senders {
+		x.stop()
+		<-x.done
+	}
+	e.save(context.WithoutCancel(ctx))
+}
+
+// look wakes the senders for what another replica queued: a dead letter
+// tried again.
+func (e *exporter) look(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		refs, _ := e.q.waiting(ctx)
+		for _, ref := range refs {
+			e.wake(ref)
+		}
+	}
+}
+
+func (e *exporter) wake(ref string) {
+	e.mu.Lock()
+	x := e.senders[ref]
+	e.mu.Unlock()
+	if x != nil {
+		select {
+		case x.kick <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // flush keeps the version reached, at most every rvFlush: after a crash
@@ -104,20 +169,27 @@ func (e *exporter) flush(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			e.save()
+			e.save(ctx)
 		}
 	}
 }
 
-func (e *exporter) save() {
+func (e *exporter) save(ctx context.Context) {
+	// What was missed is only known here until its resyncs are queued: with
+	// the version kept from before it, another replica hears it again.
+	if e.missed.Load() || e.resyncing.Load() {
+		return
+	}
 	e.mu.Lock()
 	rv, saved := e.rv, e.saved
 	e.mu.Unlock()
 	if rv == saved || rv == "" {
 		return
 	}
-	if err := writePrivate(filepath.Join(e.dir, queueDir, rvFile), []byte(rv+"\n")); err != nil {
-		slog.Error("cannot keep the events' resource version; a restart hears more again", "err", err)
+	if err := e.q.remember(ctx, rvName, rv); err != nil {
+		if !errors.Is(err, store.ErrUnavailable) && ctx.Err() == nil {
+			slog.Error("cannot keep the events' resource version; a restart hears more again", "err", err)
+		}
 		return
 	}
 	e.mu.Lock()
@@ -155,29 +227,33 @@ func (e *exporter) heard(ctx context.Context, ev events.Received) {
 		if !about {
 			it = item{ID: newID(), At: it.At, Resync: resyncBulk}
 		}
-		e.add(sub.Ref, it)
+		e.add(ctx, sub.Ref, it)
 	}
 }
 
 // add queues it for ref.
-func (e *exporter) add(ref string, it item) {
-	q, err := e.queue(ref)
-	if err == nil {
-		var dropped int
-		dropped, err = q.add(it, e.s.config().eventsMaxQueue())
-		if dropped > 0 {
-			e.s.m.dropped.Add(float64(dropped))
-			e.s.m.resyncs.WithLabelValues("overflow").Inc()
-		}
-	}
+func (e *exporter) add(ctx context.Context, ref string, it item) error {
+	dropped, err := e.q.add(ctx, ref, it, e.s.config().eventsMaxQueue())
 	if err != nil {
 		slog.Error("cannot queue an event; its subscription is sent a resync once it can", "subscription", ref, "err", err)
 		e.missed.Store(true)
-		return
+		return err
 	}
+	e.queued(ref, dropped)
 	if it.Resync != "" {
 		e.s.m.resyncs.WithLabelValues(it.Resync).Inc()
 	}
+	return nil
+}
+
+// queued counts what a full queue dropped for something queued for ref, and
+// has it sent.
+func (e *exporter) queued(ref string, dropped int) {
+	if dropped > 0 {
+		e.s.m.dropped.Add(float64(dropped))
+		e.s.m.resyncs.WithLabelValues("overflow").Inc()
+	}
+	e.wake(ref)
 }
 
 // resyncAll queues a resync for every subscription that is not suspended.
@@ -189,24 +265,9 @@ func (e *exporter) resyncAll(ctx context.Context, why string) {
 	}
 	for _, sub := range subs {
 		if !sub.Suspend {
-			e.add(sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: why})
+			e.add(ctx, sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: why})
 		}
 	}
-}
-
-// queue is ref's queue, opened once.
-func (e *exporter) queue(ref string) (*queue, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if q, ok := e.queues[ref]; ok {
-		return q, nil
-	}
-	q, err := openQueue(e.dir, ref)
-	if err != nil {
-		return nil, err
-	}
-	e.queues[ref] = q
-	return q, nil
 }
 
 // probe asks core whether it lets the plugin export events, as a watch
@@ -222,75 +283,98 @@ func (e *exporter) probe(ctx context.Context) {
 	e.refused.Store(ans.Status == http.StatusForbidden)
 }
 
+// probing probes until ctx ends: every replica answers how subscriptions
+// are.
+func (e *exporter) probing(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		e.probe(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // reconcile follows the subscriptions: a sender for each, a resync for
 // one new or resumed, and a suspended one's queue emptied; the queue of
 // one gone, once the catalog has listed every subscription, removed.
 func (e *exporter) reconcile(ctx context.Context) {
-	e.probe(ctx)
 	subs, complete := e.s.subs.Load(ctx)
-	if complete && e.missed.Swap(false) {
+	// While the store is away nothing is known to have changed: next time.
+	had, err := e.q.known(ctx)
+	if err != nil {
+		return
+	}
+	listed, err := e.q.recall(ctx, knownName)
+	if err != nil {
+		return
+	}
+	if complete && e.missed.Load() {
+		e.resyncing.Store(true)
+		e.missed.Store(false)
 		e.resyncAll(ctx, resyncGap)
+		e.resyncing.Store(false)
 	}
 	live := map[string]bool{}
 	for _, sub := range subs {
 		live[sub.Ref] = true
-		q, err := e.queue(sub.Ref)
+		was, there := had[sub.Ref]
+		seen := there && was >= 0
+		err = nil
+		switch {
+		case sub.Suspend && (!seen || was == 0):
+			err = e.q.clear(ctx, sub.Ref)
+		case !sub.Suspend && seen && was == 1:
+			err = e.add(ctx, sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: resyncResume})
+		case !sub.Suspend && !seen && listed != "":
+			err = e.add(ctx, sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: resyncStart})
+		}
+		if err == nil && (!seen || (was == 1) != sub.Suspend) {
+			err = e.q.seen(ctx, sub.Ref, sub.Suspend)
+		}
 		if err != nil {
-			slog.Error("cannot open an event subscription's queue", "subscription", sub.Ref, "err", err)
-			continue
+			slog.Error("cannot follow an event subscription; trying again", "subscription", sub.Ref, "err", err)
 		}
 		e.mu.Lock()
-		was, seen := e.suspended[sub.Ref]
-		_, sending := e.senders[sub.Ref]
-		e.suspended[sub.Ref] = sub.Suspend
-		known := e.known
+		if e.senders[sub.Ref] == nil {
+			sctx, stop := context.WithCancel(ctx)
+			x := &sender{kick: make(chan struct{}, 1), stop: stop, done: make(chan struct{})}
+			e.senders[sub.Ref] = x
+			go func() { defer close(x.done); e.s.send(sctx, e.q, sub.Ref, x.kick) }()
+		}
 		e.mu.Unlock()
-		switch {
-		case sub.Suspend && (!seen || !was):
-			if err := q.clear(); err != nil {
-				slog.Error("cannot empty a suspended subscription's queue", "subscription", sub.Ref, "err", err)
-			}
-		case !sub.Suspend && seen && was:
-			e.add(sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: resyncResume})
-		case !sub.Suspend && !seen && known:
-			e.add(sub.Ref, item{ID: newID(), At: e.s.now().UTC(), Resync: resyncStart})
-		}
-		if !sending {
-			sctx, cancel := context.WithCancel(ctx)
-			e.mu.Lock()
-			e.senders[sub.Ref] = cancel
-			e.mu.Unlock()
-			go e.s.send(sctx, q)
-		}
 	}
 	if !complete {
 		return
 	}
-	e.mu.Lock()
-	e.known = true
-	var gone []*queue
-	for ref, q := range e.queues {
-		if !live[ref] {
-			if cancel := e.senders[ref]; cancel != nil {
-				cancel()
-			}
-			delete(e.senders, ref)
-			delete(e.queues, ref)
-			delete(e.suspended, ref)
-			gone = append(gone, q)
+	if listed == "" {
+		if err := e.q.remember(ctx, knownName, "true"); err != nil {
+			slog.Error("cannot keep that every event subscription was listed", "err", err)
 		}
 	}
-	e.mu.Unlock()
-	for _, q := range gone {
-		q.close(true)
-		e.s.records.forget(q.ref)
+	for ref := range had {
+		if live[ref] {
+			continue
+		}
+		e.mu.Lock()
+		x := e.senders[ref]
+		delete(e.senders, ref)
+		e.mu.Unlock()
+		if x != nil {
+			x.stop()
+			<-x.done
+		}
+		if err := e.q.forget(ctx, ref); err != nil {
+			slog.Error("cannot remove what is kept of a removed event subscription; trying again", "subscription", ref, "err", err)
+		}
 	}
 }
 
-// reconcileSubscriptions follows the subscriptions at each change the
-// Watcher hears and every few seconds: their senders and queues, their
-// Ready conditions.
-func (s *server) reconcileSubscriptions(ctx context.Context, w *catalog.Watcher) {
+// watchSubscriptions tells of each change to what subscriptions are made of.
+func (s *server) watchSubscriptions(w *catalog.Watcher) <-chan struct{} {
 	kick := make(chan struct{}, 1)
 	w.On([]string{subscriptionKind, webhookKind, "serviceaccount"}, func(catalog.Change) {
 		select {
@@ -298,15 +382,20 @@ func (s *server) reconcileSubscriptions(ctx context.Context, w *catalog.Watcher)
 		default:
 		}
 	})
+	return kick
+}
+
+// follow reconciles at each change and every few seconds.
+func (e *exporter) follow(ctx context.Context, changed <-chan struct{}) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
-		s.exporter.reconcile(ctx)
+		e.reconcile(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-kick:
-			s.subs.Forget()
+		case <-changed:
+			e.s.subs.Forget()
 		case <-t.C:
 		}
 	}
@@ -317,21 +406,10 @@ func (e *exporter) depth() (int, time.Duration) {
 	if e == nil {
 		return 0, 0
 	}
-	e.mu.Lock()
-	qs := make([]*queue, 0, len(e.queues))
-	for _, q := range e.queues {
-		qs = append(qs, q)
-	}
-	e.mu.Unlock()
-	n, oldest := 0, time.Time{}
-	for _, q := range qs {
-		d, at := q.depth()
-		n += d
-		if d > 0 && (oldest.IsZero() || at.Before(oldest)) {
-			oldest = at
-		}
-	}
-	if oldest.IsZero() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	n, oldest, err := e.q.depth(ctx, "")
+	if err != nil || oldest.IsZero() {
 		return n, 0
 	}
 	return n, e.s.now().Sub(oldest)

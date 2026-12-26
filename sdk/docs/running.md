@@ -64,7 +64,18 @@ err = db.Tx(ctx, func(tx *store.Tx) error {
 - **`ErrUnavailable`** is a database that is away. Answer `503` with the code `store_unavailable`.
 - **`SetCondition`** shows `StoreReady` to administrators. Give it a lower severity if the plugin works without its records.
 - **`Tx`** can run your function again after a conflict, so change nothing else in it.
+- **`Text`** cleans text from outside. PostgreSQL refuses some characters SQLite takes.
 - **`storetest.Run`** runs a test on both databases. PostgreSQL needs `KIGUMI_TEST_POSTGRES_URL`.
+
+### Work for one replica
+
+With PostgreSQL, several copies of a plugin can share its records. Some work must happen once, or in order. `Lead` runs it on one of them:
+
+```go
+go db.Lead(ctx, "send-reminders", func(ctx context.Context) { sendReminders(ctx) })
+```
+
+When that copy stops, another starts the work. After a crash this takes up to 30 seconds. The function's context ends when the copy loses its turn, so return soon after. What it was doing then can happen twice.
 
 ### SQL for both
 

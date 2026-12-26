@@ -20,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const testToken = "test-token"
@@ -90,13 +91,21 @@ type rig struct {
 	asked      int // how often the catalog was asked
 }
 
-func newRig(t *testing.T) *rig {
+func testDB(t *testing.T, dir string) *store.DB {
 	t.Helper()
-	g := &rig{t: t, dir: t.TempDir(), hook: newEndpoint(t), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
-	s, err := newServer(testToken, g.dir)
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	g := &rig{t: t, dir: t.TempDir(), hook: newEndpoint(t), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	db := testDB(t, g.dir)
+	s := newServer(testToken, db)
 	s.now = func() time.Time { return g.now }
 	g.s = s
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -292,12 +301,9 @@ func TestDeliver(t *testing.T) {
 		t.Fatalf("again: %d %s, %d requests", rec.Code, rec.Body, g.hook.count())
 	}
 	// Remembered across restarts.
-	s, err := newServer(testToken, g.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := s.sent.get("d1"); !ok {
-		t.Error("forgot d1")
+	g.s.db.Close()
+	if at, _, err := (&sentLog{testDB(t, g.dir)}).begin(t.Context(), "d1", g.now); err != nil || at.IsZero() {
+		t.Errorf("forgot d1: %v", err)
 	}
 	if served(t, `notify_channel_deliveries_total{result="sent"}`) != sent+1 || served(t, `notify_channel_deliveries_total{result="duplicate"}`) != dup+1 {
 		t.Error("not counted as sent once, then a duplicate")
@@ -348,7 +354,7 @@ func TestAnswers(t *testing.T) {
 			t.Error("followed a redirect")
 		}
 	}
-	if _, ok := g.s.sent.get("d-busy"); ok {
+	if at, busy, err := g.s.sent.begin(t.Context(), "d-busy", g.now); err != nil || busy || !at.IsZero() {
 		t.Error("remembered one not sent")
 	}
 }
@@ -474,7 +480,7 @@ func TestCatalogRestart(t *testing.T) {
 }
 
 func TestNotConfigured(t *testing.T) {
-	s, _ := newServer(testToken, t.TempDir())
+	s := newServer(testToken, testDB(t, t.TempDir()))
 	g := &rig{t: t, s: s}
 	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("%d %s", rec.Code, rec.Body)

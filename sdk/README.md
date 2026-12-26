@@ -62,8 +62,8 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 |---|---|
 | [`events`](docs/events.md#events) | Publishes events, and watches others'. |
 | [`controller`](docs/events.md#controller) | Handles each changed thing by its key, and tries again when that fails. |
-| [`eventlog`](docs/events.md#eventlog) | Keeps events on disk until core has them. |
-| [`spool`](docs/events.md#spool) | Keeps webhooks on disk until you have handled them. |
+| [`eventlog`](docs/events.md#eventlog) | Keeps events in your store until core has them. |
+| [`spool`](docs/events.md#spool) | Keeps webhooks in your store until you have handled them. |
 
 **[Provide a capability or a page](docs/providing.md)**
 

@@ -23,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -30,6 +31,7 @@ const usage = `usage:
   notify-webhook [--listen ADDR] [--data-dir DIR]   run the plugin server
   notify-webhook --manifest                         print the manifest as JSON (for kigumi validate)
   notify-webhook --probe                            exit 0 if the plugin serving on its address is ready (container health checks)
+  notify-webhook db status|migrate|check            look at or change its database (kigumi db runs it)
   notify-webhook -h                                 show this help
 
 Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (to read Webhook entities from
@@ -43,6 +45,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("notify-webhook", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -86,27 +91,31 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "notify-webhook: %v\n", err)
+		return 2
+	}
+	records.DataDir = *dataDir
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
 		fmt.Fprintf(stderr, "notify-webhook: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig, core, baseURL string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
-	case dataDir == "":
-		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass --data-dir")
 	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
-	s, err := newServer(token, dataDir)
+	records.Migrations = migrations
+	db, err := store.Open(context.Background(), records)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(token, db)
 	if name != "" {
 		s.name = name
 	}
@@ -128,6 +137,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	var sending chan struct{} // closed once events out have stopped
 	if s.catalog.Core != "" {
 		// An outgoing webhook that changed is read again at once, not after hooksTTL.
 		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
@@ -143,10 +153,11 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 		s.assume = serviceaccount.NewAssumer(s.catalog.Core, token, nil)
 		s.audit = audit.New(s.catalog.Core, token)
 		go s.audit.Run(ctx)
-		s.exporter = newExporter(s, dataDir)
+		s.exporter = newExporter(s, db)
 		w.On(nil, func(catalog.Change) { s.allow.forget() }) // policies, or what they are about, may have changed
-		go s.exporter.run(ctx)
-		go s.reconcileSubscriptions(ctx, w)
+		changed := s.watchSubscriptions(w)
+		sending = make(chan struct{})
+		go func() { defer close(sending); s.exporter.run(ctx, changed) }()
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
@@ -157,7 +168,16 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return hs.Shutdown(shutdown)
+	err = hs.Shutdown(shutdown)
+	if sending != nil {
+		// What is being sent is recorded, and another replica goes on at once.
+		select {
+		case <-sending:
+		case <-shutdown.Done():
+			slog.Warn("stopping before an event was sent; it is sent at the next start")
+		}
+	}
+	return err
 }
 
 // applyStartupConfig applies KIGUMI_CONFIG. Core starts managed plugins with

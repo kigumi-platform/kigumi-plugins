@@ -198,7 +198,9 @@ These don't reach the endpoint at all:
 | More than `sendsPerMinute` for one webhook | Tried again. |
 | The plugin has no config yet, or the catalog is still starting | Tried again. |
 
-[Retries](../notifications/docs/administration.md#retries) explains how often. A retry after a lost answer isn't sent twice: the plugin remembers what it sent for a week, in `sent.json` in its data directory (mode 0600).
+[Retries](../notifications/docs/administration.md#retries) explains how often. A retry after a lost answer isn't sent twice: the plugin remembers what it sent for a week, in its [database](../../kigumi/docs/configuration/database.md).
+
+While the database is down, the plugin sends nothing and notifications wait.
 
 The webhook's page in the catalog shows two conditions:
 

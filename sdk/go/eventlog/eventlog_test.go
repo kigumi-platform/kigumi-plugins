@@ -8,30 +8,41 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
-// testLog opens the event log at path as at *now.
-func testLog(t *testing.T, path string, now *time.Time) *Log {
+// testLog opens the event log of e as at *now.
+func testLog(t *testing.T, e *storetest.Env, now *time.Time) *Log {
 	t.Helper()
-	l, err := Open(path, 24*time.Hour, func() time.Time { return *now })
+	db, err := store.Open(context.Background(), e.Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return l
+	t.Cleanup(func() { db.Close() })
+	return New(db, 24*time.Hour, func() time.Time { return *now })
+}
+
+func (l *Log) held(t *testing.T) []Event {
+	t.Helper()
+	evs, err := l.read(t.Context(), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
 }
 
 func add(t *testing.T, l *Log, now time.Time, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
-		if _, err := l.Append([]Event{{ID: id, Key: id, By: "a", Time: now, Data: json.RawMessage(`{}`)}}, Limits{}); err != nil {
+		if _, err := l.Append(t.Context(), []Event{{ID: id, Key: id, By: "a", Time: now, Data: json.RawMessage(`{}`)}}, Limits{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,68 +64,48 @@ func ids(evs []Event) string {
 	return strings.Join(out, ",")
 }
 
-// A line only half written, as when the machine stopped, costs neither the
-// events before it nor the next one taken.
-func TestHalfWrittenLine(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	add(t, testLog(t, path, &now), now, "a")
-	whole, _ := os.ReadFile(path)
-	if err := os.WriteFile(path, append(whole, []byte(`{"seq":2,"key":"half`)...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	l := testLog(t, path, &now)
-	add(t, l, now, "b")
-	// The same while running, after a write that failed part way.
-	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"seq":3`)
-	f.Close()
-	add(t, l, now, "c")
-	if got := ids(testLog(t, path, &now).events); got != "a,b,c" {
-		t.Errorf("kept %s", got)
-	}
-}
-
 // What is dropped stays gone after a restart, and numbers aren't given
 // twice, so a reader's old cursor is told so rather than skipping events.
-func TestGoneAfterRestart(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
+func TestGoneAfterRestart(t *testing.T) { storetest.Run(t, Migrations, testGoneAfterRestart) }
+
+func testGoneAfterRestart(t *testing.T, e *storetest.Env) {
+	now := time.Now().UTC()
+	l := testLog(t, e, &now)
 	add(t, l, now, "a", "b")
 	now = now.Add(20 * time.Hour)
 	add(t, l, now, "c")
-	if err := l.markPublished(3); err != nil {
+	if err := l.markPublished(t.Context(), 3); err != nil {
 		t.Fatal(err)
 	}
 	for _, after := range []time.Duration{10 * time.Hour, 48 * time.Hour} { // c is kept, then nothing is
 		now = now.Add(after)
-		l = testLog(t, path, &now)
-		if _, _, err := l.List("1", 10, all); !errors.Is(err, ErrGone) {
+		if _, _, err := l.List(t.Context(), "1", 10, all); !errors.Is(err, ErrGone) {
 			t.Errorf("after %s, a cursor before what is gone: %v", after, err)
 		}
-		if _, next, err := l.List("3", 10, all); err != nil || next != "3" {
+		if _, next, err := l.List(t.Context(), "3", 10, all); err != nil || next != "3" {
 			t.Errorf("after %s, a reader that has all: %s %v", after, next, err)
 		}
 	}
-	if err := l.rewrite(); err != nil {
-		t.Fatal(err)
-	}
-	l = testLog(t, path, &now)
 	add(t, l, now, "d")
-	if evs, next, err := testLog(t, path, &now).List("3", 10, all); err != nil || ids(evs) != "d" || next != "4" {
+	if evs, next, err := l.List(t.Context(), "3", 10, all); err != nil || ids(evs) != "d" || next != "4" {
 		t.Errorf("after an empty log: %s %s %v", ids(evs), next, err)
 	}
 }
 
 // A sender's events, and all together, have a limit; one's doesn't take
 // another's room.
-func TestRoom(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
+func TestRoom(t *testing.T) { storetest.Run(t, Migrations, testRoom) }
+
+func testRoom(t *testing.T, e *storetest.Env) {
+	now := time.Now().UTC()
+	l := testLog(t, e, &now)
 	const max = 80 << 10
+	seq := 0
 	send := func(by string, n int) error {
 		var err error
 		for i := 0; i < n && err == nil; i++ {
-			_, err = l.Append([]Event{{ID: "x", Key: fmt.Sprint(by, l.seq), By: by, Time: now, Data: json.RawMessage(`"` + strings.Repeat("x", 9<<10) + `"`)}}, Limits{Bytes: max, Each: max / 4})
+			seq++
+			_, err = l.Append(t.Context(), []Event{{ID: "x", Key: fmt.Sprint(by, seq), By: by, Time: now, Data: json.RawMessage(`"` + strings.Repeat("x", 9<<10) + `"`)}}, Limits{Bytes: max, Each: max / 4})
 		}
 		return err
 	}
@@ -129,42 +120,34 @@ func TestRoom(t *testing.T) {
 	if err := send("e", 1); !errors.Is(err, ErrFull) {
 		t.Errorf("e: %v", err)
 	}
-	// A day later there is room again, and the file shrinks.
-	if err := l.markPublished(l.seq); err != nil {
+	// A day later there is room again.
+	st, _ := l.state(t.Context())
+	if err := l.markPublished(t.Context(), uint64(st.seq)); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(25 * time.Hour)
-	if err := send("a", 1); err != nil || l.bytes > 20<<10 || len(l.keys) != 1 {
-		t.Errorf("a day later: %v, %d bytes, %d keys", err, l.bytes, len(l.keys))
-	}
-	big := `{"seq":1}` + "\n"
-	l.size = 4 << 20 // as if much of the file were dropped events
-	if err := os.WriteFile(path, []byte(strings.Repeat(big, (4<<20)/len(big)+1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := send("a", 1); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := os.Stat(path); st.Size() > 40<<10 || st.Size() != l.size {
-		t.Errorf("the file has %d bytes, %d known", st.Size(), l.size)
+	if err := send("a", 1); err != nil || l.Bytes() > 20<<10 || len(l.held(t)) != 1 {
+		t.Errorf("a day later: %v, %d bytes, %d events", err, l.Bytes(), len(l.held(t)))
 	}
 }
 
 // A page ends at about its size, and looks at so many events, whoever's.
-func TestPages(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
+func TestPages(t *testing.T) { storetest.Run(t, Migrations, testPages) }
+
+func testPages(t *testing.T, e *storetest.Env) {
+	now := time.Now().UTC()
+	l := testLog(t, e, &now)
 	big := json.RawMessage(`"` + strings.Repeat("x", 15<<10) + `"`)
 	var evs []Event
 	for i := range 200 {
 		evs = append(evs, Event{ID: fmt.Sprint(i), Key: fmt.Sprint(i), Time: now, Data: big})
 	}
-	if _, err := l.Append(evs, Limits{}); err != nil {
+	if _, err := l.Append(t.Context(), evs, Limits{}); err != nil {
 		t.Fatal(err)
 	}
 	got, cursor, asked := 0, "", 0
 	for {
-		page, next, err := l.List(cursor, 500, func(evs []Event) ([]bool, error) { asked++; return all(evs) })
+		page, next, err := l.List(t.Context(), cursor, 500, func(evs []Event) ([]bool, error) { asked++; return all(evs) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +168,7 @@ func TestPages(t *testing.T) {
 	}
 	// Nothing for the caller: checked in chunks, whatever the limit.
 	asked = 0
-	page, next, err := l.List("", 1, func(evs []Event) ([]bool, error) { asked++; return make([]bool, len(evs)), nil })
+	page, next, err := l.List(t.Context(), "", 1, func(evs []Event) ([]bool, error) { asked++; return make([]bool, len(evs)), nil })
 	if err != nil || len(page) != 0 || next != "200" || asked != 2 {
 		t.Errorf("%d events, cursor %s, asked %d times, %v", len(page), next, asked, err)
 	}
@@ -193,12 +176,14 @@ func TestPages(t *testing.T) {
 
 // Room for trusted senders is made by dropping the oldest events early,
 // never one core hasn't taken.
-func TestDropOldest(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
-	l := testLog(t, path, &now)
+func TestDropOldest(t *testing.T) { storetest.Run(t, Migrations, testDropOldest) }
+
+func testDropOldest(t *testing.T, e *storetest.Env) {
+	now := time.Now().UTC()
+	l := testLog(t, e, &now)
 	max := Limits{Bytes: 3 * (overhead + 2), DropOldest: true}
 	send := func(id string) error {
-		_, err := l.Append([]Event{{ID: id, Key: id, Origin: "o", Time: now, Data: json.RawMessage(`{}`)}}, max)
+		_, err := l.Append(t.Context(), []Event{{ID: id, Key: id, Origin: "o", Time: now, Data: json.RawMessage(`{}`)}}, max)
 		return err
 	}
 	for _, id := range []string{"a", "b", "c"} {
@@ -209,18 +194,25 @@ func TestDropOldest(t *testing.T) {
 	if err := send("d"); !errors.Is(err, ErrFull) {
 		t.Fatalf("dropped one that isn't published: %v", err)
 	}
-	l.markPublished(2)
-	if err := send("d"); err != nil || l.HasKey("a") || !l.HasKey("b") || !l.HasOrigin("o") {
-		t.Errorf("%v, keys %v", err, l.keys)
+	l.markPublished(t.Context(), 2)
+	if err := send("d"); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, err := l.List("0", 10, nil); !errors.Is(err, ErrGone) {
+	a, _ := l.HasKey(t.Context(), "a")
+	b, _ := l.HasKey(t.Context(), "b")
+	if o, err := l.HasOrigin(t.Context(), "o"); a || !b || !o || err != nil {
+		t.Errorf("a %v, b %v, origin %v, %v", a, b, o, err)
+	}
+	if _, _, err := l.List(t.Context(), "0", 10, nil); !errors.Is(err, ErrGone) {
 		t.Errorf("a reader that far behind: %v", err)
 	}
 }
 
 // What core hasn't taken is published after a restart, in order, large
 // data shortened and one wrong event left out.
-func TestPublish(t *testing.T) {
+func TestPublish(t *testing.T) { storetest.Run(t, Migrations, testPublish) }
+
+func testPublish(t *testing.T, e *storetest.Env) {
 	var mu sync.Mutex
 	var got []string
 	down := true
@@ -251,9 +243,9 @@ func TestPublish(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer core.Close()
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now().UTC()
+	now := time.Now().UTC()
+	l := testLog(t, e, &now)
 	run := func() (skipped []string) {
-		l := testLog(t, path, &now)
 		ctx, cancel := context.WithCancel(context.Background())
 		ended := make(chan struct{})
 		var smu sync.Mutex
@@ -277,9 +269,8 @@ func TestPublish(t *testing.T) {
 		}
 		return skipped
 	}
-	l := testLog(t, path, &now)
 	add(t, l, now, "a", "bad", "b")
-	if _, err := l.Append([]Event{{ID: "large", Time: now, Data: json.RawMessage(`"` + strings.Repeat("x", MaxData) + `"`)}}, Limits{}); err != nil {
+	if _, err := l.Append(t.Context(), []Event{{ID: "large", Time: now, Data: json.RawMessage(`"` + strings.Repeat("x", MaxData) + `"`)}}, Limits{}); err != nil {
 		t.Fatal(err)
 	}
 	run() // core away; then the plugin stops
@@ -298,32 +289,100 @@ func TestPublish(t *testing.T) {
 // Events core hasn't taken outlive the day the log keeps, as when the
 // plugin was stopped for longer with some still to publish.
 func TestUnpublishedKept(t *testing.T) {
-	path, now := filepath.Join(t.TempDir(), "events.jsonl"), time.Now()
-	clock := func() time.Time { return now }
-	open := func() *Log {
-		t.Helper()
-		l, err := Open(path, 24*time.Hour, clock)
-		if err != nil {
+	storetest.Run(t, Migrations, func(t *testing.T, e *storetest.Env) {
+		now := time.Now()
+		l := testLog(t, e, &now)
+		add(t, l, now, "a", "b")
+		if err := l.markPublished(t.Context(), 1); err != nil {
 			t.Fatal(err)
 		}
-		return l
-	}
-	l := open()
-	if _, err := l.Append([]Event{{ID: "a", Key: "a", Time: now}, {ID: "b", Key: "b", Time: now}}, Limits{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.markPublished(1); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(3 * 24 * time.Hour)
-	l = open()
-	if evs := l.unpublished(10, 1<<20); len(l.events) != 1 || len(evs) != 1 || evs[0].ID != "b" {
-		t.Fatalf("kept %+v, to publish %+v", l.events, evs)
-	}
-	if err := l.markPublished(2); err != nil {
-		t.Fatal(err)
-	}
-	if l = open(); len(l.events) != 0 {
-		t.Errorf("published and old, still kept: %+v", l.events)
-	}
+		now = now.Add(3 * 24 * time.Hour)
+		if _, err := l.Append(t.Context(), nil, Limits{}); err != nil {
+			t.Fatal(err)
+		}
+		if evs, err := l.unpublished(t.Context(), 10, 1<<20); err != nil || ids(l.held(t)) != "b" || ids(evs) != "b" {
+			t.Fatalf("kept %s, to publish %s, %v", ids(l.held(t)), ids(evs), err)
+		}
+		if err := l.markPublished(t.Context(), 2); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Append(t.Context(), nil, Limits{}); err != nil {
+			t.Fatal(err)
+		}
+		if evs := l.held(t); len(evs) != 0 {
+			t.Errorf("published and old, still kept: %s", ids(evs))
+		}
+	})
+}
+
+// Writers on several replicas give each event one number, take one sent to
+// two of them once, and a reader that follows misses none.
+func TestReplicas(t *testing.T) {
+	storetest.Run(t, Migrations, func(t *testing.T, e *storetest.Env) {
+		now := time.Now().UTC()
+		logs := []*Log{testLog(t, e, &now)}
+		if e.Engine == store.Postgres {
+			logs = append(logs, testLog(t, e, &now), testLog(t, e, &now))
+		} else {
+			logs = append(logs, logs[0], logs[0])
+		}
+		const each = 40
+		var wg sync.WaitGroup
+		var took atomic.Int32
+		for _, l := range logs {
+			wg.Go(func() {
+				for i := range each {
+					ok, err := l.Append(t.Context(), []Event{{ID: "x", Key: fmt.Sprint("same", i), By: "a", Time: now, Data: json.RawMessage(`{}`)}, {ID: "y", Time: now, Data: json.RawMessage(`{}`)}}, Limits{})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if ok[0] {
+						took.Add(1)
+					}
+				}
+			})
+		}
+		written := make(chan struct{})
+		go func() { wg.Wait(); close(written) }()
+		cursor, last, n := "", uint64(0), 0
+		for end := false; ; {
+			evs, next, err := logs[0].List(t.Context(), cursor, 7, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range evs {
+				if e.Seq != last+1 {
+					t.Fatalf("%d after %d", e.Seq, last)
+				}
+				last, n = e.Seq, n+1
+			}
+			if next == cursor && end {
+				break
+			}
+			cursor = next
+			select {
+			case <-written:
+				end = true
+			default:
+			}
+		}
+		if took.Load() != each || n != 4*each {
+			t.Errorf("%d of the same taken, %d read, want %d and %d", took.Load(), n, each, 4*each)
+		}
+	})
+}
+
+// Text PostgreSQL refuses is kept without it, not failed for ever.
+func TestOddText(t *testing.T) {
+	storetest.Run(t, Migrations, func(t *testing.T, e *storetest.Env) {
+		now := time.Now()
+		l := testLog(t, e, &now)
+		if _, err := l.Append(t.Context(), []Event{{ID: "a", Key: "k\x00\xff", Subject: "s\x00", Time: now, Data: json.RawMessage("{\"a\":\"\xff\"}")}}, Limits{}); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := l.HasKey(t.Context(), "k\x00\xff"); !ok || err != nil {
+			t.Errorf("its key: %v %v", ok, err)
+		}
+	})
 }

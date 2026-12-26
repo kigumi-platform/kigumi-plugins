@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +32,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/spool"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -168,6 +168,7 @@ type server struct {
 
 	spool   *spool.Spool
 	log     *eventlog.Log
+	db      *store.DB
 	refused *refusals
 	answers answers
 
@@ -186,21 +187,19 @@ type server struct {
 	cfg *config // nil until configured
 }
 
-func newServer(token, core, dataDir string) (*server, error) {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now}
+// migrations are the schema of what the plugin keeps.
+var migrations = store.Join(spool.Migrations, eventlog.Migrations)
+
+func newServer(token, core string, db *store.DB) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, db: db}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
 	s.authz = &authz.Client{Core: core, Token: token, Required: true}
 	s.events = events.NewPublisher(core, token)
 	s.audit = audit.New(core, token)
 	s.refused = &refusals{counts: map[refusalKey]int{}}
-	var err error
-	if s.spool, err = spool.Open(filepath.Join(dataDir, "spool"), defaultSpoolMax); err != nil {
-		return nil, err
-	}
-	if s.log, err = eventlog.Open(filepath.Join(dataDir, "events.jsonl"), keepFor, func() time.Time { return s.now() }); err != nil {
-		return nil, err
-	}
+	s.spool = spool.New(db, defaultSpoolMax)
+	s.log = eventlog.New(db, keepFor, func() time.Time { return s.now() })
 	s.api = http.NewServeMux()
 	s.initMetrics()
 	s.api.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
@@ -219,7 +218,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.health.ReadyWhen(health.Configured, "Spool")
 	s.health.Set("Spool", true, "Taking", "")
 	s.health.Set("Publishing", true, "UpToDate", "")
-	return s, nil
+	return s
 }
 
 func (s *server) initMetrics() {
@@ -291,6 +290,12 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
+	if s.spool.Full() {
+		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
+	} else {
+		s.health.Set("Spool", true, "Taking", "")
+	}
 	s.health.Write(w)
 }
 
@@ -413,7 +418,12 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, reg *registry, sou
 		writeError(w, http.StatusBadRequest, "bad_request", "the body is not the registry's webhook: "+err.Error())
 		return
 	}
-	if s.spool.Has(reg.ID, spool.SafeID(id)) || s.log.HasOrigin(originOf(reg.ID, spool.SafeID(id))) {
+	dup, err := s.heard(r.Context(), reg.ID, spool.SafeID(id))
+	if err != nil {
+		s.cannotTake(w, r, reg, source, err)
+		return
+	}
+	if dup {
 		s.m.webhooks.WithLabelValues(reg.ID, source, "duplicate").Inc()
 		if source == "forwarded" {
 			s.recordForward(r, reg, audit.Success, "", map[string]any{"duplicate": true})
@@ -427,14 +437,8 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, reg *registry, sou
 			d.Header[k] = v
 		}
 	}
-	if err := s.spool.Put(d); err != nil {
-		if !errors.Is(err, spool.ErrFull) {
-			slog.ErrorContext(r.Context(), "cannot keep a webhook", "registry", reg.ID, "err", err)
-		}
-		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
-		s.m.webhooks.WithLabelValues(reg.ID, source, "unavailable").Inc()
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "registry cannot take more webhooks now; try again")
+	if err := s.spool.Put(r.Context(), d); err != nil {
+		s.cannotTake(w, r, reg, source, err)
 		return
 	}
 	s.m.webhooks.WithLabelValues(reg.ID, source, "accepted").Inc()
@@ -442,6 +446,25 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, reg *registry, sou
 		s.recordForward(r, reg, audit.Success, "", map[string]any{"event": d.ID})
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"received": id})
+}
+
+// heard reports whether the delivery id waits or made an event before.
+func (s *server) heard(ctx context.Context, from, id string) (bool, error) {
+	if waits, err := s.spool.Has(ctx, from, id); waits || err != nil {
+		return waits, err
+	}
+	return s.log.HasOrigin(ctx, originOf(from, id))
+}
+
+// cannotTake answers a webhook that cannot be kept now, for its sender to
+// try again.
+func (s *server) cannotTake(w http.ResponseWriter, r *http.Request, reg *registry, source string, err error) {
+	if !errors.Is(err, spool.ErrFull) {
+		slog.ErrorContext(r.Context(), "cannot keep a webhook", "registry", reg.ID, "err", err)
+	}
+	s.m.webhooks.WithLabelValues(reg.ID, source, "unavailable").Inc()
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "registry cannot take more webhooks now; try again")
 }
 
 // ---- events ----
@@ -470,13 +493,18 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you need registry.event.read to read image pushes")
 		return
 	}
-	evs, next, err := s.log.List(r.URL.Query().Get("cursor"), limit, nil)
+	evs, next, err := s.log.List(r.Context(), r.URL.Query().Get("cursor"), limit, nil)
 	switch {
 	case errors.Is(err, eventlog.ErrGone):
 		writeError(w, http.StatusGone, "gone", "the cursor is older than the day of events kept")
 		return
-	case err != nil:
+	case errors.Is(err, eventlog.ErrBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot read the events kept", "err", err)
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the events kept can't be read right now; try again")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
@@ -496,7 +524,7 @@ func (s *server) run(ctx context.Context) {
 // publishes those.
 func (s *server) work(ctx context.Context) {
 	s.bg.Go(func() {
-		s.spool.Work(ctx, s.repositoryOf, s.process, func() { s.health.Set("Spool", true, "Taking", "") })
+		s.spool.Work(ctx, s.repositoryOf, s.process)
 	})
 	s.log.Publish(ctx, s.events, eventlog.PublishOptions{
 		State: func(waits error) {
@@ -573,7 +601,10 @@ func (s *server) keep(ctx context.Context, c *config, d *spool.Item, p *pushed, 
 		stamp = cmpOr(p.stamp, p.DeliveryID)
 	}
 	key := strings.Join([]string{"push", p.Registry, p.path, p.Tag, stamp}, ":")
-	if s.log.HasKey(key) {
+	switch dup, err := s.log.HasKey(ctx, key); {
+	case err != nil:
+		return err
+	case dup:
 		drop("duplicate")
 		return nil
 	}
@@ -617,7 +648,7 @@ func (s *server) keep(ctx context.Context, c *config, d *spool.Item, p *pushed, 
 	}
 	// Kept, it is published, also after a restart; not kept, the delivery
 	// is tried again.
-	taken, err := s.log.Append([]eventlog.Event{{ID: p.DeliveryID, Type: typePush, Time: s.now().UTC(), Subject: lookup.Identity, Data: data,
+	taken, err := s.log.Append(ctx, []eventlog.Event{{ID: p.DeliveryID, Type: typePush, Time: s.now().UTC(), Subject: lookup.Identity, Data: data,
 		Key: key, Origin: originOf(d.Lane, d.ID), By: p.Registry}}, eventlog.Limits{Bytes: c.MaxKeptBytes, DropOldest: true})
 	if err != nil {
 		return err
@@ -695,6 +726,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"title":       "Artifact registries",
 		"description": "Takes artifact registries' webhooks, straight or from a forwarder such as Argo Events, and publishes the images pushed for Workflows' image triggers",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"provides":    []string{"registry.v1", entityUICapability},
 		"mount":       defaultPrefix,

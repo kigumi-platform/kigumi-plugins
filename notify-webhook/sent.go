@@ -1,119 +1,57 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"sync"
+	"context"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	sentFileName = "sent.json"
 	// keepSent is how long a sent delivery is remembered: longer than the
 	// hub keeps trying one.
 	keepSent = 7 * 24 * time.Hour
-	maxSent  = 100000
+	// sendingFor is how long one being sent is another replica's to finish:
+	// longer than a send takes.
+	sendingFor = 2 * time.Minute
 )
 
-// sentLog remembers which deliveries were sent, in sent.json in the data
-// directory, so a try whose answer was lost does not send again; and
-// which are being sent now.
-type sentLog struct {
-	path string
+// sentLog remembers which deliveries were sent, so a try whose answer was
+// lost does not send again, and which are being sent now, by any replica.
+type sentLog struct{ db *store.DB }
 
-	mu     sync.Mutex
-	m      map[string]time.Time
-	flight map[string]bool
-}
-
-func openSent(dir string) (*sentLog, error) {
-	l := &sentLog{path: filepath.Join(dir, sentFileName), m: map[string]time.Time{}, flight: map[string]bool{}}
-	b, err := os.ReadFile(l.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return l, nil
-	case err != nil:
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &l.m); err != nil {
-		return nil, fmt.Errorf("%s: %v", l.path, err)
-	}
-	return l, nil
-}
-
-func (l *sentLog) get(id string) (time.Time, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	at, ok := l.m[id]
-	return at, ok
-}
-
-// begin marks id as being sent; false when it already is.
-func (l *sentLog) begin(id string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.flight[id] {
-		return false
-	}
-	l.flight[id] = true
-	return true
-}
-
-func (l *sentLog) done(id string) {
-	l.mu.Lock()
-	delete(l.flight, id)
-	l.mu.Unlock()
-}
-
-// add remembers id as sent at, forgetting what is older than keepSent,
-// and the oldest past maxSent.
-func (l *sentLog) add(id string, at time.Time) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.m[id] = at
-	var oldest string
-	for k, t := range l.m {
-		if at.Sub(t) > keepSent {
-			delete(l.m, k)
-		} else if oldest == "" || t.Before(l.m[oldest]) {
-			oldest = k
+// begin marks id as being sent. It answers when it was sent before, or
+// that it is being sent now.
+func (l *sentLog) begin(ctx context.Context, id string, now time.Time) (at time.Time, busy bool, err error) {
+	id = store.Text(id)
+	err = l.db.Tx(ctx, func(tx *store.Tx) error {
+		at, busy = time.Time{}, false
+		n, err := tx.Exec(`INSERT INTO sent (id, at, until) VALUES (?, 0, ?) ON CONFLICT (id) DO UPDATE SET until = excluded.until WHERE sent.at = 0 AND sent.until < ?`,
+			id, store.Nanos(now.Add(sendingFor)), store.Nanos(now))
+		if err != nil || n == 1 {
+			return err
 		}
-	}
-	if len(l.m) > maxSent {
-		delete(l.m, oldest)
-	}
-	b, err := json.Marshal(l.m)
-	if err != nil {
-		return err
-	}
-	return writePrivate(l.path, b)
+		var sent int64
+		if err := tx.Row(`SELECT at FROM sent WHERE id = ?`, []any{id}, &sent); err != nil {
+			return err
+		}
+		at, busy = store.Time(sent), sent == 0
+		return nil
+	})
+	return at, busy, err
 }
 
-// writePrivate replaces path with b, readable by the plugin's user only,
-// so a crash leaves the old file or the new one, never half of one.
-func writePrivate(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
+// failed lets id be tried again.
+func (l *sentLog) failed(ctx context.Context, id string) error {
+	_, err := l.db.Exec(ctx, `DELETE FROM sent WHERE id = ? AND at = 0`, store.Text(id))
+	return err
+}
+
+// add remembers id as sent at, forgetting what is older than keepSent.
+func (l *sentLog) add(ctx context.Context, id string, at time.Time) error {
+	if _, err := l.db.Exec(ctx, `UPDATE sent SET at = ? WHERE id = ?`, store.Nanos(at), store.Text(id)); err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	_, err := l.db.Exec(ctx, `DELETE FROM sent WHERE at > 0 AND at < ?`, store.Nanos(at.Add(-keepSent)))
+	return err
 }

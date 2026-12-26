@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +31,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -125,6 +126,7 @@ type server struct {
 	verify func(ctx context.Context, token string) (identity.Identity, error)
 
 	log    *eventlog.Log
+	db     *store.DB
 	wake   chan struct{}
 	limits *limiter
 
@@ -152,8 +154,15 @@ type server struct {
 	cfg *config // nil until configured
 }
 
-func newServer(token, core, dataDir string) (*server, error) {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, wake: make(chan struct{}, 1)}
+// The schema of what the plugin keeps.
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), eventlog.Migrations)
+
+func newServer(token, core string, db *store.DB) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, db: db, wake: make(chan struct{}, 1)}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
 	s.authz = &authz.Client{Core: core, Token: token, Required: true}
@@ -164,12 +173,9 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.limits = &limiter{now: func() time.Time { return s.now() }, buckets: map[string]*bucket{}}
 	s.hooks = newHookCache(s)
 	s.refused = &refusals{counts: map[refusalKey]*refusal{}}
-	s.received = newReceived(filepath.Join(dataDir, "received"))
+	s.received = newReceived(db)
 	s.assume = serviceaccount.NewAssumer(core, token, nil).Assume
-	var err error
-	if s.log, err = eventlog.Open(filepath.Join(dataDir, "events.jsonl"), keepFor, func() time.Time { return s.now() }); err != nil {
-		return nil, err
-	}
+	s.log = eventlog.New(db, keepFor, func() time.Time { return s.now() })
 	s.api = http.NewServeMux()
 	s.initMetrics()
 	s.api.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
@@ -185,7 +191,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("/", s.serveUI)
 	s.health.ReadyWhen(health.Configured)
 	s.health.Set("Publishing", true, "UpToDate", "")
-	return s, nil
+	return s
 }
 
 func (s *server) initMetrics() {
@@ -254,6 +260,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -371,7 +378,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, c *config, from 
 }
 
 // take checks, matches and keeps items, as from: kept before it answers,
-// so an accepted event is on disk. An error keeps none of them.
+// so an accepted event is not lost. An error keeps none of them.
 func (s *server) take(ctx context.Context, c *config, from sender, items []item) ([]result, []eventlog.Event, error) {
 	now := s.now().UTC()
 	results := make([]result, len(items))
@@ -438,7 +445,7 @@ func (s *server) take(ctx context.Context, c *config, from sender, items []item)
 		at = append(at, i)
 	}
 	if len(evs) > 0 {
-		taken, err := s.log.Append(evs, eventlog.Limits{Bytes: c.MaxKeptBytes, Each: c.MaxKeptBytes / 4})
+		taken, err := s.log.Append(ctx, evs, eventlog.Limits{Bytes: c.MaxKeptBytes, Each: c.MaxKeptBytes / 4})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -521,7 +528,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	evs, next, err := s.log.List(r.URL.Query().Get("cursor"), limit, func(chunk []eventlog.Event) ([]bool, error) {
+	evs, next, err := s.log.List(r.Context(), r.URL.Query().Get("cursor"), limit, func(chunk []eventlog.Event) ([]bool, error) {
 		checks := make([]authz.Check, len(chunk))
 		for i, e := range chunk {
 			checks[i] = authz.Check{Permission: permissions.CDEventsEventRead, Resource: &authz.Resource{Type: "catalog-entity", Ref: e.Subject}}
@@ -534,6 +541,10 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, eventlog.ErrBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
+		return
+	case errors.Is(err, store.ErrUnavailable):
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the events kept can't be read right now; try again")
 		return
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "permissions can't be checked now; try again")
@@ -627,6 +638,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"title":       "Delivery events",
 		"description": "Takes CDEvents from CI, deploy, test and incident tools, ties each to its catalog entity, and publishes them for Workflows' triggers and event subscriptions",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"provides":    []string{capability, validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1", "permission.v1"},

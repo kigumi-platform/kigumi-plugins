@@ -13,7 +13,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +36,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/spool"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another.
@@ -190,7 +190,7 @@ type server struct {
 	events  *events.Publisher
 	audit   *audit.Recorder
 
-	dataDir string
+	db      *store.DB
 	spool   *spool.Spool
 	log     *eventlog.Log
 	markers atomic.Pointer[[]string]
@@ -212,21 +212,19 @@ type server struct {
 	cfg *config // nil until configured
 }
 
-func newServer(token, core, dataDir string) (*server, error) {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, dataDir: dataDir}
+// migrations are the schema of what the plugin keeps.
+var migrations = store.Join(spool.Migrations, eventlog.Migrations)
+
+func newServer(token, core string, db *store.DB) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, db: db}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
 	s.authz = &authz.Client{Core: core, Token: token, Required: true}
 	s.events = events.NewPublisher(core, token)
 	s.audit = audit.New(core, token)
 	s.refused = &refusals{counts: map[refusalKey]int{}}
-	var err error
-	if s.spool, err = spool.Open(filepath.Join(dataDir, "spool"), defaultSpoolMax); err != nil {
-		return nil, err
-	}
-	if s.log, err = eventlog.Open(filepath.Join(dataDir, "events.jsonl"), keepFor, func() time.Time { return s.now() }); err != nil {
-		return nil, err
-	}
+	s.spool = spool.New(db, defaultSpoolMax)
+	s.log = eventlog.New(db, keepFor, func() time.Time { return s.now() })
 	defaults := speccatalog.DefaultSkipMarkers
 	s.markers.Store(&defaults)
 	s.api = http.NewServeMux()
@@ -249,7 +247,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.health.ReadyWhen(health.Configured, "Spool")
 	s.health.Set("Spool", true, "Taking", "")
 	s.health.Set("Publishing", true, "UpToDate", "")
-	return s, nil
+	return s
 }
 
 func (s *server) initMetrics() {
@@ -322,6 +320,12 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
+	if s.spool.Full() {
+		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
+	} else {
+		s.health.Set("Spool", true, "Taking", "")
+	}
 	s.health.Write(w)
 }
 
@@ -464,7 +468,12 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 	}
 	id := h.deliveryID(r.Header, body)
 	if id != "" {
-		if s.spool.Has(h.ID, spool.SafeID(id)) || s.log.HasOrigin(originOf(h.ID, spool.SafeID(id))) {
+		dup, err := s.heard(r.Context(), h.ID, spool.SafeID(id))
+		if err != nil {
+			s.cannotTake(w, r, h, source, err)
+			return
+		}
+		if dup {
 			s.m.webhooks.WithLabelValues(h.ID, source, "duplicate").Inc()
 			if source == "forwarded" {
 				s.recordForward(r, h, audit.Success, "", map[string]any{"duplicate": true})
@@ -481,14 +490,8 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 			d.Header[k] = v
 		}
 	}
-	if err := s.spool.Put(d); err != nil {
-		if !errors.Is(err, spool.ErrFull) {
-			slog.ErrorContext(r.Context(), "cannot keep a webhook", "host", h.ID, "err", err)
-		}
-		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
-		s.m.webhooks.WithLabelValues(h.ID, source, "unavailable").Inc()
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "scm cannot take more webhooks now; try again")
+	if err := s.spool.Put(r.Context(), d); err != nil {
+		s.cannotTake(w, r, h, source, err)
 		return
 	}
 	s.m.webhooks.WithLabelValues(h.ID, source, "accepted").Inc()
@@ -496,6 +499,25 @@ func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source st
 		s.recordForward(r, h, audit.Success, "", map[string]any{"event": d.ID})
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"received": id})
+}
+
+// heard reports whether the delivery id waits or made an event before.
+func (s *server) heard(ctx context.Context, from, id string) (bool, error) {
+	if waits, err := s.spool.Has(ctx, from, id); waits || err != nil {
+		return waits, err
+	}
+	return s.log.HasOrigin(ctx, originOf(from, id))
+}
+
+// cannotTake answers a webhook that cannot be kept now, for its sender to
+// try again.
+func (s *server) cannotTake(w http.ResponseWriter, r *http.Request, h *host, source string, err error) {
+	if !errors.Is(err, spool.ErrFull) {
+		slog.ErrorContext(r.Context(), "cannot keep a webhook", "host", h.ID, "err", err)
+	}
+	s.m.webhooks.WithLabelValues(h.ID, source, "unavailable").Inc()
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "scm cannot take more webhooks now; try again")
 }
 
 // ---- events ----
@@ -524,13 +546,18 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you need scm.event.read to read repository changes")
 		return
 	}
-	evs, next, err := s.log.List(r.URL.Query().Get("cursor"), limit, nil)
+	evs, next, err := s.log.List(r.Context(), r.URL.Query().Get("cursor"), limit, nil)
 	switch {
 	case errors.Is(err, eventlog.ErrGone):
 		writeError(w, http.StatusGone, "gone", "the cursor is older than the day of events kept")
 		return
-	case err != nil:
+	case errors.Is(err, eventlog.ErrBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot read the events kept", "err", err)
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the events kept can't be read right now; try again")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
@@ -552,7 +579,7 @@ func (s *server) run(ctx context.Context) {
 // publishes those.
 func (s *server) work(ctx context.Context) {
 	s.bg.Go(func() {
-		s.spool.Work(ctx, s.repositoryOf, s.process, func() { s.health.Set("Spool", true, "Taking", "") })
+		s.spool.Work(ctx, s.repositoryOf, s.process)
 	})
 	s.log.Publish(ctx, s.events, eventlog.PublishOptions{
 		State: func(waits error) {
@@ -614,7 +641,10 @@ func (s *server) process(ctx context.Context, d *spool.Item) error {
 	// The same change heard twice under different delivery ids, such as
 	// straight and forwarded, is one change.
 	changeKey := strings.Join([]string{"change", h.ID, p.kind, p.repoPath, ch.Ref, ch.Before, ch.After, prActionOf(ch)}, ":")
-	if s.log.HasKey(changeKey) {
+	switch dup, err := s.log.HasKey(ctx, changeKey); {
+	case err != nil:
+		return err
+	case dup:
 		return drop("duplicate")
 	}
 	lookup, err := s.catalog.LookupRepository(ctx, ch.URL, nil, "")
@@ -679,7 +709,7 @@ func (s *server) process(ctx context.Context, d *spool.Item) error {
 	}
 	// Kept, it is published, also after a restart; not kept, the delivery
 	// is tried again.
-	taken, err := s.log.Append([]eventlog.Event{{ID: d.ID, Type: eventTypes[p.kind], Time: s.now().UTC(), Subject: lookup.Identity, Data: data,
+	taken, err := s.log.Append(ctx, []eventlog.Event{{ID: d.ID, Type: eventTypes[p.kind], Time: s.now().UTC(), Subject: lookup.Identity, Data: data,
 		Key: changeKey, Origin: originOf(h.ID, d.ID), By: h.ID}}, eventlog.Limits{Bytes: c.MaxKeptBytes, DropOldest: true})
 	if err != nil {
 		return err
@@ -808,6 +838,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"title":       "Git hosts",
 		"description": "Takes git hosts' webhooks, straight or from a forwarder such as Argo Events, and publishes what changed in each repository for Workflows' repository triggers",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"provides":    []string{"scm.v1", entityUICapability},
 		"mount":       defaultPrefix,

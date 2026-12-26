@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"path"
@@ -147,7 +148,11 @@ func (s *server) handleReceived(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
 		return
 	}
-	recs := s.received.list(ref, owner)
+	recs, err := s.received.list(r.Context(), ref, owner)
+	if err != nil {
+		s.notRead(w, r, err)
+		return
+	}
 	page := []map[string]any{}
 	refused := 0
 	for _, rec := range recs {
@@ -184,7 +189,11 @@ func (s *server) handleRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to see what was sent to this incoming webhook ("+s.permPayload()+")")
 		return
 	}
-	rec, found := s.received.get(ref, owner, r.PathValue("id"))
+	rec, found, err := s.received.get(r.Context(), ref, owner, r.PathValue("id"))
+	if err != nil {
+		s.notRead(w, r, err)
+		return
+	}
 	if !found || rec.Exchange == nil {
 		writeError(w, http.StatusNotFound, "not_found", "no request kept for "+r.PathValue("id")+": only the latest 50 are")
 		return
@@ -198,6 +207,13 @@ func (s *server) handleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"id": rec.ID, "at": rec.At, "result": rec.Result, "exchange": rec.Exchange})
+}
+
+// notRead answers a call whose records could not be read.
+func (s *server) notRead(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "cannot read an incoming webhook's requests", "err", err)
+	w.Header().Set("Retry-After", "10")
+	writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the requests can't be read right now; try again")
 }
 
 func (s *server) auditTypes() []map[string]any {

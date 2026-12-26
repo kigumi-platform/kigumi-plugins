@@ -386,8 +386,7 @@ func TestReceivedTab(t *testing.T) {
 		t.Errorf("refused details: %d %s", rec.Code, rec.Body)
 	}
 
-	// Kept across a restart, once flushed.
-	g.s.received.flush()
+	// Kept across a restart.
 	g.start(`{"secretsDir": "` + filepath.Join(g.dir, "secrets") + `"}`)
 	if rec := g.do("GET", "/api/event-intake/received?entity="+url.QueryEscape(ghRef), "dev-reader", nil, ""); !strings.Contains(rec.Body.String(), `"total":3`) {
 		t.Errorf("after restart: %s", rec.Body)
@@ -401,7 +400,10 @@ func TestReceivedFloodKeepsTools(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		g.deliver(hookPath, http.Header{"X-Hub-Signature-256": {"sha256=00"}}, body)
 	}
-	recs := g.s.received.list(ghRef, "group:default/dev")
+	recs, err := g.s.received.list(t.Context(), ghRef, "group:default/dev")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(recs) != 1+maxRefused || recs[len(recs)-1].Result != statusAccepted {
 		t.Errorf("%d kept, oldest %+v", len(recs), recs[len(recs)-1])
 	}

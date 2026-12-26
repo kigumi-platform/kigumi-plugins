@@ -95,35 +95,39 @@ A controller brings one thing at a time to the state it should have. The [exampl
 
 ## `eventlog`
 
-Use this for events that must not be lost, such as those you made from a webhook you already accepted. It writes them to disk first:
+Use this for events that must not be lost, such as those you made from a webhook you already accepted. It writes them to your [store](running.md#store) first:
 
 ```go
-log, err := eventlog.Open(filepath.Join(dataDir, "events.jsonl"), 24*time.Hour, time.Now)
+var migrations = store.Join(own, eventlog.Migrations) // its tables, beside your own
+
+log := eventlog.New(db, 24*time.Hour, time.Now)
 go log.Publish(ctx, events.NewPublisher(core, token), eventlog.PublishOptions{})
 
-taken, err := log.Append([]eventlog.Event{{ID: id, Type: "scm.push.v1", Subject: repo, Time: now, Data: data, Key: key}},
+taken, err := log.Append(ctx, []eventlog.Event{{ID: id, Type: "scm.push.v1", Subject: repo, Time: now, Data: data, Key: key}},
 	eventlog.Limits{Bytes: 256 << 20, DropOldest: true})
-page, next, err := log.List(cursor, 100, nil) // eventlog.ErrGone is a 410
+page, next, err := log.List(ctx, cursor, 100, nil) // eventlog.ErrGone is a 410
 ```
 
-- **`Append`** returns once the events are on disk. It leaves out any whose `Key` it already has, so a webhook sent twice makes one event.
-- **`Publish`** sends them to core in order, and remembers how far it got.
+- **`Append`** returns once the events are kept. It leaves out any whose `Key` it already has, so a webhook sent twice makes one event.
+- **`Publish`** sends them to core in order, and remembers how far it got. Of several replicas, one publishes at a time.
 - **`List`** answers a contract's `listEvents`.
 - **`DropOldest`** makes room by dropping events core already has. Without it, a full log refuses new ones with `ErrFull`.
 - **`PublishOptions.Shorten`** cuts an event's data when it is over core's 16 KiB (`MaxData`). Core refuses it otherwise.
 
 ## `spool`
 
-Accept a webhook at once, and handle it later. Each one is a file, written before you answer the sender:
+Accept a webhook at once, and handle it later. Each one is in your [store](running.md#store) before you answer the sender:
 
 ```go
-sp, err := spool.Open(filepath.Join(dataDir, "spool"), 10000)
-go sp.Work(ctx, repositoryOf, makeEvent, nil)
+var migrations = store.Join(own, spool.Migrations) // its table, beside your own
 
-err = sp.Put(&spool.Item{ID: spool.SafeID(delivery), Lane: host.ID, Received: now, Body: body}) // spool.ErrFull is a 503
+sp := spool.New(db, 10000)
+go sp.Work(ctx, repositoryOf, makeEvent)
+
+err = sp.Put(ctx, &spool.Item{ID: spool.SafeID(delivery), Lane: host.ID, Received: now, Body: body}) // any error is a 503
 ```
 
-**Lanes** keep a slow sender from holding up the others. A lane is one git host or registry. Each is handled on its own, oldest first.
+**Lanes** keep a slow sender from holding up the others. A lane is one git host or registry. Each is handled on its own, oldest first. Of several replicas, one handles them at a time.
 
 What `makeEvent` returns decides what happens next:
 

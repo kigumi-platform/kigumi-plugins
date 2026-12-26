@@ -151,4 +151,4 @@ To make sure requests are from kigumi, do one of these:
 
 ## More than one replica
 
-One plugin process sends each subscription's events, so run one replica of kigumi.
+One copy of the plugin sends events at a time, so they stay in order. With [PostgreSQL](../../../kigumi/docs/configuration/database.md), another takes over when it stops, or within 30 seconds of a crash. An event being sent at that moment can arrive twice, with the same `webhook-id`.

@@ -700,3 +700,10 @@ func Time(n int64) time.Time {
 	}
 	return time.Unix(0, n).UTC()
 }
+
+// Text is s as both engines keep it: PostgreSQL refuses a NUL and what is
+// not UTF-8, which text from outside can hold. Use it for that, or one
+// such value fails its transaction each time it is tried.
+func Text(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", "\uFFFD"), "\uFFFD")
+}

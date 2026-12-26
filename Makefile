@@ -28,7 +28,7 @@ agents:
 # certified, not software (see kigumi's docs/compliance.md).
 docs-check:
 	@fail=0; \
-	for p in $$(grep -l KIGUMI_DATA_DIR $$(git ls-files '*.go' | grep -v '_test.go$$' | grep -v '^examples/') | cut -d/ -f1 | sort -u); do \
+	for p in $$(grep -l KIGUMI_DATA_DIR $$(git ls-files '*.go' | grep -v '_test.go$$' | grep -v -e '^examples/' -e '^sdk/') | cut -d/ -f1 | sort -u); do \
 		grep -q "^| \`$$p\` |" guides/backup.md || { echo "guides/backup.md: no row for $$p, which keeps a data directory"; fail=1; }; done; \
 	if git ls-files '*.md' | xargs grep -n -i -E '(^|[^"a-z-])(compliant|certified|certification[a-z]*|compliance-ready)([^"a-z]|$$)'; then \
 		echo "say what kigumi supports, never that it is compliant or certified"; fail=1; fi; \

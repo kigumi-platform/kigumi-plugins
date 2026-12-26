@@ -149,8 +149,8 @@ func command(ctx context.Context, verb string, opts Options) Status {
 	switch {
 	case len(have) == 0:
 		st.State = StateEmpty
-	case len(have) < st.Latest:
-		st.State, st.Message = StatePending, (&PendingError{Pending: st.Latest - len(have)}).Error()
+	case len(d.pending(have)) > 0:
+		st.State, st.Message = StatePending, (&PendingError{Pending: len(d.pending(have))}).Error()
 	case len(have) > st.Latest:
 		st.State, st.Message = StateNewer, "a newer version of the plugin changed the schema; this one can still use it"
 	default:

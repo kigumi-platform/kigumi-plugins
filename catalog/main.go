@@ -25,10 +25,11 @@ import (
 )
 
 const usage = `usage:
-  catalog [--listen ADDR]   run the plugin server
-  catalog --manifest        print the manifest as JSON (for kigumi validate)
-  catalog --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  catalog -h                show this help
+  catalog [--listen ADDR]           run the plugin server
+  catalog --manifest                print the manifest as JSON (for kigumi validate)
+  catalog --probe                   exit 0 if the plugin serving on its address is ready (container health checks)
+  catalog db status|migrate|check   look at or change its database (kigumi db runs it)
+  catalog -h                        show this help
 
 Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
 --listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP), KIGUMI_CORE

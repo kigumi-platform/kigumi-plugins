@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"path"
@@ -137,16 +138,21 @@ func (s *server) handleDeliveries(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = n
 	}
-	recs, dead := s.records.list(ref)
+	recs, total, dead, err := s.records.list(r.Context(), ref, limit, offset)
+	if err != nil {
+		s.notKept(w, r, err)
+		return
+	}
 	queued := 0
 	if s.exporter != nil {
-		if q, err := s.exporter.queue(ref); err == nil {
-			queued, _ = q.depth()
+		if queued, _, err = s.exporter.q.depth(r.Context(), ref); err != nil {
+			s.notKept(w, r, err)
+			return
 		}
 	}
 	page := []map[string]any{}
-	for _, rec := range recs[min(offset, len(recs)):min(offset+limit, len(recs))] {
-		v := map[string]any{"id": rec.ID, "queued": rec.Queued, "at": rec.At, "attempts": rec.Attempts, "result": rec.Result, "retryable": rec.Item != nil, "inspectable": rec.Exchange != nil}
+	for _, rec := range recs {
+		v := map[string]any{"id": rec.ID, "queued": rec.Queued, "at": rec.At, "attempts": rec.Attempts, "result": rec.Result, "retryable": rec.Dead, "inspectable": rec.Exchange != nil}
 		for k, x := range map[string]string{"type": rec.Type, "subject": rec.Subject, "resync": rec.Resync, "message": rec.Message} {
 			if x != "" {
 				v[k] = x
@@ -157,8 +163,8 @@ func (s *server) handleDeliveries(w http.ResponseWriter, r *http.Request) {
 		}
 		page = append(page, v)
 	}
-	out := map[string]any{"items": page, "total": len(recs), "deadLetters": dead, "queued": queued}
-	if offset+limit < len(recs) {
+	out := map[string]any{"items": page, "total": total, "deadLetters": dead, "queued": queued}
+	if offset+limit < total {
 		out["nextCursor"] = strconv.Itoa(offset + limit)
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -176,7 +182,11 @@ func (s *server) handleDelivery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to see what this subscription sent ("+s.permPayload()+")")
 		return
 	}
-	rec, found := s.records.get(ref, r.PathValue("id"))
+	rec, found, err := s.records.get(r.Context(), ref, r.PathValue("id"))
+	if err != nil {
+		s.notKept(w, r, err)
+		return
+	}
 	if !found || rec.Exchange == nil {
 		writeError(w, http.StatusNotFound, "not_found", "no request kept for "+r.PathValue("id")+": only the latest 50 and dead letters are")
 		return
@@ -202,21 +212,34 @@ func (s *server) handleRetry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "events are not sent: core's address is not known")
 		return
 	}
-	if _, found := s.records.get(ref, r.PathValue("id")); !found {
+	if rec, found, err := s.records.get(r.Context(), ref, r.PathValue("id")); err != nil {
+		s.notKept(w, r, err)
+		return
+	} else if !found || !rec.Dead {
 		writeError(w, http.StatusNotFound, "not_found", "no dead letter "+r.PathValue("id")+": it was tried again, or is older than 7 days")
 		return
 	}
 	if !s.recorded(w, r, audit.Event{Type: s.typeRetry(), Outcome: audit.Success, Resource: subResource(ref), Data: map[string]any{"delivery": r.PathValue("id")}}) {
 		return
 	}
-	it, err := s.records.retry(ref, r.PathValue("id"))
+	dropped, err := s.records.retry(r.Context(), ref, r.PathValue("id"), s.now().UTC(), s.config().eventsMaxQueue())
+	if err != nil && !errors.Is(err, errNoDeadLetter) {
+		s.notKept(w, r, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "no dead letter "+r.PathValue("id")+": it was tried again, or is older than 7 days")
 		return
 	}
-	it.At = s.now().UTC() // a fresh events.maxAge
-	s.exporter.add(ref, it)
+	s.exporter.queued(ref, dropped)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// notKept answers a call whose records could not be read or changed.
+func (s *server) notKept(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "cannot read or change an event subscription's deliveries", "err", err)
+	w.Header().Set("Retry-After", "10")
+	writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the deliveries can't be reached right now; try again")
 }
 
 // The plugin's own audit types (audit.types), after its name.

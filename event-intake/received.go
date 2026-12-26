@@ -2,29 +2,25 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // What came to each incoming webhook, for its Received tab: the latest
 // maxRecords requests checked as the tool's, and apart from them the
 // latest maxRefused refused, so a flood of strangers' requests can't push
-// the tool's out. Kept in the data directory (received/<hash>.json),
-// written a moment after a change.
+// the tool's out. Written to the store a moment after they came, together,
+// so the flood can't keep it busy either.
 
 const (
 	maxRecords   = 200
@@ -43,7 +39,6 @@ const (
 // request is one request to an incoming webhook, as its Received tab shows it.
 type request struct {
 	ID      string    `json:"id"`
-	Seq     uint64    `json:"seq"` // its order among its webhook's, for those at one time
 	At      time.Time `json:"at"`
 	Address string    `json:"address,omitempty"`
 	Result  string    `json:"result"`
@@ -64,152 +59,192 @@ type exchange struct {
 	Event     json.RawMessage     `json:"event,omitempty"`
 }
 
-type hookRecords struct {
-	Owner   string    `json:"owner"`   // whose the incoming webhook was
-	Taken   []request `json:"taken"`   // newest first
-	Refused []request `json:"refused"` // newest first
-	Seq     uint64    `json:"seq"`     // the last request's
-}
-
 // received keeps every incoming webhook's records.
 type received struct {
-	dir string
+	db *store.DB
 
 	mu    sync.Mutex
-	by    map[string]*hookRecords
-	dirty map[string]bool
+	fresh map[string]*fresh // came since the last flush
 }
 
-func newReceived(dir string) *received {
-	return &received{dir: dir, by: map[string]*hookRecords{}, dirty: map[string]bool{}}
+// fresh is what came to a webhook of owner's since the last flush, oldest
+// first.
+type fresh struct {
+	owner string
+	recs  []request
 }
 
-func (r *received) path(ref string) string {
-	sum := sha256.Sum256([]byte(ref))
-	return filepath.Join(r.dir, hex.EncodeToString(sum[:12])+".json")
-}
-
-// load answers ref's records, read from disk the first time. Callers hold
-// r.mu.
-func (r *received) load(ref string) *hookRecords {
-	if h, ok := r.by[ref]; ok {
-		return h
-	}
-	h := &hookRecords{}
-	if b, err := os.ReadFile(r.path(ref)); err == nil {
-		_ = json.Unmarshal(b, h)
-	}
-	r.by[ref] = h
-	return h
-}
-
-// owned answers ref's records if they are owner's. An incoming webhook of
-// the same name that another team has now starts with none: what was sent
-// to the one before isn't theirs to see. Callers hold r.mu.
-func (r *received) owned(ref, owner string) *hookRecords {
-	h := r.load(ref)
-	if h.Owner != owner {
-		h = &hookRecords{Owner: owner, Seq: h.Seq}
-		r.by[ref], r.dirty[ref] = h, true
-	}
-	return h
-}
+func newReceived(db *store.DB) *received { return &received{db: db, fresh: map[string]*fresh{}} }
 
 func (r *received) add(ref, owner string, rec request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := r.owned(ref, owner)
-	h.Seq++
-	rec.Seq = h.Seq
-	if rec.Result == resultRefused {
-		h.Refused = keep(append([]request{rec}, h.Refused...), maxRefused)
-	} else {
-		h.Taken = keep(append([]request{rec}, h.Taken...), maxRecords)
+	f := r.fresh[ref]
+	if f == nil || f.owner != owner {
+		f = &fresh{owner: owner}
+		r.fresh[ref] = f
 	}
-	r.dirty[ref] = true
+	f.recs = append(f.recs, rec)
+	refused := rec.Result == resultRefused
+	n := 0
+	for _, x := range f.recs {
+		if (x.Result == resultRefused) == refused {
+			n++
+		}
+	}
+	if n > keepOf(refused) {
+		i := slices.IndexFunc(f.recs, func(x request) bool { return (x.Result == resultRefused) == refused })
+		f.recs = slices.Delete(f.recs, i, i+1)
+	}
 }
 
-// keep cuts recs to n, and drops exchanges past maxExchanges.
-func keep(recs []request, n int) []request {
-	recs = recs[:min(len(recs), n)]
-	for i := maxExchanges; i < len(recs); i++ {
-		recs[i].Exchange = nil
+func keepOf(refused bool) int {
+	if refused {
+		return maxRefused
 	}
-	return recs
+	return maxRecords
+}
+
+// flush writes what came since the last flush. What cannot be written
+// stays for the next.
+func (r *received) flush(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for ref, f := range r.fresh {
+		if err := r.write(ctx, ref, f); err != nil {
+			return err
+		}
+		delete(r.fresh, ref)
+	}
+	return nil
+}
+
+func (r *received) write(ctx context.Context, ref string, f *fresh) error {
+	return r.db.Tx(ctx, func(tx *store.Tx) error {
+		// An incoming webhook of the same name that another team has now
+		// starts with none: what was sent to the one before isn't theirs
+		// to see. The row is locked until the end.
+		if _, err := tx.Exec(`INSERT INTO received_hooks (webhook, owner, seq) VALUES (?, ?, 0) ON CONFLICT (webhook) DO UPDATE SET seq = received_hooks.seq`, ref, f.owner); err != nil {
+			return err
+		}
+		var owner string
+		var seq int64
+		if err := tx.Row(`SELECT owner, seq FROM received_hooks WHERE webhook = ?`, []any{ref}, &owner, &seq); err != nil {
+			return err
+		}
+		if owner != f.owner {
+			if _, err := tx.Exec(`DELETE FROM received_requests WHERE webhook = ?`, ref); err != nil {
+				return err
+			}
+		}
+		for _, rec := range f.recs {
+			seq++
+			x, refused := "", 0
+			if rec.Exchange != nil {
+				b, err := json.Marshal(rec.Exchange)
+				if err != nil {
+					return err
+				}
+				x = store.Text(string(b))
+			}
+			if rec.Result == resultRefused {
+				refused = 1
+			}
+			rec.Exchange = nil
+			b, err := json.Marshal(rec)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO received_requests (webhook, seq, refused, at, record, exchange) VALUES (?, ?, ?, ?, ?, ?)`, ref, seq, refused, store.Nanos(rec.At), store.Text(string(b)), x); err != nil {
+				return err
+			}
+		}
+		// past is the newest of its sort not among the latest n.
+		const past = `(SELECT seq FROM received_requests WHERE webhook = ? AND refused = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)`
+		for refused := range 2 {
+			if _, err := tx.Exec(`DELETE FROM received_requests WHERE webhook = ? AND refused = ? AND seq <= `+past, ref, refused, ref, refused, keepOf(refused == 1)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE received_requests SET exchange = '' WHERE webhook = ? AND refused = ? AND exchange <> '' AND seq <= `+past, ref, refused, ref, refused, maxExchanges); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE received_hooks SET owner = ?, seq = ? WHERE webhook = ?`, f.owner, seq, ref)
+		return err
+	})
 }
 
 // list answers ref's records, taken and refused together, newest first, if
 // they are owner's.
-func (r *received) list(ref, owner string) []request {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	h := r.load(ref)
-	if h.Owner != owner {
-		return nil
+func (r *received) list(ctx context.Context, ref, owner string) ([]request, error) {
+	if err := r.flush(ctx); err != nil {
+		return nil, err
 	}
-	out := append(slices.Clone(h.Taken), h.Refused...)
-	slices.SortFunc(out, func(a, b request) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(b.Seq, a.Seq)) })
-	return out
+	var out []request
+	err := r.db.Each(ctx, `SELECT r.record, r.exchange FROM received_requests r JOIN received_hooks h ON h.webhook = r.webhook
+		WHERE r.webhook = ? AND h.owner = ? ORDER BY r.at DESC, r.seq DESC`, []any{ref, owner}, func(scan func(...any) error) error {
+		var b, x string
+		if err := scan(&b, &x); err != nil {
+			return err
+		}
+		var rec request
+		if err := json.Unmarshal([]byte(b), &rec); err != nil {
+			return err
+		}
+		if x != "" {
+			rec.Exchange = &exchange{}
+			if err := json.Unmarshal([]byte(x), rec.Exchange); err != nil {
+				return err
+			}
+		}
+		out = append(out, rec)
+		return nil
+	})
+	return out, err
 }
 
-func (r *received) get(ref, owner, id string) (request, bool) {
-	for _, rec := range r.list(ref, owner) {
+func (r *received) get(ctx context.Context, ref, owner, id string) (request, bool, error) {
+	recs, err := r.list(ctx, ref, owner)
+	for _, rec := range recs {
 		if rec.ID == id {
-			return rec, true
+			return rec, true, nil
 		}
 	}
-	return request{}, false
+	return request{}, false, err
 }
 
 // only drops the records of incoming webhooks not in owners (ref → owner),
-// also those removed while the plugin was stopped.
-func (r *received) only(owners map[string]string) {
+// also those removed while the plugin was stopped, and of those another
+// team has now.
+func (r *received) only(ctx context.Context, owners map[string]string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	files := map[string]bool{}
-	for ref, owner := range owners {
-		files[r.path(ref)] = true
-		if owner != "" {
-			if _, err := os.Stat(r.path(ref)); err == nil || r.by[ref] != nil {
-				r.owned(ref, owner)
+	for ref := range r.fresh {
+		if _, ok := owners[ref]; !ok {
+			delete(r.fresh, ref)
+		}
+	}
+	r.mu.Unlock()
+	return r.db.Tx(ctx, func(tx *store.Tx) error {
+		var gone []string
+		if err := tx.Each(`SELECT webhook, owner FROM received_hooks ORDER BY webhook`, nil, func(scan func(...any) error) error {
+			var ref, owner string
+			err := scan(&ref, &owner)
+			if now, ok := owners[ref]; !ok || now != "" && now != owner {
+				gone = append(gone, ref)
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, ref := range gone {
+			for _, q := range []string{`DELETE FROM received_hooks WHERE webhook = ?`, `DELETE FROM received_requests WHERE webhook = ?`} {
+				if _, err := tx.Exec(q, ref); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	for ref := range r.by {
-		if _, ok := owners[ref]; !ok {
-			delete(r.by, ref)
-			delete(r.dirty, ref)
-		}
-	}
-	kept, _ := filepath.Glob(filepath.Join(r.dir, "*.json"))
-	for _, f := range kept {
-		if files[f] {
-			continue
-		}
-		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("cannot remove a removed incoming webhook's records", "err", err)
-		}
-	}
-}
-
-// flush writes the records changed since the last flush.
-func (r *received) flush() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.dirty) == 0 {
-		return
-	}
-	if err := os.MkdirAll(r.dir, 0o700); err != nil {
-		slog.Error("cannot keep incoming webhooks' records", "err", err)
-		return
-	}
-	for ref := range r.dirty {
-		if err := writeJSONFile(r.path(ref), r.by[ref]); err != nil {
-			slog.Error("cannot keep an incoming webhook's records", "webhook", ref, "err", err)
-			continue
-		}
-		delete(r.dirty, ref)
-	}
+		return nil
+	})
 }
 
 func (r *received) run(ctx context.Context) {
@@ -218,10 +253,14 @@ func (r *received) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			r.flush()
+			if err := r.flush(context.WithoutCancel(ctx)); err != nil {
+				slog.Error("cannot keep incoming webhooks' last requests", "err", err)
+			}
 			return
 		case <-t.C:
-			r.flush()
+			if err := r.flush(ctx); err != nil && !errors.Is(err, store.ErrUnavailable) {
+				slog.Error("cannot keep incoming webhooks' requests; trying again", "err", err)
+			}
 		}
 	}
 }
@@ -379,22 +418,10 @@ func (s *server) reportHooks(ctx context.Context, all []*hookEntity) {
 	}
 	s.known = seen
 	s.mu.Unlock()
-	s.received.only(owners)
+	if err := s.received.only(ctx, owners); err != nil && !errors.Is(err, store.ErrUnavailable) {
+		slog.Warn("cannot remove removed incoming webhooks' records; trying again", "err", err)
+	}
 	for _, ref := range gone {
 		s.status.Clear(ref)
 	}
-}
-
-// writeJSONFile writes v to path through a temporary file, so a crash
-// leaves the old or the new.
-func writeJSONFile(path string, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

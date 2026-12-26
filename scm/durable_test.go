@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/spool"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // A change heard while core is away is published after a restart, once.
@@ -41,26 +42,17 @@ func TestStoppedBetween(t *testing.T) {
 	if g.s.spool.Depth() != 1 {
 		t.Fatalf("%d wait", g.s.spool.Depth())
 	}
-	files, _ := filepath.Glob(filepath.Join(g.data, "spool", "*~waits.json"))
-	if len(files) != 1 {
-		t.Fatal(files)
-	}
 	// As if d-1 were still there.
 	g.stop()
-	b, err := os.ReadFile(files[0])
+	db, err := store.Open(t.Context(), store.Options{DataDir: g.data, Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var d map[string]any
-	if err := json.Unmarshal(b, &d); err != nil {
-		t.Fatal(err)
-	}
 	_, body := payload(t, "github-push.json")
-	d["id"], d["body"] = "d-1", body
-	b, _ = json.Marshal(d)
-	if err := os.WriteFile(strings.Replace(files[0], "~waits", "~d-1", 1), b, 0o600); err != nil {
+	if err := spool.New(db, 10).Put(t.Context(), &spool.Item{ID: "d-1", Lane: "gh", Source: "direct", Received: time.Now(), Header: map[string][]string{"X-Github-Event": {"push"}, "X-Github-Delivery": {"d-1"}}, Body: []byte(body)}); err != nil {
 		t.Fatal(err)
 	}
+	db.Close()
 	g.set(func() { g.partial = false })
 	g.start()
 	g.settle()
@@ -139,5 +131,29 @@ func TestManyFiles(t *testing.T) {
 		if d := page.Items[0].Data; d.FilesComplete != kept || kept && len(d.Files) != paths {
 			t.Errorf("%d files: kept %d, complete %v", paths, len(d.Files), d.FilesComplete)
 		}
+	}
+}
+
+// While its database is away a webhook is refused for the host to send
+// again, and reads say so rather than being empty. Taking none is not
+// being full: the plugin stays ready, or none would come after.
+func TestStoreDown(t *testing.T) {
+	g := newRig(t)
+	g.stop()
+	db, err := store.Open(t.Context(), store.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	g.s.db, g.s.spool, g.s.log = db, spool.New(db, 10), eventlog.New(db, keepFor, time.Now)
+	if rec := g.hook("github-push.json", "push", "d-1", nil); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("webhook: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/_kigumi/cap/scm.v1/events", "alice", nil, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("listEvents: %d %s", rec.Code, rec.Body)
+	}
+	rec := g.do("GET", "/_kigumi/health", "", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "StoreReady") {
+		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 }

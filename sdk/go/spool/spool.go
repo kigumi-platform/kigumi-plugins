@@ -1,25 +1,36 @@
-// Package spool keeps webhooks a plugin took on disk until they are worked
-// on, so a plugin that stops loses none.
+// Package spool keeps webhooks a plugin took in its store until they are
+// worked on, so a plugin that stops loses none.
 //
 // Each lane, such as a git host, is worked on by itself, oldest first: a
 // lane whose host is slow holds up no other. Within a lane, an item that
 // has to wait (Later) holds up only those of its group, such as a
-// repository, whose order matters.
+// repository, whose order matters. Any replica takes items; one at a time
+// works on them, and another goes on when it stops.
+//
+//	var migrations = store.Join(own, spool.Migrations)
 package spool
 
 import (
 	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
+
+//go:embed migrations/*.sql
+var files embed.FS
+
+// Migrations make the spool's table, for store.Join.
+var Migrations = store.Of("spool", store.MustLoad(files, "migrations"))
 
 // Item is a webhook taken.
 type Item struct {
@@ -33,25 +44,12 @@ type Item struct {
 	Confirmed bool `json:"confirmed,omitempty"`
 }
 
-// entry is an item on disk, by its file.
-type entry struct {
-	name  string
-	id    string
-	group string // once worked on
-	next  time.Time
-	tries int
-}
-
-// Spool keeps items in a directory, one file each.
+// Spool keeps items in the plugin's store.
 type Spool struct {
-	dir string
-
-	mu    sync.Mutex
-	max   int
-	count int
-	lanes map[string][]*entry
-	wakes map[string]chan struct{}
-	start func(lane string) // starts a lane's work, once Work runs
+	db   *store.DB
+	max  atomic.Int64
+	last atomic.Int64  // the depth last read
+	wake chan struct{} // an item was put here
 }
 
 // ErrFull is a spool at its limit: the sender is asked to try again.
@@ -65,116 +63,84 @@ type Later struct{ Err error }
 func (l *Later) Error() string { return l.Err.Error() }
 func (l *Later) Unwrap() error { return l.Err }
 
-const sep = "~" // in file names: <time>~<lane>~<id>.json
+// lookEvery is how often the working replica looks for items another took.
+// On SQLite there is no other.
+const lookEvery = 2 * time.Second
 
-// Open opens the spool in dir, or makes one, for at most max items.
-func Open(dir string, max int) (*Spool, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	sp := &Spool{dir: dir, max: max, lanes: map[string][]*entry{}, wakes: map[string]chan struct{}{}}
-	files, err := os.ReadDir(dir) // by name, so by time
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range files {
-		name := f.Name()
-		if strings.HasPrefix(name, ".tmp-") {
-			// Half written when the plugin stopped; its sender was never
-			// told it was taken.
-			os.Remove(filepath.Join(dir, name))
-			continue
-		}
-		part := strings.Split(strings.TrimSuffix(name, ".json"), sep)
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		if !strings.HasSuffix(name, ".json") || len(part) != 3 {
-			slog.Warn("ignoring a file that isn't a webhook taken", "file", filepath.Join(dir, name))
-			continue
-		}
-		sp.lanes[part[1]] = append(sp.lanes[part[1]], &entry{name: name, id: part[2]})
-		sp.count++
-	}
-	return sp, nil
+// New is the spool in db, for about max items at most.
+func New(db *store.DB, max int) *Spool {
+	sp := &Spool{db: db, wake: make(chan struct{}, 1)}
+	sp.SetMax(max)
+	return sp
 }
 
 // SetMax sets how many items it keeps.
-func (sp *Spool) SetMax(n int) {
-	sp.mu.Lock()
-	sp.max = n
-	sp.mu.Unlock()
+func (sp *Spool) SetMax(n int) { sp.max.Store(int64(n)) }
+
+// Depth is how many items wait, or waited when the store last could tell:
+// for a metric.
+func (sp *Spool) Depth() int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var n int64
+	if sp.db.Row(ctx, `SELECT COUNT(*) FROM spool_items`, nil, &n) == nil {
+		sp.last.Store(n)
+	}
+	return int(sp.last.Load())
 }
 
-// Depth is how many items wait.
-func (sp *Spool) Depth() int {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	return sp.count
-}
+// Full reports whether it takes no more now, for any replica's health.
+func (sp *Spool) Full() bool { return int64(sp.Depth()) >= sp.max.Load() }
 
 // Has reports whether the lane's item id waits.
-func (sp *Spool) Has(lane, id string) bool {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	return slices.ContainsFunc(sp.lanes[lane], func(e *entry) bool { return e.id == id })
+func (sp *Spool) Has(ctx context.Context, lane, id string) (bool, error) {
+	var n int
+	err := sp.db.Row(ctx, `SELECT COUNT(*) FROM spool_items WHERE lane = ? AND id = ?`, []any{lane, id}, &n)
+	return n > 0, err
 }
 
-// Put writes it durably: to a temporary file, synced, then renamed. Its
-// lane and id are letters, digits, - and _ (see SafeID).
-func (sp *Spool) Put(it *Item) error {
-	if it.Lane != SafeID(it.Lane) || it.ID != SafeID(it.ID) {
-		return fmt.Errorf("lane %q or id %q can't be in a file name", it.Lane, it.ID)
-	}
-	b, err := json.Marshal(it)
+// Put keeps it: once it answers nil, the item is worked on whatever stops.
+// One that waits already is kept once.
+func (sp *Spool) Put(ctx context.Context, it *Item) error {
+	header, err := json.Marshal(it.Header)
 	if err != nil {
 		return err
 	}
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	if sp.count >= sp.max {
-		return ErrFull
+	body, confirmed := it.Body, 0
+	if body == nil {
+		body = []byte{}
 	}
-	name := strings.Join([]string{fmt.Sprintf("%020d", it.Received.UnixNano()), it.Lane, it.ID}, sep) + ".json"
-	tmp := filepath.Join(sp.dir, ".tmp-"+name)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
+	if it.Confirmed {
+		confirmed = 1
 	}
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(tmp, filepath.Join(sp.dir, name))
-	}
-	if err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	dir, err := os.Open(sp.dir)
-	if err == nil {
-		err = errors.Join(dir.Sync(), dir.Close())
-	}
-	if err != nil {
-		// Not sure to be there after a crash, so not taken.
-		os.Remove(filepath.Join(sp.dir, name))
-		return err
-	}
-	sp.lanes[it.Lane] = append(sp.lanes[it.Lane], &entry{name: name, id: it.ID})
-	sp.count++
-	if sp.start != nil {
-		sp.start(it.Lane)
-		select {
-		case sp.wakes[it.Lane] <- struct{}{}:
-		default:
+	err = sp.db.Tx(ctx, func(tx *store.Tx) error {
+		var n int64
+		if err := tx.Row(`SELECT COUNT(*) FROM spool_items`, nil, &n); err != nil {
+			return err
 		}
+		if n >= sp.max.Load() {
+			return ErrFull
+		}
+		_, err := tx.Exec(`INSERT INTO spool_items (lane, id, source, received, header, body, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (lane, id) DO NOTHING`,
+			it.Lane, it.ID, it.Source, store.Nanos(it.Received), string(header), body, confirmed)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	select {
+	case sp.wake <- struct{}{}:
+	default:
 	}
 	return nil
 }
 
-// SafeID makes an id fit a file name.
+// SafeID makes a sender's id short and plain: letters, digits, - and _.
 func SafeID(id string) string {
+	if len(id) > 200 {
+		sum := sha256.Sum256([]byte(id))
+		return hex.EncodeToString(sum[:])
+	}
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
 			return r
@@ -183,41 +149,81 @@ func SafeID(id string) string {
 	}, id)
 }
 
-// Work has every item worked on until ctx ends and what was being worked on
-// has stopped, and lets go of each once
-// do answers nil. group is what an item belongs to within its lane; done,
-// when not nil, is called after each one done.
-func (sp *Spool) Work(ctx context.Context, group func(*Item) string, do func(context.Context, *Item) error, done func()) {
-	var wg sync.WaitGroup
-	sp.mu.Lock()
-	sp.start = func(lane string) { // with sp.mu held
-		if sp.wakes[lane] == nil {
-			wake := make(chan struct{}, 1)
-			sp.wakes[lane] = wake
-			wg.Go(func() { sp.work(ctx, lane, wake, group, do, done) })
-		}
-	}
-	for lane := range sp.lanes {
-		sp.start(lane)
-	}
-	sp.mu.Unlock()
-	<-ctx.Done()
-	sp.mu.Lock()
-	sp.start = nil // what is taken from here on waits for the next start
-	sp.wakes = map[string]chan struct{}{}
-	sp.mu.Unlock()
-	wg.Wait()
+// Work has every item worked on, while no other replica does, until ctx
+// ends and what was being worked on has stopped. It lets go of each item
+// once do answers nil; do may see one again after a crash. group is what an
+// item belongs to within its lane.
+func (sp *Spool) Work(ctx context.Context, group func(*Item) string, do func(context.Context, *Item) error) {
+	sp.db.Lead(ctx, "spool", func(ctx context.Context) { sp.lead(ctx, group, do) })
 }
 
-func (sp *Spool) work(ctx context.Context, lane string, wake <-chan struct{}, group func(*Item) string, do func(context.Context, *Item) error, done func()) {
+// lead starts each lane's work once it has an item, and wakes it for more.
+func (sp *Spool) lead(ctx context.Context, group func(*Item) string, do func(context.Context, *Item) error) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	every := lookEvery
+	if sp.db.Engine() == store.SQLite {
+		every = time.Minute
+	}
+	wakes := map[string]chan struct{}{}
+	for {
+		var lanes []string
+		err := sp.db.Each(ctx, `SELECT DISTINCT lane FROM spool_items`, nil, func(scan func(...any) error) error {
+			var l string
+			err := scan(&l)
+			lanes = append(lanes, l)
+			return err
+		})
+		wait := every
+		if err != nil {
+			wait = lookEvery
+		}
+		for _, name := range lanes {
+			if wakes[name] == nil {
+				l := &lane{sp: sp, name: name, wake: make(chan struct{}, 1), waits: map[string]*waiting{}, group: group, do: do}
+				wakes[name] = l.wake
+				wg.Go(func() { l.work(ctx) })
+			}
+			select {
+			case wakes[name] <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-sp.wake:
+		case <-time.After(wait):
+		}
+	}
+}
+
+// lane is a lane being worked on.
+type lane struct {
+	sp    *Spool
+	name  string
+	wake  chan struct{}
+	waits map[string]*waiting // the items looked at, by id
+	group func(*Item) string
+	do    func(context.Context, *Item) error
+}
+
+// waiting is what is known of an item once it was looked at.
+type waiting struct {
+	group string
+	next  time.Time
+	tries int
+}
+
+func (l *lane) work(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
-		wait, err := sp.pass(ctx, lane, group, do, done)
+		wait, err := l.pass(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			slog.Warn("can't work on webhooks yet; trying again", "from", lane, "err", err, "in", backoff)
+			slog.Warn("can't work on webhooks yet; trying again", "from", l.name, "err", err, "in", backoff)
 			select {
 			case <-ctx.Done():
 			case <-time.After(backoff):
@@ -228,7 +234,7 @@ func (sp *Spool) work(ctx context.Context, lane string, wake <-chan struct{}, gr
 		backoff = time.Second
 		select {
 		case <-ctx.Done():
-		case <-wake:
+		case <-l.wake:
 		case <-time.After(wait):
 		}
 	}
@@ -236,91 +242,83 @@ func (sp *Spool) work(ctx context.Context, lane string, wake <-chan struct{}, gr
 
 // pass works on the lane's items that can be, oldest first. It answers how
 // long until one that waits is due, or the error that holds up the lane.
-func (sp *Spool) pass(ctx context.Context, lane string, group func(*Item) string, do func(context.Context, *Item) error, done func()) (time.Duration, error) {
-	sp.mu.Lock()
-	entries := slices.Clone(sp.lanes[lane])
-	sp.mu.Unlock()
+func (l *lane) pass(ctx context.Context) (time.Duration, error) {
+	var ids []string
+	if err := l.sp.db.Each(ctx, `SELECT id FROM spool_items WHERE lane = ? ORDER BY received, id`, []any{l.name}, func(scan func(...any) error) error {
+		var id string
+		err := scan(&id)
+		ids = append(ids, id)
+		return err
+	}); err != nil {
+		return 0, err
+	}
 	wait := time.Minute
 	held := map[string]bool{}
-	for _, e := range entries {
+	for _, id := range ids {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		if e.group != "" && held[e.group] {
+		w := l.waits[id]
+		if w != nil && held[w.group] {
 			continue
 		}
-		if left := time.Until(e.next); left > 0 {
-			wait, held[e.group] = min(wait, left), true
-			continue
-		}
-		it, err := sp.read(e)
-		if err != nil {
-			return 0, err
-		}
-		if it == nil {
-			sp.remove(lane, e)
-			continue
-		}
-		if e.group == "" {
-			if e.group = group(it); e.group == "" {
-				e.group = e.name // of none, so it holds up none
-			}
-			if held[e.group] {
+		if w != nil {
+			if left := time.Until(w.next); left > 0 {
+				wait, held[w.group] = min(wait, left), true
 				continue
 			}
 		}
-		err = do(ctx, it)
+		it, err := l.read(ctx, id)
+		if errors.Is(err, store.ErrNoRows) {
+			delete(l.waits, id)
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if w == nil {
+			w = &waiting{group: l.group(it)}
+			if w.group == "" {
+				w.group = "\x00" + id // of none, so it holds up none
+			}
+			l.waits[id] = w
+			if held[w.group] {
+				continue
+			}
+		}
+		err = l.do(ctx, it)
 		var later *Later
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return 0, ctx.Err()
 		case errors.As(err, &later):
-			pause := min(time.Second<<min(e.tries, 6), time.Minute)
-			slog.Info("a webhook waits; trying again", "from", lane, "delivery", it.ID, "err", err, "in", pause)
-			e.tries++
-			e.next = time.Now().Add(pause)
-			wait, held[e.group] = min(wait, pause), true
+			pause := min(time.Second<<min(w.tries, 6), time.Minute)
+			slog.Info("a webhook waits; trying again", "from", l.name, "delivery", id, "err", err, "in", pause)
+			w.tries++
+			w.next = time.Now().Add(pause)
+			wait, held[w.group] = min(wait, pause), true
 			continue
 		case err != nil:
 			return 0, err
 		}
-		if err := os.Remove(filepath.Join(sp.dir, e.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return 0, err // worked on again, which makes nothing twice
+		// Done, so let go of also while stopping. When that fails it is
+		// worked on again, which makes nothing twice.
+		if _, err := l.sp.db.Exec(context.WithoutCancel(ctx), `DELETE FROM spool_items WHERE lane = ? AND id = ?`, l.name, id); err != nil {
+			return 0, err
 		}
-		sp.remove(lane, e)
-		if done != nil {
-			done()
-		}
+		delete(l.waits, id)
 	}
 	return wait, nil
 }
 
-// read reads e's item, or sets one that is damaged aside, never tried for
-// ever, and answers nil.
-func (sp *Spool) read(e *entry) (*Item, error) {
-	path := filepath.Join(sp.dir, e.name)
-	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+func (l *lane) read(ctx context.Context, id string) (*Item, error) {
+	it := &Item{Lane: l.name, ID: id}
+	var received, confirmed int64
+	var header string
+	if err := l.sp.db.Row(ctx, `SELECT source, received, header, body, confirmed FROM spool_items WHERE lane = ? AND id = ?`, []any{l.name, id},
+		&it.Source, &received, &header, &it.Body, &confirmed); err != nil {
 		return nil, err
 	}
-	var it Item
-	if err == nil {
-		err = json.Unmarshal(b, &it)
-	}
-	if err == nil {
-		return &it, nil
-	}
-	slog.Error("can't read a webhook; setting it aside", "file", e.name, "err", err)
-	if err := os.Rename(path, filepath.Join(sp.dir, ".bad-"+e.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return nil, nil
-}
-
-// remove forgets e.
-func (sp *Spool) remove(lane string, e *entry) {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	sp.lanes[lane] = slices.DeleteFunc(sp.lanes[lane], func(o *entry) bool { return o == e })
-	sp.count--
+	it.Received, it.Confirmed = store.Time(received), confirmed != 0
+	return it, json.Unmarshal([]byte(header), &it.Header)
 }
