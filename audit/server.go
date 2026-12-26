@@ -30,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
@@ -44,8 +45,6 @@ const (
 	uiCapability   = "catalog-entity-ui.v1"
 	sinkCapability = "audit-sink.v1"
 	tabID          = "audit"
-	// storeFile is the database in the plugin's data directory.
-	storeFile = "audit.db"
 	// defaultRetentionDays is how long events are kept unless config says.
 	defaultRetentionDays = 90
 )
@@ -73,24 +72,27 @@ type settings struct {
 }
 
 type server struct {
-	health     health.Conditions
-	name       string
-	token      [sha256.Size]byte
-	coreToken  string
-	core       string
-	mux        *http.ServeMux
-	settings   atomic.Pointer[settings]
-	masks      atomic.Pointer[[]masked] // the active restrictions, as reads apply them
-	store      *store
-	verifier   *identity.Verifier
-	authz      *authz.Client
-	audit      *audit.Recorder
-	metrics    *metrics.Registry
-	m          serverMetrics
-	readsMu    sync.Mutex
-	reads      map[string]time.Time // when a reader's query was last recorded, by reader and query
-	now        func() time.Time
-	httpClient *http.Client
+	health    health.Conditions
+	name      string
+	token     [sha256.Size]byte
+	coreToken string
+	core      string
+	mux       *http.ServeMux
+	settings  atomic.Pointer[settings]
+	masks     atomic.Pointer[maskSet] // the active restrictions, as reads apply them
+	store     *store
+	verifier  *identity.Verifier
+	authz     *authz.Client
+	audit     *audit.Recorder
+	// chainProblems is how many problems the chains had at the last look,
+	// and one more; 0 before the first.
+	chainProblems atomic.Int64
+	metrics       *metrics.Registry
+	m             serverMetrics
+	readsMu       sync.Mutex
+	reads         map[string]time.Time // when a reader's query was last recorded, by reader and query
+	now           func() time.Time
+	httpClient    *http.Client
 }
 
 type serverMetrics struct {
@@ -119,7 +121,7 @@ func newServer(token string) *server {
 		bytes:    s.metrics.Gauge("store_bytes", "Size of the store's database"),
 		queries:  s.metrics.Histogram("query_duration_seconds", "How long reading events took", prometheus.DefBuckets, "op"),
 	}
-	s.health.ReadyWhen(health.Configured)
+	s.health.ReadyWhen(health.Configured, records.StoreReady)
 	s.health.SetSeverity(condStore, health.SeverityWarning) // core sends the batch again
 	s.health.SetStatus(condStore, health.Unknown, "NothingReceived", "")
 	s.health.SetStatus(condChain, health.Unknown, "NothingReceived", "")
@@ -175,6 +177,19 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
+}
+
+// writeStoreError answers that the store can't be used: 503 while it is
+// away, which passes by itself, else 500 with what failed.
+func writeStoreError(w http.ResponseWriter, r *http.Request, err error, what string) {
+	if errors.Is(err, records.ErrUnavailable) {
+		slog.WarnContext(r.Context(), what, "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store can't be read or changed right now; try again shortly")
+		return
+	}
+	slog.ErrorContext(r.Context(), what, "err", err)
+	writeError(w, http.StatusInternalServerError, "store_error", what)
 }
 
 func writeError(w http.ResponseWriter, code int, errCode, msg string) {
@@ -256,6 +271,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.settings.Load() != nil)
+	if s.store != nil {
+		s.store.db.SetCondition(&s.health)
+	}
 	s.health.Write(w)
 }
 
@@ -393,14 +411,6 @@ func (s *server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.m.ingested.WithLabelValues(b.Instance).Add(float64(res.added))
-	// Events of a restricted person, such as when the store is filled
-	// again, may bring values of theirs to hide.
-	if p := s.masks.Load(); res.added > 0 && p != nil && len(*p) > 0 {
-		if err := s.reloadMasks(r.Context()); err != nil {
-			s.masks.Store(nil) // read again before the next answer
-			slog.ErrorContext(r.Context(), "restrictions not reloaded", "err", err)
-		}
-	}
 	if len(res.problems) > 0 {
 		s.m.problems.WithLabelValues(b.Instance).Add(float64(len(res.problems)))
 		for _, p := range res.problems {
@@ -462,39 +472,80 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// run prunes old events and measures the store until ctx ends.
+// run deletes old events, on one replica at a time, and measures the store,
+// on each, until ctx ends.
 func (s *server) run(ctx context.Context) {
 	go s.audit.Run(ctx)
+	go s.store.db.Lead(ctx, "prune", s.pruneHourly)
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
-	lastPrune := time.Time{}
+	lastHeld := time.Time{}
 	for {
-		if st := s.settings.Load(); st != nil && s.now().Sub(lastPrune) >= time.Hour {
+		if st := s.settings.Load(); st != nil && s.now().Sub(lastHeld) >= time.Hour {
+			if held, err := s.store.held(ctx, s.now(), st.retention); err == nil {
+				s.m.held.WithLabelValues().Set(float64(held))
+				lastHeld = s.now()
+			}
+		}
+		s.measure(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pruneHourly deletes the events past their retention, until ctx ends.
+func (s *server) pruneHourly(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	last := time.Time{}
+	for {
+		if st := s.settings.Load(); st != nil && s.now().Sub(last) >= time.Hour {
 			now := s.now()
 			n, err := s.store.prune(ctx, now, st.retention)
-			if err != nil {
+			s.m.pruned.WithLabelValues().Add(float64(n))
+			switch {
+			case err == nil:
+				last = now
+			case ctx.Err() == nil:
 				slog.Error("old audit events not deleted", "err", err)
-			} else {
-				lastPrune = now
-				s.m.pruned.WithLabelValues().Add(float64(n))
-				if n > 0 {
-					slog.Info("old audit events deleted", "events", n)
-				}
 			}
-			if held, err := s.store.held(ctx, now, st.retention); err == nil {
-				s.m.held.WithLabelValues().Set(float64(held))
+			if n > 0 {
+				slog.Info("old audit events deleted", "events", n)
 			}
-			s.countHolds(ctx)
-		}
-		s.checkRestrictions(ctx)
-		if events, size, err := s.store.size(ctx); err == nil {
-			s.m.events.WithLabelValues().Set(float64(events))
-			s.m.bytes.WithLabelValues().Set(float64(size))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		}
+	}
+}
+
+// measure sets the gauges, and the conditions that depend on what other
+// replicas stored.
+func (s *server) measure(ctx context.Context) {
+	s.countHolds(ctx)
+	s.checkRestrictions(ctx)
+	s.checkChains(ctx)
+	if events, size, err := s.store.size(ctx); err == nil {
+		s.m.events.WithLabelValues().Set(float64(events))
+		s.m.bytes.WithLabelValues().Set(float64(size))
+	}
+}
+
+// checkChains sets ChainIntact to false when another replica took events
+// with problems since this one last looked.
+func (s *server) checkChains(ctx context.Context) {
+	n, err := s.store.problems(ctx)
+	if err != nil {
+		return
+	}
+	if seen := s.chainProblems.Swap(n + 1); seen > 0 && n+1 > seen {
+		if c, _ := s.health.Get(condChain); c.Status != health.False {
+			s.health.SetStatus(condChain, health.False, "Broken", "new events don't link or verify; see the Audit page's status")
 		}
 	}
 }

@@ -20,7 +20,7 @@ var writesFiles = map[string]string{
 	"docs-source-git/git.go":                  "clones",
 }
 
-var fileWrite = regexp.MustCompile(`\bos\.(WriteFile|Create|CreateTemp|Rename|OpenFile|NewFile)\(`)
+var fileWrite = regexp.MustCompile(`\bos\.(WriteFile|Create|CreateTemp|Rename|OpenFile|NewFile)\(|\bsql\.Open\(`)
 
 // TestRecordsInStore: no plugin keeps records in files of its own.
 func TestRecordsInStore(t *testing.T) {

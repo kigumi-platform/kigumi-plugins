@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 // than typing an id. Only the events of pickWindow are offered, newest
 // first; anything older can still be typed.
 const pickWindow = 30 * 24 * time.Hour
+
+// pickTraces is how many events the traces offered come from.
+const pickTraces = 10000
 
 // pickColumns are the pickers, by id: the column each offers and its label.
 var pickColumns = map[string]struct {
@@ -204,7 +208,7 @@ func (st *store) distinct(ctx context.Context, column, q string, values []string
 	default:
 		return nil, fmt.Errorf("no column %q", column)
 	}
-	conds := []string{column + " != ''"}
+	conds := []string{column + " <> ''"}
 	var args []any
 	if column == "actor" || column == "resource" {
 		conds = append(conds, "NOT "+hiddenSQL(column))
@@ -219,8 +223,8 @@ func (st *store) distinct(ctx context.Context, column, q string, values []string
 		args = append(args, onlyActor)
 	}
 	if q != "" {
-		conds = append(conds, column+` LIKE ? ESCAPE '\'`)
-		args = append(args, "%"+escapeLike(q)+"%")
+		conds = append(conds, `LOWER(`+column+`) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(strings.ToLower(q))+"%")
 	}
 	if len(values) > 0 {
 		conds = append(conds, column+" IN ("+strings.TrimSuffix(strings.Repeat("?,", len(values)), ",")+")")
@@ -228,21 +232,21 @@ func (st *store) distinct(ctx context.Context, column, q string, values []string
 			args = append(args, v)
 		}
 	}
-	rs, err := st.db.QueryContext(ctx, `SELECT `+column+`, COUNT(*), MAX(time), (SELECT type FROM events e2 WHERE e2.`+column+` = events.`+column+` ORDER BY time DESC LIMIT 1)
-		FROM events WHERE `+strings.Join(conds, " AND ")+` GROUP BY `+column+` ORDER BY MAX(time) DESC LIMIT ?`, append(args, limit)...)
-	if err != nil {
-		return nil, err
+	source := `events WHERE ` + strings.Join(conds, " AND ")
+	if column == "trace_id" {
+		// Nearly each event has a trace of its own: the newest are enough.
+		source = `(SELECT trace_id, time FROM ` + source + ` ORDER BY time DESC LIMIT ` + strconv.Itoa(pickTraces) + `) t`
 	}
-	defer rs.Close()
 	var out []distinctValue
-	for rs.Next() {
+	err := st.db.Each(ctx, `SELECT v, c, latest, COALESCE((SELECT e.type FROM events e WHERE e.`+column+` = v AND e.`+column+` <> '' ORDER BY e.time DESC LIMIT 1), '')
+		FROM (SELECT `+column+` AS v, COUNT(*) AS c, MAX(time) AS latest FROM `+source+` GROUP BY `+column+` ORDER BY latest DESC, v LIMIT ?) found
+		ORDER BY latest DESC, v`, append(args, limit), func(scan func(...any) error) error {
 		var d distinctValue
 		var t int64
-		if err := rs.Scan(&d.value, &d.count, &t, &d.sample); err != nil {
-			return nil, err
-		}
+		err := scan(&d.value, &d.count, &t, &d.sample)
 		d.latest = time.Unix(0, t)
 		out = append(out, d)
-	}
-	return out, rs.Err()
+		return err
+	})
+	return out, err
 }

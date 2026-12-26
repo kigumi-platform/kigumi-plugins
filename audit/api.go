@@ -327,10 +327,12 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if err == nil && !f.Tail {
 		total, capped, err = s.store.count(r.Context(), f)
 	}
+	if err == nil {
+		err = s.freshMasks(r.Context())
+	}
 	s.m.queries.WithLabelValues("events").Observe(time.Since(start).Seconds())
 	if err != nil {
-		slog.ErrorContext(r.Context(), "audit events not read", "err", err)
-		writeError(w, http.StatusInternalServerError, "store_error", "the events cannot be read")
+		writeStoreError(w, r, err, "the events cannot be read")
 		return
 	}
 	s.recordRead(r, c, scope, q)
@@ -375,8 +377,11 @@ func (s *server) handleEvent(w http.ResponseWriter, r *http.Request, instance, s
 	}
 	s.restrictFilter(c.sub, &f)
 	rows, _, _, err := s.store.query(r.Context(), f)
+	if err == nil {
+		err = s.freshMasks(r.Context())
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the event cannot be read")
+		writeStoreError(w, r, err, "the event cannot be read")
 		return
 	}
 	if len(rows) == 0 {
@@ -398,7 +403,7 @@ func (s *server) handleEvent(w http.ResponseWriter, r *http.Request, instance, s
 	// which keep an event.
 	if c.all {
 		if it.Holds, err = s.store.holdsOn(r.Context(), rows[0].Instance, rows[0].Seq); err != nil {
-			writeError(w, http.StatusInternalServerError, "store_error", "the event's holds cannot be read")
+			writeStoreError(w, r, err, "the event's holds cannot be read")
 			return
 		}
 	}
@@ -422,11 +427,8 @@ func (s *server) handleTypes(w http.ResponseWriter, r *http.Request) {
 	}
 	types, err := s.store.types(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the types cannot be read")
+		writeStoreError(w, r, err, "the types cannot be read")
 		return
-	}
-	if types == nil {
-		types = []string{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": types})
 }
@@ -444,13 +446,17 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	instances, err := s.store.status(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the status cannot be read")
+		writeStoreError(w, r, err, "the status cannot be read")
 		return
 	}
 	if instances == nil {
 		instances = []instanceStatus{}
 	}
-	events, size, _ := s.store.size(r.Context())
+	events, size, err := s.store.size(r.Context())
+	if err != nil {
+		writeStoreError(w, r, err, "the status cannot be read")
+		return
+	}
 	st := s.settings.Load()
 	days, rules := defaultRetentionDays, []retentionRule{}
 	if st != nil && len(st.retention.rules) > 0 {
@@ -459,7 +465,11 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		days = st.retention.days
 	}
-	holds, _ := s.store.activeHolds(r.Context())
+	holds, err := s.store.activeHolds(r.Context())
+	if err != nil {
+		writeStoreError(w, r, err, "the status cannot be read")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"instances": instances, "events": events, "bytes": size,
 		"retentionDays": days, "retentionRules": rules, "holds": holds})
 }
@@ -515,16 +525,10 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.restrictFilter(c.sub, &f)
-	name := "kigumi-audit-" + s.now().UTC().Format("20060102T150405Z") + map[string]string{"jsonl": ".jsonl", "ocsf": ".ocsf.jsonl", "csv": ".csv"}[format]
-	h := w.Header()
-	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	h.Set("Cache-Control", "no-store")
-	start := time.Now()
-	defer func() { s.m.queries.WithLabelValues("export").Observe(time.Since(start).Seconds()) }()
-	if format == "jsonl" || format == "ocsf" {
-		h.Set("Content-Type", "application/x-ndjson")
-		s.store.each(r.Context(), f, func(row row) error {
-			s.mask(c.sub, &row)
+	contentType, begin, write, end := "application/x-ndjson", func() {}, func(row) error { return nil }, func() error { return nil }
+	switch format {
+	case "jsonl", "ocsf":
+		write = func(row row) error {
 			line := []byte(row.Raw)
 			if format == "ocsf" {
 				// Every stored event has a class OCSF output knows: core
@@ -536,34 +540,76 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 			}
 			_, err := w.Write(append(line, '\n'))
 			return err
-		})
-		return
+		}
+	case "csv":
+		contentType = "text/csv; charset=utf-8"
+		cw := csv.NewWriter(w)
+		begin = func() { cw.Write(csvHeader) }
+		write = func(row row) error { return cw.Write(csvLine(row)) }
+		end = func() error { cw.Flush(); return cw.Error() }
 	}
-	h.Set("Content-Type", "text/csv; charset=utf-8")
-	cw := csv.NewWriter(w)
-	cw.Write([]string{"time", "instance", "seq", "id", "type", "activity", "outcome", "severity", "reason", "actor", "via", "resource", "owner",
-		"changes", "ip", "request", "trace", "status", "correlation", "chain"})
-	s.store.each(r.Context(), f, func(row row) error {
-		s.mask(c.sub, &row)
-		var e specaudit.Event
-		json.Unmarshal([]byte(row.Raw), &e)
-		cols := columnsOf(&e)
-		ip, status := "", ""
-		if e.Source != nil {
-			ip = e.Source.IP
+	name := "kigumi-audit-" + s.now().UTC().Format("20060102T150405Z") + map[string]string{"jsonl": ".jsonl", "ocsf": ".ocsf.jsonl", "csv": ".csv"}[format]
+	start := time.Now()
+	defer func() { s.m.queries.WithLabelValues("export").Observe(time.Since(start).Seconds()) }()
+	started := false
+	begun := func() {
+		if started {
+			return
 		}
-		if e.Request != nil && e.Request.Status != 0 {
-			status = strconv.Itoa(e.Request.Status)
+		started = true
+		h := w.Header()
+		h.Set("Content-Type", contentType)
+		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		h.Set("Cache-Control", "no-store")
+		begin()
+	}
+	err = s.store.pages(r.Context(), f, func(rows []row) error {
+		if err := s.freshMasks(r.Context()); err != nil {
+			return err
 		}
-		var changed []string
-		for _, c := range e.Changes {
-			changed = append(changed, c.Field)
+		begun()
+		for _, row := range rows {
+			s.mask(c.sub, &row)
+			if err := write(row); err != nil {
+				return err
+			}
 		}
-		return cw.Write(csvSafe([]string{e.Time.UTC().Format(time.RFC3339Nano), row.Instance, strconv.FormatUint(row.Seq, 10), e.ID, e.Type,
-			e.Activity, e.Outcome, e.Severity, e.Reason, cols.actor, cols.plugin, cols.resource, cols.owner, strings.Join(changed, " "),
-			ip, cols.requestID, cols.traceID, status, e.CorrelationID, row.Chain}))
+		return nil
 	})
-	cw.Flush()
+	switch {
+	case err != nil && !started:
+		writeStoreError(w, r, err, "the events cannot be read")
+		return
+	case err == nil:
+		begun() // also when no event matched
+		err = end()
+	}
+	if err != nil {
+		// The answer is cut off, so that nobody takes a part of the events
+		// for all of them.
+		slog.ErrorContext(r.Context(), "audit export cut off", "err", err)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+var csvHeader = []string{"time", "instance", "seq", "id", "type", "activity", "outcome", "severity", "reason", "actor", "via", "resource", "owner",
+	"changes", "ip", "request", "trace", "status", "correlation", "chain"}
+
+func csvLine(row row) []string {
+	var e specaudit.Event
+	json.Unmarshal([]byte(row.Raw), &e)
+	cols := columnsOf(&e)
+	status := ""
+	if e.Request != nil && e.Request.Status != 0 {
+		status = strconv.Itoa(e.Request.Status)
+	}
+	var changed []string
+	for _, c := range e.Changes {
+		changed = append(changed, c.Field)
+	}
+	return csvSafe([]string{e.Time.UTC().Format(time.RFC3339Nano), row.Instance, strconv.FormatUint(row.Seq, 10), e.ID, e.Type,
+		e.Activity, e.Outcome, e.Severity, e.Reason, cols.actor, cols.plugin, cols.resource, cols.owner, strings.Join(changed, " "),
+		cols.ip, cols.requestID, cols.traceID, status, e.CorrelationID, row.Chain})
 }
 
 // csvSafe keeps a spreadsheet from taking a cell for a formula.
@@ -604,12 +650,12 @@ func (s *server) handleBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	spans, err := s.store.spans(r.Context(), f.From, f.To)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the events cannot be read")
+		writeStoreError(w, r, err, "the events cannot be read")
 		return
 	}
-	keys, err := s.store.keys(r.Context())
+	keys, err := s.store.publicKeys(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the keys cannot be read")
+		writeStoreError(w, r, err, "the keys cannot be read")
 		return
 	}
 	// Each instance's events go to a file first: a tar entry's size comes
@@ -629,21 +675,26 @@ func (s *server) handleBundle(w http.ResponseWriter, r *http.Request) {
 	for _, sp := range spans {
 		tmp, err := os.CreateTemp("", "kigumi-audit-bundle-*")
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "store_error", "the bundle cannot be made")
+			writeStoreError(w, r, err, "the bundle cannot be made")
 			return
 		}
 		hash := sha256.New()
 		out := io.MultiWriter(tmp, hash)
 		var size int64
-		err = s.store.each(r.Context(), filter{Instance: sp.Instance, SeqFrom: sp.First, SeqTo: sp.Last}, func(row row) error {
-			n, err := io.WriteString(out, row.Raw+"\n")
-			size += int64(n)
-			return err
+		err = s.store.pages(r.Context(), filter{Instance: sp.Instance, SeqFrom: sp.First, SeqTo: sp.Last}, func(rows []row) error {
+			for _, row := range rows {
+				n, err := io.WriteString(out, row.Raw+"\n")
+				size += int64(n)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		tmp.Close()
 		parts = append(parts, part{name: fmt.Sprintf("audit/%s/%020d.jsonl", sp.Instance, sp.First), path: tmp.Name(), size: size, sum: hex.EncodeToString(hash.Sum(nil)), span: sp})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "store_error", "the bundle cannot be made")
+			writeStoreError(w, r, err, "the bundle cannot be made")
 			return
 		}
 	}

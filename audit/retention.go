@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,7 +36,7 @@ const (
 )
 
 // typePattern is a type, or a prefix of types ending in *, as a rule or a
-// hold names them; it is also a SQLite GLOB pattern matching the same.
+// hold names them.
 var typePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}\*?$|^\*$`)
 
 func (r retentionRule) check() error {
@@ -87,15 +88,16 @@ func (r retention) daysFor(typ, class, severity string) int {
 }
 
 // past is SQL true for an event (e) past its retention at now, with its
-// arguments.
+// arguments. The times are written out: PostgreSQL takes a parameter in a
+// CASE for text.
 func (r retention) past(now time.Time) (string, []any) {
-	day := int64(24 * time.Hour)
+	before := func(days int) string { return strconv.FormatInt(now.UnixNano()-int64(days)*int64(24*time.Hour), 10) }
 	if len(r.rules) == 0 {
-		return "e.time < ?", []any{now.UnixNano() - int64(r.days)*day}
+		return "e.time < " + before(r.days), nil
 	}
 	var b strings.Builder
-	args := []any{now.UnixNano()}
-	b.WriteString("e.time < ? - CASE")
+	var args []any
+	b.WriteString("e.time < CASE")
 	in := func(col string, vs []string) string {
 		args = append(args, anys(vs)...)
 		return col + " IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(vs)), ", ") + ")"
@@ -105,8 +107,8 @@ func (r retention) past(now time.Time) (string, []any) {
 		if len(rule.Types) > 0 {
 			var or []string
 			for _, t := range rule.Types {
-				or = append(or, "e.type GLOB ?")
-				args = append(args, t)
+				or = append(or, `e.type LIKE ? ESCAPE '\'`)
+				args = append(args, typeLike(t))
 			}
 			conds = append(conds, "("+strings.Join(or, " OR ")+")")
 		}
@@ -116,11 +118,9 @@ func (r retention) past(now time.Time) (string, []any) {
 		if len(rule.Severities) > 0 {
 			conds = append(conds, in("e.severity", rule.Severities))
 		}
-		b.WriteString(" WHEN " + strings.Join(conds, " AND ") + " THEN ?")
-		args = append(args, int64(rule.Days)*day)
+		b.WriteString(" WHEN " + strings.Join(conds, " AND ") + " THEN " + before(rule.Days))
 	}
-	b.WriteString(" ELSE ? END")
-	args = append(args, int64(r.days)*day)
+	b.WriteString(" ELSE " + before(r.days) + " END")
 	return b.String(), args
 }
 

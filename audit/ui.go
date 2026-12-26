@@ -130,10 +130,9 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, api string) {
 	}
 	// Nothing is answered before the restrictions are known: a read must
 	// not show what one hides.
-	if api != "openapi.yml" && s.masks.Load() == nil {
-		if err := s.reloadMasks(r.Context()); err != nil {
-			slog.ErrorContext(r.Context(), "restrictions not read", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "store_error", "the restrictions can't be read right now; try again")
+	if api != "openapi.yml" && api != "schema" {
+		if err := s.freshMasks(r.Context()); err != nil {
+			writeStoreError(w, r, err, "the restrictions cannot be read")
 			return
 		}
 	}

@@ -200,13 +200,9 @@ This holds on the page, in Details, in the Audit tabs, in searches, in the filte
 
 ## Operations
 
-### Backup
+### Storage and backup
 
-The store is `audit.db` in the plugin's data directory (`KIGUMI_DATA_DIR`), a SQLite database:
-
-```sh
-sqlite3 audit.db ".backup x.db"
-```
+The store is `store.db` in the plugin's data directory, or in [PostgreSQL](../../kigumi/docs/configuration/database.md). It holds a full copy of the recent events, so limit who can read it. Use PostgreSQL for a busy kigumi: many people can then search while old events are deleted.
 
 - **Events are also in kigumi's log,** so you can fill the store again. Stop kigumi, delete the cursor `<audit.dir>/<instance>/sinks/audit.json`, and start kigumi. While it runs, it writes the cursor again. The legal holds come back with the next batch.
 - **Restrictions are only here,** and so is the key their pseudonyms are made with. Without a backup, a lost store shows restricted people again. The health condition `RestrictionsKept` then turns false. Restore a backup, or place them again: **Restrictions** lists each lost one with **Place again**. The log doesn't name the person, so the reason must tell you who it was. Once all are placed again, the condition turns true within a minute.
@@ -217,15 +213,16 @@ See [Backup](../guides/backup.md) for all plugins.
 
 | Condition | False when |
 |---|---|
+| `StoreReady` | The database can't be used. Searches answer `503`, and kigumi keeps the events until it is back. |
 | `StoreWritable` | The last batch couldn't be saved. kigumi sends it again. |
 | `ChainIntact` | An event doesn't link or verify. Also when a number the store has comes again with another event, such as after kigumi's log was restored from an older backup. |
 | `RestrictionsKept` | The audit log has a restriction that the store lost. |
 
-The page works in all three cases.
+The page works in all cases but the first.
 
 ### Size
 
-About 1 KiB per event. The retention limits it, and legal holds add to it. Every batch is synced to disk before kigumi hears it was taken. Old events are deleted every hour.
+About 2 KiB per event, indexes included. The retention limits it, and legal holds add to it. Every batch is synced to disk before kigumi hears it was taken. Old events are deleted every hour.
 
 ### Metrics
 

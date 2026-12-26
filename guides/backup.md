@@ -20,7 +20,7 @@ Plugins that aren't listed here keep nothing.
 
 | Plugin | File | Holds | Back up | If lost |
 |---|---|---|---|---|
-| `audit` | `audit.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes: `sqlite3 audit.db ".backup x.db"` | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until you place them again on the Audit page. `RestrictionsKept` turns false |
+| `audit` | `store.db` | Recent events, restrictions and the key their pseudonyms are made with | Yes | Events come back from core's log. Restrictions do not: restricted people's events show unmasked until you place them again on the Audit page. `RestrictionsKept` turns false |
 | `auth-basic` | `store.db` | Users with their password hashes, and the key that ties each session to a password | Yes | Nobody can sign in with a password |
 | `auth-guest` | `store.db` | The key guest sessions are signed with | No | Guest sessions end |
 | `auth-oidc` | `store.db` | Which provider account holds each user name, sign-ins with their ID tokens, and refresh tokens, encrypted (`lookup`) | Yes | Each name goes to the next account that signs in with it. Its users are signed out within a minute. Until each signs in again, their API tokens stop after `auth.credentials.ownerMaxIdle` |
@@ -45,7 +45,7 @@ Plugins that aren't listed here keep nothing.
 
 ## Make a backup
 
-1. **Copy each SQLite file** (`store.db`, `audit.db`). While kigumi runs, use `sqlite3 store.db ".backup copy.db"`: a plain copy can miss the latest changes. With kigumi stopped, a plain copy is fine.
+1. **Copy each SQLite file** (`store.db`). While kigumi runs, use `sqlite3 store.db ".backup copy.db"`: a plain copy can miss the latest changes. With kigumi stopped, a plain copy is fine.
 2. **Copy core's audit directory at the same time,** so that a restore brings both back to one moment.
 
 In production, give plugins their keys from your secret store, with the `keyFile` of `auth-token` and `auth-oidc` and core's `audit.signingKeyFile`. Those keys are then not in the data directory.

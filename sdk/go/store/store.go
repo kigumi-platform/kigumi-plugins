@@ -400,6 +400,17 @@ func (d *DB) Err() error {
 // Engine is SQLite or Postgres.
 func (d *DB) Engine() string { return d.engine }
 
+// Size is how many bytes the store takes.
+func (d *DB) Size(ctx context.Context) (n int64, err error) {
+	q := `SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`
+	if d.engine == Postgres {
+		q = `SELECT CAST(COALESCE(SUM(pg_total_relation_size(c.oid)), 0) AS BIGINT)
+			FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = current_schema() AND c.relkind = 'r'`
+	}
+	err = d.Row(ctx, q, nil, &n)
+	return n, err
+}
+
 // StoreReady is the condition SetCondition sets.
 const StoreReady = "StoreReady"
 

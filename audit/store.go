@@ -3,187 +3,54 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
-	"database/sql"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
-// The store keeps the recent events in SQLite, each with its columns for
-// filtering and the line as core wrote it. The chain of each instance is
-// checked as events arrive: each event's hash, its link to the one before,
-// and the checkpoints' signatures, so a page can say how far it is signed.
+// The store keeps the recent events, each with its columns for filtering and
+// the line as core wrote it. The chain of each instance is checked as events
+// arrive: each event's hash, its link to the one before, and the
+// checkpoints' signatures, so a page can say how far it is signed.
 
-const schema = `
-CREATE TABLE IF NOT EXISTS events (
-	n          INTEGER PRIMARY KEY AUTOINCREMENT,
-	instance   TEXT NOT NULL,
-	seq        INTEGER NOT NULL,
-	id         TEXT NOT NULL,
-	time       INTEGER NOT NULL,
-	type       TEXT NOT NULL,
-	outcome    TEXT NOT NULL,
-	severity   TEXT NOT NULL,
-	actor      TEXT NOT NULL,
-	groups     TEXT NOT NULL,
-	plugin     TEXT NOT NULL,
-	resource   TEXT NOT NULL,
-	request_id TEXT NOT NULL,
-	trace_id   TEXT NOT NULL,
-	activity   TEXT NOT NULL DEFAULT '',
-	owner      TEXT NOT NULL DEFAULT '',
-	correlation TEXT NOT NULL DEFAULT '',
-	chain      TEXT NOT NULL,
-	raw        TEXT NOT NULL,
-	UNIQUE (instance, seq)
-);
-CREATE INDEX IF NOT EXISTS events_time ON events (time, n);
-CREATE INDEX IF NOT EXISTS events_actor ON events (actor, time);
-CREATE INDEX IF NOT EXISTS events_type ON events (type, time);
-CREATE INDEX IF NOT EXISTS events_resource ON events (resource, time);
-CREATE INDEX IF NOT EXISTS events_trace ON events (trace_id) WHERE trace_id != '';
-CREATE INDEX IF NOT EXISTS events_request ON events (request_id) WHERE request_id != '';
-CREATE TABLE IF NOT EXISTS chains (
-	instance  TEXT PRIMARY KEY,
-	last_seq  INTEGER NOT NULL,
-	last_hash TEXT NOT NULL,
-	signed    INTEGER NOT NULL DEFAULT 0,
-	problems  INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS keys (
-	kid TEXT PRIMARY KEY,
-	pem TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS holds (
-	id             TEXT PRIMARY KEY,
-	created        INTEGER NOT NULL,
-	created_by     TEXT NOT NULL,
-	reason         TEXT NOT NULL,
-	actor          TEXT NOT NULL DEFAULT '',
-	resource       TEXT NOT NULL DEFAULT '',
-	type           TEXT NOT NULL DEFAULT '',
-	correlation    TEXT NOT NULL DEFAULT '',
-	from_time      INTEGER NOT NULL DEFAULT 0,
-	to_time        INTEGER NOT NULL DEFAULT 0,
-	review_by      INTEGER NOT NULL DEFAULT 0,
-	released       INTEGER NOT NULL DEFAULT 0,
-	released_by    TEXT NOT NULL DEFAULT '',
-	release_reason TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS restrictions (
-	id          TEXT PRIMARY KEY,
-	subject     TEXT NOT NULL,
-	pseudonym   TEXT NOT NULL,
-	cutoff      INTEGER NOT NULL,
-	reason      TEXT NOT NULL,
-	created     INTEGER NOT NULL,
-	created_by  TEXT NOT NULL,
-	lifted      INTEGER NOT NULL DEFAULT 0,
-	lifted_by   TEXT NOT NULL DEFAULT '',
-	lift_reason TEXT NOT NULL DEFAULT '',
-	replaces    TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS meta (
-	key   TEXT PRIMARY KEY,
-	value BLOB NOT NULL
-);
-`
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
-// added are the columns of events added since the store was first made,
-// which a store made before gets, empty for the events it holds (they were
-// written before events had them); indexes are made once they are there.
-var added = []string{"activity", "owner", "correlation", "class"}
+var migrations = records.MustLoad(migrationFiles, "migrations")
 
-// backfill fills an added column from the events' lines, for the events
-// stored before it was there, when what it holds is in every line.
-var backfill = map[string]string{
-	"class": `UPDATE events SET class = COALESCE(json_extract(raw, '$.class'), '')`,
-}
-
-const addedIndexes = `
-CREATE INDEX IF NOT EXISTS events_owner ON events (owner, time) WHERE owner != '';
-CREATE INDEX IF NOT EXISTS events_correlation ON events (correlation) WHERE correlation != '';
-`
-
-// migrate adds the columns a store made before lacks.
-func migrate(db *sql.DB) error {
-	have, err := columnNames(db, "events")
-	if err != nil {
-		return err
-	}
-	for _, c := range added {
-		if !have[c] {
-			if _, err := db.Exec(`ALTER TABLE events ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return err
-			}
-			if q, ok := backfill[c]; ok {
-				if _, err := db.Exec(q); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if _, err := db.Exec(addedIndexes); err != nil {
-		return err
-	}
-	if have, err = columnNames(db, "restrictions"); err != nil || have["replaces"] {
-		return err
-	}
-	_, err = db.Exec(`ALTER TABLE restrictions ADD COLUMN replaces TEXT NOT NULL DEFAULT ''`)
-	return err
-}
-
-func columnNames(db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	have := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		have[name] = true
-	}
-	return have, rows.Err()
-}
-
+// store is the events, on the database of the plugin. Replicas share it:
+// what must have an order locks the row of state.
 type store struct {
-	db *sql.DB
-	mu sync.Mutex // one batch written at a time
+	db   *records.DB
+	keys *records.Keys
 }
 
-// openStore opens or makes the database at path. Every commit is synced:
-// core moves past a batch once the plugin took it, so a batch lost after
-// would be lost from the store for good.
-func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
-	if err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec(schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := migrate(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return &store{db: db}, nil
+func newStore(db *records.DB) *store {
+	return &store{db: db, keys: records.NewKeys(db, "keys")}
 }
 
 func (s *store) Close() error { return s.db.Close() }
+
+// lock takes the writers' lock until tx ends, and answers the newest n.
+func lock(tx *records.Tx) (n int64, err error) {
+	if _, err := tx.Exec(`UPDATE state SET n = n WHERE one = 1`); err != nil {
+		return 0, err
+	}
+	err = tx.Row(`SELECT n FROM state WHERE one = 1`, nil, &n)
+	return n, err
+}
 
 // row is an event as the store keeps it.
 type row struct {
@@ -214,25 +81,34 @@ type ingestResult struct {
 // the chain, all or none. Events at or before the last one kept are skipped:
 // core sends a batch again when it did not hear it was taken.
 func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var res ingestResult
-	tx, err := s.db.BeginTx(ctx, nil)
+	err := s.db.Tx(ctx, func(tx *records.Tx) (err error) {
+		res, err = ingest(tx, b)
+		return err
+	})
+	if err != nil {
+		return ingestResult{}, err
+	}
+	return res, nil
+}
+
+func ingest(tx *records.Tx, b auditsink.Batch) (ingestResult, error) {
+	var res ingestResult
+	n, err := lock(tx)
 	if err != nil {
 		return res, err
 	}
-	defer tx.Rollback()
 	st := chainState{}
-	err = tx.QueryRowContext(ctx, `SELECT last_seq, last_hash, signed, problems FROM chains WHERE instance = ?`, b.Instance).
-		Scan(&st.lastSeq, &st.lastHash, &st.signed, &st.problems)
+	err = tx.Row(`SELECT last_seq, last_hash, signed, problems FROM chains WHERE instance = ?`, []any{b.Instance},
+		&st.lastSeq, &st.lastHash, &st.signed, &st.problems)
 	switch {
 	case err == nil:
 		st.known = true
-	case !errors.Is(err, sql.ErrNoRows):
+	case !errors.Is(err, records.ErrNoRows):
 		return res, err
 	}
 	if b.Log != nil {
-		if err := setHolds(ctx, tx, b.Log.Holds); err != nil {
+		if err := setHolds(tx, b.Log.Holds); err != nil {
 			return res, err
 		}
 	}
@@ -241,19 +117,29 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		if err != nil || audit.KeyID(pub) != kid {
 			return res, fmt.Errorf("key %s is not a public key with that id", kid)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO keys (kid, pem) VALUES (?, ?)`, kid, pem); err != nil {
+		if _, err := tx.Exec(`INSERT INTO public_keys (kid, pem) VALUES (?, ?) ON CONFLICT (kid) DO NOTHING`, kid, pem); err != nil {
 			return res, err
 		}
 	}
-	insert, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO events
-		(instance, seq, id, time, type, outcome, severity, actor, groups, plugin, resource, request_id, trace_id,
-		activity, owner, correlation, class, chain, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	cutoffs, err := restricted(tx)
 	if err != nil {
 		return res, err
 	}
-	defer insert.Close()
-	conflicts := false
+	had := map[uint64]string{} // the hashes of the batch's events the store has
+	if st.known && b.First <= st.lastSeq {
+		if err := tx.Each(`SELECT seq, hash FROM events WHERE instance = ? AND seq >= ? AND seq <= ?`, []any{b.Instance, b.First, b.Last},
+			func(scan func(...any) error) error {
+				var seq uint64
+				var hash string
+				err := scan(&seq, &hash)
+				had[seq] = hash
+				return err
+			}); err != nil {
+			return res, err
+		}
+	}
+	insert, sets := inserter{tx: tx}, groupSets{}
+	conflicts, unmasked := false, false
 	for i, raw := range b.Events {
 		seq := b.First + uint64(i)
 		if st.known && seq <= st.lastSeq {
@@ -261,12 +147,10 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 			// different one with its seq is a second chain under the
 			// instance's name, such as core's log restored from an older
 			// backup, and would be lost here unnoticed.
-			if problem, err := conflict(ctx, tx, b.Instance, seq, raw); err != nil {
-				return res, err
-			} else if problem != "" {
+			if hash, ok := had[seq]; ok && !sameEvent(raw, hash) {
 				st.problems++
 				conflicts = true
-				res.problems = append(res.problems, fmt.Sprintf("%s seq %d: %s", b.Instance, seq, problem))
+				res.problems = append(res.problems, fmt.Sprintf("%s seq %d: %s", b.Instance, seq, replacedLog))
 			}
 			res.skipped++
 			continue
@@ -275,55 +159,145 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return res, fmt.Errorf("event %d: %w", seq, err)
 		}
-		problem := s.link(ctx, tx, &st, &e, raw)
+		problem, err := link(tx, &st, &e, raw)
+		if err != nil {
+			return res, err
+		}
 		if problem != "" {
 			st.problems++
 			res.problems = append(res.problems, fmt.Sprintf("%s seq %d: %s", b.Instance, seq, problem))
 		}
 		c := columnsOf(&e)
-		if _, err := insert.ExecContext(ctx, b.Instance, seq, e.ID, e.Time.UnixNano(), e.Type, e.Outcome, e.Severity,
-			c.actor, c.groups, c.plugin, c.resource, c.requestID, c.traceID, e.Activity, c.owner, e.CorrelationID, e.Class, problem, string(raw)); err != nil {
+		if cutoff, ok := cutoffs[c.actor]; ok && e.Time.UnixNano() <= cutoff {
+			unmasked = true
+		}
+		set, err := sets.id(tx, e.Actor.Groups)
+		if err != nil {
+			return res, err
+		}
+		n++
+		if err := insert.add(n, b.Instance, seq, e.ID, e.Time.UnixNano(), e.Type, e.Class, e.Activity, e.Outcome, e.Severity,
+			c.actor, set, c.plugin, c.resource, c.owner, c.requestID, c.traceID, e.CorrelationID,
+			c.session, c.credential, c.ip, c.userAgent, e.Hash, problem, []byte(raw)); err != nil {
 			return res, err
 		}
 		st.lastSeq, st.lastHash, st.known = seq, e.Hash, true
 		res.added++
 	}
+	if err := insert.flush(); err != nil {
+		return res, err
+	}
 	if res.added > 0 || conflicts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO chains (instance, last_seq, last_hash, signed, problems) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (instance) DO UPDATE SET last_seq = excluded.last_seq, last_hash = excluded.last_hash, signed = excluded.signed, problems = excluded.problems`,
-			b.Instance, st.lastSeq, st.lastHash, st.signed, st.problems); err != nil {
+		if _, err := tx.Exec(`INSERT INTO chains (instance, last_seq, last_hash, signed, problems, events) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (instance) DO UPDATE SET last_seq = excluded.last_seq, last_hash = excluded.last_hash, signed = excluded.signed,
+				problems = excluded.problems, events = chains.events + excluded.events`,
+			b.Instance, st.lastSeq, st.lastHash, st.signed, st.problems, res.added); err != nil {
 			return res, err
 		}
 	}
-	return res, tx.Commit()
+	if res.added > 0 {
+		if _, err := tx.Exec(`UPDATE state SET n = ? WHERE one = 1`, n); err != nil {
+			return res, err
+		}
+	}
+	if unmasked { // values of a restricted person came in, to hide too
+		if err := masksChanged(tx); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
 }
 
-// conflict says what is wrong when raw, an event at seq of instance the
-// store has had, is not the one it has: "" when it is, or when the one it
-// had is gone (pruned).
-func conflict(ctx context.Context, tx *sql.Tx, instance string, seq uint64, raw []byte) (string, error) {
-	var had string
-	err := tx.QueryRowContext(ctx, `SELECT json_extract(raw, '$.hash') FROM events WHERE instance = ? AND seq = ?`, instance, seq).Scan(&had)
-	if errors.Is(err, sql.ErrNoRows) {
+const (
+	insertColumns = `n, instance, seq, id, time, type, class, activity, outcome, severity, actor, group_set, plugin, resource, owner,
+		request_id, trace_id, correlation, session, credential, ip, user_agent, hash, chain, raw`
+	// insertRows is how many events one statement writes, so a batch does
+	// not wait for the database once for each.
+	insertRows = 100
+)
+
+// inserter writes events several at a time.
+type inserter struct {
+	tx   *records.Tx
+	rows int
+	args []any
+}
+
+func (i *inserter) add(cols ...any) error {
+	for _, c := range cols {
+		if s, ok := c.(string); ok {
+			c = records.Text(s)
+		}
+		i.args = append(i.args, c)
+	}
+	if i.rows++; i.rows < insertRows {
+		return nil
+	}
+	return i.flush()
+}
+
+func (i *inserter) flush() error {
+	if i.rows == 0 {
+		return nil
+	}
+	one := "(?" + strings.Repeat(", ?", len(i.args)/i.rows-1) + ")"
+	_, err := i.tx.Exec(`INSERT INTO events (`+insertColumns+`) VALUES `+one+strings.Repeat(", "+one, i.rows-1), i.args...)
+	i.rows, i.args = 0, nil
+	return err
+}
+
+// groupSets are the group sets known to be in the store, in a transaction
+// with the writers' lock.
+type groupSets map[string]bool
+
+// id is the id of the set of groups, kept if it is new.
+func (k groupSets) id(tx *records.Tx, groups []string) (string, error) {
+	if len(groups) == 0 {
 		return "", nil
 	}
-	if err != nil {
+	names := make([]string, len(groups))
+	for i, g := range groups {
+		names[i] = records.Text(g)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	sum := sha256.Sum256([]byte(strings.Join(names, "\n")))
+	id := hex.EncodeToString(sum[:16])
+	if k[id] {
+		return id, nil
+	}
+	var n int64
+	if err := tx.Row(`SELECT COUNT(*) FROM group_sets WHERE group_set = ?`, []any{id}, &n); err != nil {
 		return "", err
 	}
+	if n == 0 {
+		for _, name := range names {
+			if _, err := tx.Exec(`INSERT INTO group_sets (group_set, name) VALUES (?, ?)`, id, name); err != nil {
+				return "", err
+			}
+		}
+	}
+	k[id] = true
+	return id, nil
+}
+
+// replacedLog is what is wrong with an event whose seq the store has for
+// another.
+const replacedLog = "a different event with this seq was received before: core's audit log was replaced, such as restored from an older backup; " +
+	"start core under a new audit.instance (see docs/operations/backup.md in kigumi)"
+
+// sameEvent says whether raw is the event with hash.
+func sameEvent(raw []byte, hash string) bool {
 	var e struct {
 		Hash string `json:"hash"`
 	}
-	if json.Unmarshal(raw, &e) != nil || e.Hash != had {
-		return "a different event with this seq was received before: core's audit log was replaced, such as restored from an older backup; " +
-			"start core under a new audit.instance (see docs/operations/backup.md in kigumi)", nil
-	}
-	return "", nil
+	return json.Unmarshal(raw, &e) == nil && e.Hash == hash
 }
 
 // link checks e, the next event of st's chain, and moves st.signed past a
 // checkpoint whose signature holds. It returns what is wrong, "" for
 // nothing.
-func (s *store) link(ctx context.Context, tx *sql.Tx, st *chainState, e *audit.Event, raw []byte) string {
+func link(tx *records.Tx, st *chainState, e *audit.Event, raw []byte) (string, error) {
 	var problems []string
 	if h, err := audit.Hash(raw); err != nil || h != e.Hash {
 		problems = append(problems, "its hash does not match its content: it was changed")
@@ -340,44 +314,56 @@ func (s *store) link(ctx context.Context, tx *sql.Tx, st *chainState, e *audit.E
 		problems = append(problems, "its previous hash is not the hash of the event before it")
 	}
 	if e.Type == audit.CheckpointType {
-		if p := s.checkpoint(ctx, tx, st, e); p != "" {
+		p, err := checkpoint(tx, st, e)
+		if err != nil {
+			return "", err
+		}
+		if p != "" {
 			problems = append(problems, p)
 		}
 	}
-	return strings.Join(problems, "; ")
+	return strings.Join(problems, "; "), nil
 }
 
-func (s *store) checkpoint(ctx context.Context, tx *sql.Tx, st *chainState, e *audit.Event) string {
+func checkpoint(tx *records.Tx, st *chainState, e *audit.Event) (string, error) {
 	c, err := audit.ReadCheckpoint(e)
 	if err != nil {
-		return err.Error()
+		return err.Error(), nil
 	}
 	if st.known && (c.Seq != st.lastSeq || c.Hash != st.lastHash) {
-		return "the checkpoint signs another chain than the one before it"
+		return "the checkpoint signs another chain than the one before it", nil
 	}
 	var pem string
-	if err := tx.QueryRowContext(ctx, `SELECT pem FROM keys WHERE kid = ?`, c.KeyID).Scan(&pem); err != nil {
-		return "the checkpoint's key " + c.KeyID + " was not received"
+	err = tx.Row(`SELECT pem FROM public_keys WHERE kid = ?`, []any{c.KeyID}, &pem)
+	if errors.Is(err, records.ErrNoRows) {
+		return "the checkpoint's key " + c.KeyID + " was not received", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	pub, err := audit.ParsePublicKey([]byte(pem))
 	if err != nil || !c.Verify(e, ed25519.PublicKey(pub)) {
-		return "the checkpoint's signature does not match: the events before it were changed, or it was"
+		return "the checkpoint's signature does not match: the events before it were changed, or it was", nil
 	}
 	if st.known && c.Seq == st.lastSeq {
 		st.signed = c.Seq
 	}
-	return ""
+	return "", nil
 }
 
 // columns are what the store filters an event by.
 type columns struct {
-	actor, groups, plugin, resource, requestID, traceID, owner string
+	actor, plugin, resource, requestID, traceID, owner string
+	session, credential, ip, userAgent                 string
 }
 
 func columnsOf(e *audit.Event) columns {
-	c := columns{actor: e.Actor.Sub, groups: "|"}
-	for _, g := range e.Actor.Groups {
-		c.groups += g + "|"
+	c := columns{actor: e.Actor.Sub, session: e.Actor.Session}
+	if e.Actor.Credential != nil {
+		c.credential = e.Actor.Credential.ID
+	}
+	if e.Source != nil {
+		c.ip, c.userAgent = e.Source.IP, e.Source.UserAgent
 	}
 	if len(e.Actor.Via) > 0 {
 		c.plugin = e.Actor.Via[0].Plugin
@@ -461,6 +447,9 @@ func parseCursor(s string) (*cursor, error) {
 	return &cursor{ti, ni}, nil
 }
 
+// inGroup is SQL true when the group is among the actor's.
+const inGroup = "group_set IN (SELECT group_set FROM group_sets WHERE name = ?)"
+
 func (f filter) where() (string, []any) {
 	var conds []string
 	var args []any
@@ -468,6 +457,10 @@ func (f filter) where() (string, []any) {
 		if v != "" {
 			conds = append(conds, col+" = ?")
 			args = append(args, v)
+			switch col {
+			case "owner", "trace_id", "request_id", "correlation":
+				conds = append(conds, col+" <> ''") // their indexes hold only those
+			}
 		}
 	}
 	if len(f.Types) > 0 {
@@ -500,12 +493,15 @@ func (f filter) where() (string, []any) {
 		args = append(args, f.SeqFrom, f.SeqTo)
 	}
 	if f.Group != "" {
-		conds = append(conds, "groups LIKE ? ESCAPE '\\'")
-		args = append(args, "%|"+escapeLike(f.Group)+"|%")
+		conds = append(conds, "n IN (SELECT n FROM events WHERE "+inGroup+")")
+		args = append(args, f.Group)
 	}
 	if f.Entity != "" {
-		conds = append(conds, "(resource = ? OR actor = ? OR owner = ? OR groups LIKE ? ESCAPE '\\')")
-		args = append(args, f.Entity, f.Entity, f.Entity, "%|"+escapeLike(f.Entity)+"|%")
+		// Each part has its index. As one OR, PostgreSQL may walk all
+		// events by time instead, looking for the few that match.
+		conds = append(conds, "n IN (SELECT n FROM events WHERE resource = ? UNION ALL SELECT n FROM events WHERE owner = ? AND owner <> ''"+
+			" UNION ALL SELECT n FROM events WHERE actor = ? UNION ALL SELECT n FROM events WHERE "+inGroup+")")
+		args = append(args, f.Entity, f.Entity, f.Entity, f.Entity)
 	}
 	if !f.From.IsZero() {
 		conds = append(conds, "time >= ?")
@@ -546,7 +542,7 @@ const countCap = 10000
 func (s *store) count(ctx context.Context, f filter) (n int64, capped bool, err error) {
 	f.Before, f.Tail, f.Offset = nil, false, 0
 	where, args := f.where()
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM events`+where+` LIMIT ?)`, append(args, countCap+1)...).Scan(&n)
+	err = s.db.Row(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM events`+where+` LIMIT ?) AS found`, append(args, countCap+1), &n)
 	if n > countCap {
 		return countCap, true, err
 	}
@@ -568,31 +564,26 @@ func (s *store) query(ctx context.Context, f filter) (rows []row, next *cursor, 
 	if f.Tail {
 		order = " ORDER BY n ASC"
 		last = f.After
-	} else if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(n), 0) FROM events`).Scan(&last); err != nil {
+	} else if err := s.db.Row(ctx, `SELECT n FROM state WHERE one = 1`, nil, &last); err != nil {
 		return nil, nil, 0, err
 	}
 	limit := f.Limit
-	q := `SELECT e.n, e.time, e.instance, e.seq, e.raw, e.chain, COALESCE(c.signed, 0)
-		FROM (SELECT n, time, instance, seq, raw, chain FROM events` + where + order + ` LIMIT ? OFFSET ?) e
-		LEFT JOIN chains c ON c.instance = e.instance` + order
-	rs, err := s.db.QueryContext(ctx, q, append(args, limit+1, f.Offset)...)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	defer rs.Close()
 	var times []int64
-	for rs.Next() {
+	err = s.db.Each(ctx, `SELECT e.n, e.time, e.instance, e.seq, e.raw, e.chain, COALESCE(c.signed, 0)
+		FROM (SELECT n, time, instance, seq, raw, chain FROM events`+where+order+` LIMIT ? OFFSET ?) e
+		LEFT JOIN chains c ON c.instance = e.instance`+order, append(args, limit+1, f.Offset), func(scan func(...any) error) error {
 		var r row
 		var t int64
 		var signed uint64
-		if err := rs.Scan(&r.N, &t, &r.Instance, &r.Seq, &r.Raw, &r.Chain, &signed); err != nil {
-			return nil, nil, 0, err
+		if err := scan(&r.N, &t, &r.Instance, &r.Seq, &r.Raw, &r.Chain, &signed); err != nil {
+			return err
 		}
 		r.Signed = r.Seq <= signed
 		rows = append(rows, r)
 		times = append(times, t)
-	}
-	if err := rs.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, nil, 0, err
 	}
 	if len(rows) > limit {
@@ -609,39 +600,52 @@ func (s *store) query(ctx context.Context, f filter) (rows []row, next *cursor, 
 	return rows, next, last, nil
 }
 
-// event returns one event, nil when the store does not have it.
-func (s *store) event(ctx context.Context, instance string, seq uint64) (*row, error) {
-	var r row
-	var signed uint64
-	err := s.db.QueryRowContext(ctx, `SELECT e.n, e.instance, e.seq, e.raw, e.chain, COALESCE(c.signed, 0) FROM events e
-		LEFT JOIN chains c ON c.instance = e.instance WHERE e.instance = ? AND e.seq = ?`, instance, seq).
-		Scan(&r.N, &r.Instance, &r.Seq, &r.Raw, &r.Chain, &signed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	r.Signed = r.Seq <= signed
-	return &r, err
-}
+// exportPage is how many events pages reads at a time. A variable for tests.
+var exportPage = 1000
 
-// each calls fn with f's events in the order core wrote them, instance by
-// instance, for exports.
-func (s *store) each(ctx context.Context, f filter, fn func(r row) error) error {
-	where, args := f.where()
-	rs, err := s.db.QueryContext(ctx, `SELECT n, instance, seq, raw, chain FROM events`+where+` ORDER BY instance, seq`, args...)
-	if err != nil {
-		return err
-	}
-	defer rs.Close()
-	for rs.Next() {
-		var r row
-		if err := rs.Scan(&r.N, &r.Instance, &r.Seq, &r.Raw, &r.Chain); err != nil {
+// pages calls fn with f's events in the order core wrote them, instance by
+// instance, a page at a time: a slow reader of an export then holds no
+// connection, and no statement runs for as long as the export.
+func (s *store) pages(ctx context.Context, f filter, fn func(rows []row) error) error {
+	instances := []string{f.Instance}
+	if f.Instance == "" {
+		instances = nil
+		if err := s.db.Each(ctx, `SELECT instance FROM chains ORDER BY instance`, nil, func(scan func(...any) error) error {
+			var i string
+			err := scan(&i)
+			instances = append(instances, i)
 			return err
-		}
-		if err := fn(r); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
-	return rs.Err()
+	for _, instance := range instances {
+		f.Instance = instance
+		where, args := f.where() // never empty, as it names the instance
+		for after := uint64(0); ; {
+			var rows []row
+			if err := s.db.Each(ctx, `SELECT n, instance, seq, raw, chain FROM events`+where+` AND seq > ? ORDER BY seq LIMIT ?`,
+				append(slices.Clone(args), after, exportPage), func(scan func(...any) error) error {
+					var r row
+					err := scan(&r.N, &r.Instance, &r.Seq, &r.Raw, &r.Chain)
+					rows = append(rows, r)
+					return err
+				}); err != nil {
+				return err
+			}
+			if len(rows) == 0 {
+				break
+			}
+			if err := fn(rows); err != nil {
+				return err
+			}
+			if len(rows) < exportPage {
+				break
+			}
+			after = rows[len(rows)-1].Seq
+		}
+	}
+	return nil
 }
 
 // span is a run of one instance's events, by seq.
@@ -653,50 +657,37 @@ type span struct {
 // spans are, per instance, the seqs of the events between from and to, then
 // on to the first checkpoint after, so a bundle of them is signed.
 func (s *store) spans(ctx context.Context, from, to time.Time) ([]span, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT instance, MIN(seq), MAX(seq) FROM events WHERE time >= ? AND time < ? GROUP BY instance ORDER BY instance`,
-		from.UnixNano(), to.UnixNano())
-	if err != nil {
+	var out []span
+	if err := s.db.Each(ctx, `SELECT instance, MIN(seq), MAX(seq) FROM events WHERE time >= ? AND time < ? GROUP BY instance ORDER BY instance`,
+		[]any{from.UnixNano(), to.UnixNano()}, func(scan func(...any) error) error {
+			var sp span
+			err := scan(&sp.Instance, &sp.First, &sp.Last)
+			out = append(out, sp)
+			return err
+		}); err != nil {
 		return nil, err
 	}
-	var out []span
-	for rs.Next() {
-		var sp span
-		if err := rs.Scan(&sp.Instance, &sp.First, &sp.Last); err != nil {
-			rs.Close()
-			return nil, err
-		}
-		out = append(out, sp)
-	}
-	rs.Close()
 	for i := range out {
-		var cp sql.NullInt64
-		if err := s.db.QueryRowContext(ctx, `SELECT MIN(seq) FROM events WHERE instance = ? AND seq >= ? AND type = ?`,
-			out[i].Instance, out[i].Last, audit.CheckpointType).Scan(&cp); err != nil {
+		var cp uint64
+		if err := s.db.Row(ctx, `SELECT COALESCE(MIN(seq), 0) FROM events WHERE instance = ? AND seq >= ? AND type = ?`,
+			[]any{out[i].Instance, out[i].Last, audit.CheckpointType}, &cp); err != nil {
 			return nil, err
 		}
-		if cp.Valid {
-			out[i].Last = uint64(cp.Int64)
-		}
+		out[i].Last = max(out[i].Last, cp)
 	}
 	return out, nil
 }
 
-// keys are the public keys received, by key id.
-func (s *store) keys(ctx context.Context) (map[string]string, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT kid, pem FROM keys ORDER BY kid`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
+// publicKeys are core's public keys received, by key id.
+func (s *store) publicKeys(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
-	for rs.Next() {
+	err := s.db.Each(ctx, `SELECT kid, pem FROM public_keys`, nil, func(scan func(...any) error) error {
 		var k, p string
-		if err := rs.Scan(&k, &p); err != nil {
-			return nil, err
-		}
+		err := scan(&k, &p)
 		out[k] = p
-	}
-	return out, rs.Err()
+		return err
+	})
+	return out, err
 }
 
 // instanceStatus is how far the store has one instance's chain.
@@ -712,65 +703,106 @@ type instanceStatus struct {
 }
 
 func (s *store) status(ctx context.Context) ([]instanceStatus, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT c.instance, c.last_seq, c.signed, c.problems, COUNT(e.n), COALESCE(MIN(e.seq), 0), COALESCE(MIN(e.time), 0), COALESCE(MAX(e.time), 0)
-		FROM chains c LEFT JOIN events e ON e.instance = c.instance GROUP BY c.instance ORDER BY c.instance`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
 	var out []instanceStatus
-	for rs.Next() {
+	err := s.db.Each(ctx, `SELECT c.instance, c.last_seq, c.signed, c.problems, c.events,
+			COALESCE((SELECT MIN(seq) FROM events e WHERE e.instance = c.instance), 0),
+			COALESCE((SELECT time FROM events e WHERE e.instance = c.instance ORDER BY seq LIMIT 1), 0),
+			COALESCE((SELECT time FROM events e WHERE e.instance = c.instance ORDER BY seq DESC LIMIT 1), 0)
+		FROM chains c ORDER BY c.instance`, nil, func(scan func(...any) error) error {
 		var st instanceStatus
 		var oldest, newest int64
-		if err := rs.Scan(&st.Instance, &st.Last, &st.Signed, &st.Problems, &st.Events, &st.First, &oldest, &newest); err != nil {
-			return nil, err
+		if err := scan(&st.Instance, &st.Last, &st.Signed, &st.Problems, &st.Events, &st.First, &oldest, &newest); err != nil {
+			return err
 		}
 		if st.Events > 0 {
-			st.Oldest = time.Unix(0, oldest).UTC().Format(time.RFC3339)
-			st.Newest = time.Unix(0, newest).UTC().Format(time.RFC3339)
+			st.Oldest = records.Time(oldest).Format(time.RFC3339)
+			st.Newest = records.Time(newest).Format(time.RFC3339)
 		}
 		out = append(out, st)
-	}
-	return out, rs.Err()
+		return nil
+	})
+	return out, err
 }
 
-// types are the event types the store holds, for the page's filter.
-func (s *store) types(ctx context.Context) ([]string, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT DISTINCT type FROM events ORDER BY type`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	var out []string
-	for rs.Next() {
-		var t string
-		if err := rs.Scan(&t); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rs.Err()
+// problems is how many the chains had, ever.
+func (s *store) problems(ctx context.Context) (n int64, err error) {
+	err = s.db.Row(ctx, `SELECT CAST(COALESCE(SUM(problems), 0) AS BIGINT) FROM chains`, nil, &n)
+	return n, err
 }
+
+// types are the event types the store holds, for the page's filter. It
+// steps from one to the next in the index: there are few, of many events.
+func (s *store) types(ctx context.Context) ([]string, error) {
+	out := []string{}
+	err := s.db.Each(ctx, `WITH RECURSIVE t (type) AS (
+			SELECT MIN(type) FROM events
+			UNION ALL SELECT (SELECT MIN(type) FROM events WHERE type > t.type) FROM t WHERE t.type IS NOT NULL)
+		SELECT type FROM t WHERE type IS NOT NULL`, nil, func(scan func(...any) error) error {
+		var t string
+		err := scan(&t)
+		out = append(out, t)
+		return err
+	})
+	slices.Sort(out)
+	return out, err
+}
+
+// pruneBatch is how many events prune deletes at a time. A variable for
+// tests.
+var pruneBatch = 5000
 
 // prune deletes the events past their retention, a batch at a time so
 // writes are never held up long, but none a legal hold covers. The chain
 // state stays: what comes next still links.
 func (s *store) prune(ctx context.Context, now time.Time, r retention) (int64, error) {
 	past, args := r.past(now)
+	args = append(args, pruneBatch)
 	var total int64
 	for {
-		s.mu.Lock()
-		res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE n IN (SELECT n FROM events e WHERE `+past+` AND NOT `+heldSQL+` ORDER BY n LIMIT 5000)`, args...)
-		s.mu.Unlock()
+		var n int64
+		err := s.db.Tx(ctx, func(tx *records.Tx) error {
+			n = 0
+			gone := map[string]int64{}
+			if err := tx.Each(`DELETE FROM events WHERE n IN (SELECT n FROM events e WHERE `+past+` AND NOT `+heldSQL+` ORDER BY n LIMIT ?) RETURNING instance`,
+				args, func(scan func(...any) error) error {
+					var i string
+					err := scan(&i)
+					gone[i]++
+					n++
+					return err
+				}); err != nil {
+				return err
+			}
+			for _, i := range slices.Sorted(maps.Keys(gone)) {
+				if _, err := tx.Exec(`UPDATE chains SET events = events - ? WHERE instance = ?`, gone[i], i); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		if err != nil {
 			return total, err
 		}
-		n, _ := res.RowsAffected()
 		total += n
-		if n < 5000 {
-			return total, nil
+		if n < int64(pruneBatch) {
+			break
 		}
 	}
+	if total == 0 {
+		return 0, nil
+	}
+	return total, s.pruneGroupSets(ctx)
+}
+
+// pruneGroupSets deletes the group sets no event has.
+func (s *store) pruneGroupSets(ctx context.Context) error {
+	return s.db.Tx(ctx, func(tx *records.Tx) error {
+		if _, err := lock(tx); err != nil { // or ingest could be about to use one
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM group_sets WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.group_set = group_sets.group_set)`)
+		return err
+	})
 }
 
 // heldSQL is true for an event (e) an active legal hold covers.
@@ -780,19 +812,15 @@ const heldSQL = `EXISTS (SELECT 1 FROM holds h WHERE ` + holdMatch + `)`
 func (s *store) held(ctx context.Context, now time.Time, r retention) (int64, error) {
 	past, args := r.past(now)
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events e WHERE `+past+` AND `+heldSQL, args...).Scan(&n)
+	err := s.db.Row(ctx, `SELECT COUNT(*) FROM events e WHERE `+past+` AND `+heldSQL, args, &n)
 	return n, err
 }
 
 // size is the number of events and the database's size in bytes.
 func (s *store) size(ctx context.Context) (events, bytes int64, err error) {
-	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events`).Scan(&events); err != nil {
+	if err = s.db.Row(ctx, `SELECT CAST(COALESCE(SUM(events), 0) AS BIGINT) FROM chains`, nil, &events); err != nil {
 		return
 	}
-	var pages, pageSize int64
-	if err = s.db.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pages); err != nil {
-		return
-	}
-	err = s.db.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
-	return events, pages * pageSize, err
+	bytes, err = s.db.Size(ctx)
+	return events, bytes, err
 }

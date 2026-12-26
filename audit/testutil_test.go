@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +20,8 @@ import (
 	golangjwt "github.com/golang-jwt/jwt/v5"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 	"kigumi.sadman.xyz/kigumi/spec/audit"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
@@ -129,16 +130,46 @@ type world struct {
 	core *fakeCore
 }
 
+// engine is the database the worlds of a test are on; onBoth sets it.
+var engine = records.SQLite
+
+// onBoth runs f on SQLite and on PostgreSQL.
+func onBoth(t *testing.T, f func(t *testing.T)) {
+	t.Helper()
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		engine = e.Engine
+		defer func() { engine = records.SQLite }()
+		f(t)
+	})
+}
+
+// openStore opens an empty store.
+func openStore(t *testing.T) *store {
+	t.Helper()
+	opts := records.Options{Migrations: migrations}
+	if engine == records.Postgres {
+		opts.URL = storetest.Schema(t)
+	} else {
+		opts.DataDir = t.TempDir()
+	}
+	return openAt(t, opts)
+}
+
+func openAt(t *testing.T, opts records.Options) *store {
+	t.Helper()
+	db, err := records.Open(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return newStore(db)
+}
+
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	wd := &world{t: t, core: newFakeCore(t)}
 	wd.s = newServer(testToken)
-	st, err := openStore(filepath.Join(t.TempDir(), storeFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	wd.s.store = st
+	wd.s.store = openStore(t)
 	wd.s.connect(wd.core.srv.URL)
 	go wd.s.audit.Run(t.Context())
 	if rec := wd.call("PUT", "/_kigumi/config", "", `{}`); rec.Code != http.StatusNoContent {

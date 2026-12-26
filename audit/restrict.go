@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
@@ -96,29 +96,15 @@ func pseudonymOf(key []byte, subject string) string {
 
 // subjectKey is the store's key for pseudonyms, made the first time.
 func (s *store) subjectKey(ctx context.Context) ([]byte, error) {
-	var key []byte
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'subject-key'`).Scan(&key)
-	if err == nil {
-		return key, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	key = make([]byte, 32)
-	rand.Read(key)
-	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('subject-key', ?)`, key); err != nil {
-		return nil, err
-	}
-	err = s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'subject-key'`).Scan(&key)
-	return key, err
+	return s.keys.Get(ctx, "subject", 32)
 }
 
 const restrictionColumns = `id, subject, pseudonym, cutoff, reason, created, created_by, lifted, lifted_by, lift_reason, replaces`
 
-func scanRestriction(sc interface{ Scan(...any) error }) (restriction, error) {
+func scanRestriction(scan func(...any) error) (restriction, error) {
 	var x restriction
 	var cutoff, created, lifted int64
-	err := sc.Scan(&x.ID, &x.Subject, &x.Pseudonym, &cutoff, &x.Reason, &created, &x.CreatedBy, &lifted, &x.LiftedBy, &x.LiftReason, &x.Replaces)
+	err := scan(&x.ID, &x.Subject, &x.Pseudonym, &cutoff, &x.Reason, &created, &x.CreatedBy, &lifted, &x.LiftedBy, &x.LiftReason, &x.Replaces)
 	x.Cutoff, x.Created, x.Lifted = time.Unix(0, cutoff).UTC(), time.Unix(0, created).UTC(), timeOf(lifted)
 	return x, err
 }
@@ -133,87 +119,94 @@ func timeOf(n int64) *time.Time {
 
 // restrictions lists them, active first, each newest first.
 func (s *store) restrictions(ctx context.Context) ([]restriction, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT `+restrictionColumns+` FROM restrictions ORDER BY lifted != 0, created DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
 	out := []restriction{}
-	for rs.Next() {
-		x, err := scanRestriction(rs)
-		if err != nil {
-			return nil, err
-		}
+	err := s.db.Each(ctx, `SELECT `+restrictionColumns+` FROM restrictions ORDER BY lifted <> 0, created DESC, id`, nil, func(scan func(...any) error) error {
+		x, err := scanRestriction(scan)
 		out = append(out, x)
-	}
-	return out, rs.Err()
+		return err
+	})
+	return out, err
 }
 
 // subjectCounts are how many events up to cutoff subject did, and how
 // many others did on them or on what they owned.
 func (s *store) subjectCounts(ctx context.Context, subject string, cutoff time.Time) (did, about int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT
-		COALESCE(SUM(actor = ?), 0),
-		COALESCE(SUM(actor != ? AND (resource = ? OR owner = ?)), 0)
+	err = s.db.Row(ctx, `SELECT COUNT(*) FILTER (WHERE actor = ?), COUNT(*) FILTER (WHERE actor <> ?)
 		FROM events WHERE time <= ? AND (actor = ? OR resource = ? OR owner = ?)`,
-		subject, subject, subject, subject, cutoff.UnixNano(), subject, subject, subject).Scan(&did, &about)
+		[]any{subject, subject, cutoff.UnixNano(), subject, subject, subject}, &did, &about)
 	return did, about, err
+}
+
+// restricted are the people with an active restriction, and until when it
+// covers their events.
+func restricted(tx *records.Tx) (map[string]int64, error) {
+	out := map[string]int64{}
+	err := tx.Each(`SELECT subject, cutoff FROM restrictions WHERE lifted = 0`, nil, func(scan func(...any) error) error {
+		var subject string
+		var cutoff int64
+		err := scan(&subject, &cutoff)
+		out[subject] = cutoff
+		return err
+	})
+	return out, err
+}
+
+// masksChanged has every replica read again what restrictions hide.
+func masksChanged(tx *records.Tx) error {
+	_, err := tx.Exec(`UPDATE state SET masks = masks + 1 WHERE one = 1`)
+	return err
+}
+
+// masksVersion is raised with each change of what restrictions hide.
+func (s *store) masksVersion(ctx context.Context) (v int64, err error) {
+	err = s.db.Row(ctx, `SELECT masks FROM state WHERE one = 1`, nil, &v)
+	return v, err
 }
 
 // masks are the active restrictions as reads apply them, with the values
 // the store holds of each person.
 func (s *store) masks(ctx context.Context) ([]masked, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT subject, pseudonym, cutoff FROM restrictions WHERE lifted = 0`)
-	if err != nil {
-		return nil, err
-	}
 	var out []masked
-	for rs.Next() {
+	if err := s.db.Each(ctx, `SELECT subject, pseudonym, cutoff FROM restrictions WHERE lifted = 0`, nil, func(scan func(...any) error) error {
 		var m masked
-		if err := rs.Scan(&m.subject, &m.pseudonym, &m.cutoff); err != nil {
-			rs.Close()
-			return nil, err
+		if err := scan(&m.subject, &m.pseudonym, &m.cutoff); err != nil {
+			return err
 		}
 		inner := strings.Trim(jsonString(m.subject), `"`)
 		m.sub = regexp.MustCompile(`(^|[^A-Za-z0-9._@+/:-])` + regexp.QuoteMeta(inner) + `($|[^A-Za-z0-9._@+-])`)
 		out = append(out, m)
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	for i := range out {
 		m := &out[i]
-		vs, err := s.db.QueryContext(ctx, `SELECT DISTINCT
-			COALESCE(json_extract(raw, '$.actor.session'), ''),
-			COALESCE(json_extract(raw, '$.actor.credential.id'), ''),
-			COALESCE(json_extract(raw, '$.source.ip'), ''),
-			COALESCE(json_extract(raw, '$.source.userAgent'), '')
-			FROM events WHERE actor = ? AND time <= ?`, m.subject, m.cutoff)
-		if err != nil {
-			return nil, err
-		}
-		for vs.Next() {
-			var session, cred, ip, ua string
-			if err := vs.Scan(&session, &cred, &ip, &ua); err != nil {
-				vs.Close()
-				return nil, err
-			}
-			for _, v := range []string{session, cred, ip} {
-				if v != "" && !slices.Contains(m.values, jsonString(v)) {
-					m.values = append(m.values, jsonString(v))
+		values, own := map[string]bool{}, map[string]bool{}
+		if err := s.db.Each(ctx, `SELECT DISTINCT session, credential, ip, user_agent FROM events WHERE actor = ? AND time <= ?`,
+			[]any{m.subject, m.cutoff}, func(scan func(...any) error) error {
+				var session, cred, ip, ua string
+				if err := scan(&session, &cred, &ip, &ua); err != nil {
+					return err
 				}
-			}
-			if ua != "" && !slices.Contains(m.own, jsonString(ua)) {
-				m.own = append(m.own, jsonString(ua))
-			}
-		}
-		vs.Close()
-		if err := vs.Err(); err != nil {
+				values[session], values[cred], values[ip], own[ua] = true, true, true, true
+				return nil
+			}); err != nil {
 			return nil, err
 		}
+		m.values, m.own = jsonStrings(values), jsonStrings(own)
 	}
 	return out, nil
+}
+
+// jsonStrings are the keys of vs but "", as JSON strings.
+func jsonStrings(vs map[string]bool) []string {
+	var out []string
+	for v := range vs {
+		if v != "" {
+			out = append(out, jsonString(v))
+		}
+	}
+	return out
 }
 
 func jsonString(v string) string {
@@ -221,17 +214,28 @@ func jsonString(v string) string {
 	return string(b)
 }
 
-// reloadMasks reads the active restrictions again, after one changed or
-// events of a restricted person came in.
-func (s *server) reloadMasks(ctx context.Context) error {
-	if s.store == nil {
+// maskSet is what restrictions hide, as of a version of the store's.
+type maskSet struct {
+	version int64
+	items   []masked
+}
+
+// freshMasks reads what restrictions hide again when it changed: here, on
+// another replica, or as events of a restricted person came in. A read
+// calls it before it searches and again before it answers what it found.
+func (s *server) freshMasks(ctx context.Context) error {
+	v, err := s.store.masksVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if have := s.masks.Load(); have != nil && have.version == v {
 		return nil
 	}
 	ms, err := s.store.masks(ctx)
 	if err != nil {
 		return err
 	}
-	s.masks.Store(&ms)
+	s.masks.Store(&maskSet{version: v, items: ms}) // what changed since v is read by the next call
 	return nil
 }
 
@@ -243,7 +247,7 @@ func (s *server) activeMasks(self string) []masked {
 		return nil
 	}
 	var out []masked
-	for _, m := range *p {
+	for _, m := range p.items {
 		if m.subject != self {
 			out = append(out, m)
 		}
@@ -357,7 +361,7 @@ func (s *server) restrictFilter(self string, f *filter) {
 // hiddenSQL is SQL true when an event's column names a person restricted
 // from self, up to the cutoff, for what lists values such as the pickers.
 func hiddenSQL(column string) string {
-	return `EXISTS (SELECT 1 FROM restrictions x WHERE x.lifted = 0 AND x.subject != ? AND events.time <= x.cutoff AND events.` + column + ` = x.subject)`
+	return `EXISTS (SELECT 1 FROM restrictions x WHERE x.lifted = 0 AND x.subject <> ? AND events.time <= x.cutoff AND events.` + column + ` = x.subject)`
 }
 
 func (s *server) permRestrict() string { return s.name + ".restriction.manage" }
@@ -391,12 +395,12 @@ func (s *server) handleRestrictions(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.store.restrictions(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be read")
+		writeStoreError(w, r, err, "the restrictions cannot be read")
 		return
 	}
 	lost, err := s.lostRestrictions(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be checked against the audit trail")
+		writeStoreError(w, r, err, "the restrictions cannot be checked against the audit trail")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "lost": lost})
@@ -421,12 +425,12 @@ func (s *server) handleRestrictionPreview(w http.ResponseWriter, r *http.Request
 	}
 	did, about, err := s.store.subjectCounts(r.Context(), subject, cutoff)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the events cannot be counted")
+		writeStoreError(w, r, err, "the events cannot be counted")
 		return
 	}
 	key, err := s.store.subjectKey(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the pseudonym cannot be made")
+		writeStoreError(w, r, err, "the pseudonym cannot be made")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"subject": subject, "pseudonym": pseudonymOf(key, subject),
@@ -504,7 +508,7 @@ func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *cal
 	if req.Replaces != "" {
 		lost, err := s.lostRestrictions(ctx)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "store_error", "the restrictions cannot be checked against the audit trail")
+			writeStoreError(w, r, err, "the restrictions cannot be checked against the audit trail")
 			return
 		}
 		i := slices.IndexFunc(lost, func(l lostRestriction) bool { return l.ID == req.Replaces })
@@ -518,14 +522,14 @@ func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *cal
 	}
 	key, err := s.store.subjectKey(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the pseudonym cannot be made")
+		writeStoreError(w, r, err, "the pseudonym cannot be made")
 		return
 	}
 	x := restriction{ID: newRestrictionID(), Subject: req.Subject, Pseudonym: pseudonymOf(key, req.Subject), Cutoff: cutoff,
 		Reason: req.Reason, Created: s.now().UTC().Truncate(time.Second), CreatedBy: c.sub, Replaces: req.Replaces}
 	did, about, err := s.store.subjectCounts(ctx, x.Subject, cutoff)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", "the events cannot be counted")
+		writeStoreError(w, r, err, "the events cannot be counted")
 		return
 	}
 	data := map[string]any{"id": x.ID, "pseudonym": x.Pseudonym, "cutoff": cutoff.Format(time.RFC3339),
@@ -551,12 +555,8 @@ func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *cal
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the restriction cannot be recorded in the audit trail now, so it is not made; try again")
 		return
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, "store_error", "the restriction cannot be kept")
+		writeStoreError(w, r, err, "the restriction cannot be kept")
 		return
-	}
-	if err := s.reloadMasks(ctx); err != nil {
-		s.masks.Store(nil) // read again before the next answer
-		slog.ErrorContext(ctx, "restrictions not reloaded", "err", err)
 	}
 	writeJSON(w, http.StatusCreated, x)
 }
@@ -592,12 +592,8 @@ func (s *server) handleLift(w http.ResponseWriter, r *http.Request, id string) {
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the lift cannot be recorded in the audit trail now, so it is not made; try again")
 		return
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, "store_error", "the restriction cannot be lifted")
+		writeStoreError(w, r, err, "the restriction cannot be lifted")
 		return
-	}
-	if err := s.reloadMasks(ctx); err != nil {
-		s.masks.Store(nil) // read again before the next answer
-		slog.ErrorContext(ctx, "restrictions not reloaded", "err", err)
 	}
 	writeJSON(w, http.StatusOK, x)
 }
@@ -624,37 +620,57 @@ const restrictionGrace = time.Minute
 // first. One that was lifted, or placed again as another that replaces it,
 // is not lost.
 func (s *store) lostRestrictions(ctx context.Context, placed, lifted string, before time.Time) ([]lostRestriction, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		WITH trail AS (
-			SELECT type, time, actor, json_extract(raw, '$.data.id') AS id, json_extract(raw, '$.data.replaces') AS replaces,
-				json_extract(raw, '$.data.pseudonym') AS pseudonym, json_extract(raw, '$.data.cutoff') AS cutoff, json_extract(raw, '$.data.reason') AS reason
-			FROM events WHERE type IN (?1, ?2) AND outcome = 'success')
-		SELECT id, COALESCE(pseudonym, ''), COALESCE(cutoff, ''), COALESCE(reason, ''), MIN(time), actor FROM trail
-		WHERE type = ?1 AND time < ?3 AND id IS NOT NULL
-			AND id NOT IN (SELECT id FROM restrictions)
-			AND id NOT IN (SELECT replaces FROM restrictions)
-			AND id NOT IN (SELECT id FROM trail WHERE type = ?2 AND id IS NOT NULL)
-			AND id NOT IN (SELECT replaces FROM trail WHERE replaces IS NOT NULL)
-		GROUP BY id ORDER BY MIN(time) DESC, id`, placed, lifted, before.UnixNano())
-	if err != nil {
+	known := map[string]bool{"": true} // kept, lifted or replaced
+	if err := s.db.Each(ctx, `SELECT id, replaces FROM restrictions`, nil, func(scan func(...any) error) error {
+		var id, replaces string
+		err := scan(&id, &replaces)
+		known[id], known[replaces] = true, true
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []lostRestriction{}
-	for rows.Next() {
-		var x lostRestriction
-		var cutoff string
-		var at int64
-		if err := rows.Scan(&x.ID, &x.Pseudonym, &cutoff, &x.Reason, &at, &x.CreatedBy); err != nil {
-			return nil, err
-		}
-		x.Created = time.Unix(0, at).UTC()
-		if x.Cutoff, err = time.Parse(time.RFC3339, cutoff); err != nil {
-			x.Cutoff = x.Created // the latest it can have been
-		}
-		out = append(out, x)
+	var trail []lostRestriction
+	if err := s.db.Each(ctx, `SELECT type, time, actor, raw FROM events WHERE type IN (?, ?) AND outcome = 'success' ORDER BY time`,
+		[]any{placed, lifted}, func(scan func(...any) error) error {
+			var typ, raw string
+			var at int64
+			var x lostRestriction
+			if err := scan(&typ, &at, &x.CreatedBy, &raw); err != nil {
+				return err
+			}
+			var e struct {
+				Data struct {
+					ID, Replaces, Pseudonym, Cutoff, Reason string
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(raw), &e); err != nil {
+				return nil // not one of this plugin's
+			}
+			d := e.Data
+			known[d.Replaces] = true
+			if typ == lifted {
+				known[d.ID] = true
+				return nil
+			}
+			x.ID, x.Pseudonym, x.Reason, x.Created = d.ID, d.Pseudonym, d.Reason, time.Unix(0, at).UTC()
+			var err error
+			if x.Cutoff, err = time.Parse(time.RFC3339, d.Cutoff); err != nil {
+				x.Cutoff = x.Created // the latest it can have been
+			}
+			trail = append(trail, x)
+			return nil
+		}); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	out := []lostRestriction{}
+	for _, x := range trail {
+		if !known[x.ID] && x.Created.Before(before) {
+			known[x.ID] = true // its first event tells of it
+			out = append(out, x)
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 // lostRestrictions are the restrictions the store lost as of now.
@@ -663,7 +679,7 @@ func (s *server) lostRestrictions(ctx context.Context) ([]lostRestriction, error
 }
 
 // checkRestrictions sets RestrictionsKept: a restriction the trail records
-// but the store lost, as when audit.db was lost and filled again, can no
+// but the store lost, as when the database was lost and filled again, can no
 // longer mask its person, who is named only by a pseudonym in the trail. It
 // is true again once each is placed again (replaces) or the store restored.
 func (s *server) checkRestrictions(ctx context.Context) {
@@ -677,64 +693,87 @@ func (s *server) checkRestrictions(ctx context.Context) {
 	case len(lost) > 0:
 		s.health.SetStatus(condRestrictions, health.False, "Lost", fmt.Sprintf(
 			"%d restrictions the audit trail records are not in the store, such as %s: their people's events show unmasked. "+
-				"Restore audit.db from a backup, or place them again under Restrictions on the Audit page", len(lost), lost[0].ID))
+				"Restore the plugin's database from a backup, or place them again under Restrictions on the Audit page", len(lost), lost[0].ID))
 	default:
 		s.health.SetStatus(condRestrictions, health.True, "AllKept", "")
+	}
+}
+
+// once is record, for a transaction that may run again: what the trail took
+// is not recorded twice.
+func once(record func() error) func() error {
+	done := false
+	return func() error {
+		if done {
+			return nil
+		}
+		if err := record(); err != nil {
+			return fmt.Errorf("%w: %v", errNotRecorded, err)
+		}
+		done = true
+		return nil
 	}
 }
 
 // addRestriction keeps x if record, which records it in the trail,
 // succeeds.
 func (s *store) addRestriction(ctx context.Context, x restriction, record func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var active, all int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(lifted = 0 AND subject = ?), 0), COUNT(*) FROM restrictions`, x.Subject).Scan(&active, &all); err != nil {
-		return err
-	}
-	switch {
-	case active > 0:
-		return errActiveRestriction
-	case all >= maxRestrictions:
-		return errTooManyRestrictions
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO restrictions (`+restrictionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', '', ?)`,
-		x.ID, x.Subject, x.Pseudonym, x.Cutoff.UnixNano(), x.Reason, x.Created.UnixNano(), x.CreatedBy, x.Replaces); err != nil {
-		return err
-	}
-	if err := record(); err != nil {
-		return fmt.Errorf("%w: %v", errNotRecorded, err)
-	}
-	return tx.Commit()
+	record = once(record)
+	return s.db.Tx(ctx, func(tx *records.Tx) error {
+		if _, err := lock(tx); err != nil {
+			return err
+		}
+		var active, all int
+		if err := tx.Row(`SELECT COUNT(*) FILTER (WHERE lifted = 0 AND subject = ?), COUNT(*) FROM restrictions`, []any{x.Subject}, &active, &all); err != nil {
+			return err
+		}
+		switch {
+		case active > 0:
+			return errActiveRestriction
+		case all >= maxRestrictions:
+			return errTooManyRestrictions
+		}
+		if _, err := tx.Exec(`INSERT INTO restrictions (`+restrictionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', '', ?)`,
+			x.ID, x.Subject, x.Pseudonym, x.Cutoff.UnixNano(), records.Text(x.Reason), x.Created.UnixNano(), x.CreatedBy, records.Text(x.Replaces)); err != nil {
+			return err
+		}
+		if err := masksChanged(tx); err != nil {
+			return err
+		}
+		return record()
+	})
 }
 
 // liftRestriction lifts the active restriction id if record succeeds.
 func (s *store) liftRestriction(ctx context.Context, id, by, reason string, at time.Time, record func(restriction) error) (restriction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
+	var x restriction
+	recorded := once(func() error { return record(x) })
+	err := s.db.Tx(ctx, func(tx *records.Tx) error {
+		if _, err := lock(tx); err != nil {
+			return err
+		}
+		found := false
+		if err := tx.Each(`SELECT `+restrictionColumns+` FROM restrictions WHERE id = ? AND lifted = 0`, []any{records.Text(id)}, func(scan func(...any) error) (err error) {
+			found = true
+			x, err = scanRestriction(scan)
+			return err
+		}); err != nil {
+			return err
+		}
+		if !found {
+			return errNoRestriction
+		}
+		if _, err := tx.Exec(`UPDATE restrictions SET lifted = ?, lifted_by = ?, lift_reason = ? WHERE id = ?`, at.UnixNano(), by, records.Text(reason), x.ID); err != nil {
+			return err
+		}
+		if err := masksChanged(tx); err != nil {
+			return err
+		}
+		return recorded()
+	})
 	if err != nil {
 		return restriction{}, err
-	}
-	defer tx.Rollback()
-	x, err := scanRestriction(tx.QueryRowContext(ctx, `SELECT `+restrictionColumns+` FROM restrictions WHERE id = ? AND lifted = 0`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return restriction{}, errNoRestriction
-	}
-	if err != nil {
-		return restriction{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE restrictions SET lifted = ?, lifted_by = ?, lift_reason = ? WHERE id = ?`, at.UnixNano(), by, reason, id); err != nil {
-		return restriction{}, err
-	}
-	if err := record(x); err != nil {
-		return restriction{}, fmt.Errorf("%w: %v", errNotRecorded, err)
 	}
 	x.Lifted, x.LiftedBy, x.LiftReason = &at, by, reason
-	return x, tx.Commit()
+	return x, nil
 }

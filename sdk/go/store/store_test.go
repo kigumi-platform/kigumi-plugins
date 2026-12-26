@@ -78,6 +78,14 @@ func TestCalls(t *testing.T) {
 	})
 }
 
+func TestSize(t *testing.T) {
+	storetest.Run(t, ms(v1), func(t *testing.T, e *storetest.Env) {
+		if n, err := e.Open(t).Size(t.Context()); n < 4096 || err != nil {
+			t.Errorf("%d bytes, %v", n, err)
+		}
+	})
+}
+
 // Many writers of one row lose no change.
 func TestConcurrentWrites(t *testing.T) {
 	storetest.Run(t, ms(v1), func(t *testing.T, e *storetest.Env) {

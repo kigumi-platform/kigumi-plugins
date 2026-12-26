@@ -62,6 +62,7 @@ err = db.Tx(ctx, func(tx *store.Tx) error {
 
 - **`Open`** changes the schema when needed. It returns also when PostgreSQL is away, and connects once it is back.
 - **`ErrUnavailable`** is a database that is away. Answer `503` with the code `store_unavailable`.
+- **`Size`** is how many bytes the records take, for a metric.
 - **`SetCondition`** shows `StoreReady` to administrators. Give it a lower severity if the plugin works without its records.
 - **`Tx`** can run your function again after a conflict, so change nothing else in it.
 - **`Text`** cleans text from outside. PostgreSQL refuses some characters SQLite takes.
@@ -84,6 +85,7 @@ If the work reports entity status, call the reporter's `Reset` at its end. Other
 ### Keys and commands
 
 - **`Keys`** keeps a key all copies share, such as the one you sign cookies with. It makes the key on first use, and `Replace` makes another. A key that protects records in the same database belongs in a file instead.
+- **`EnsureKeyFile`** reads such a key from a file, and makes the file when there is none. **`KeyFile`** only reads it, for a key an administrator gives you. Both refuse a key shorter than 32 bytes.
 - **`Use`** opens the store for a command of your plugin, such as one that adds a user. It works while the plugin runs. People run it with `kigumi plugins exec <plugin> <command>`.
 
 ### SQL for both
