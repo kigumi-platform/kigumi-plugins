@@ -7,6 +7,7 @@ Connects kigumi to [Vault](https://developer.hashicorp.com/vault) or [OpenBao](h
 | You want to | Read |
 |---|---|
 | Connect your Vault | [Quick start](#quick-start) |
+| Set it up for production | [Secrets](../guides/secrets.md) |
 | Decide what each team can use | [Limits](#limits) |
 | Declare a team's secrets | [SecretStores](#secretstores) |
 | Find out why a store isn't ready | [If a store isn't ready](#if-a-store-isnt-ready) |
@@ -33,9 +34,12 @@ This connects a team called `payments`, whose secrets are in `teams/payments` of
    vault write auth/kubernetes/role/kigumi-payments \
      bound_service_account_names=kigumi \
      bound_service_account_namespaces=kigumi \
+     audience=vault \
      token_policies=kigumi-payments \
      token_ttl=15m
    ```
+
+   The plugin's pod needs a token for that `audience`. [Run the plugin in its own pod](../guides/secrets.md#2-run-the-plugin-in-its-own-pod) shows how to mount one. Vault 1.21 and later refuse a role without an audience.
 
 3. Configure the connection in `kigumi.yml`:
 
@@ -48,6 +52,7 @@ This connects a team called `payments`, whose secrets are in `teams/payments` of
              address: https://vault.example.com
              auth:
                method: kubernetes
+               tokenFile: /run/secrets/vault/token
              defaults:
                mount: secret
              userLogin:
@@ -145,6 +150,28 @@ In one name, keep the two apart with `-`, `_` or `.` in a form that your group n
 `auth.path` is where the method is mounted, if not at its own name. The file is read each time, so it can change without a restart.
 
 With `kubernetes` and `jwt`, the plugin has a token for each role. It replaces them before they end, and revokes them when it stops.
+
+## Permissions
+
+With a permission plugin, grant this one `catalog.entity.read` on every `SecretStore`, and on the groups that own them. It reads each store from the catalog itself, to hold it to `allow`:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: plugin-reader}
+spec:
+  permissions: [catalog.entity.read]
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: secret-store-vault-reads-stores}
+spec:
+  role: plugin-reader
+  plugins: [secret-store-vault]
+  resources: {types: [catalog-entity], kinds: [secretstore, group]}
+```
+
+If it can't read a store's owner, the store isn't ready, and the message says so.
 
 ## If a store isn't ready
 

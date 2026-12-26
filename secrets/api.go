@@ -430,7 +430,7 @@ func listFailed(w http.ResponseWriter, r *http.Request, st *store, err error) {
 		writeError(w, http.StatusBadRequest, br.code, br.msg)
 	default:
 		slog.WarnContext(r.Context(), "cannot list a SecretStore", "store", st.Ref, "err", err)
-		writeError(w, http.StatusBadGateway, "store_unavailable", "The store is unavailable right now. Try again.")
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "The store is unavailable right now. Try again.")
 	}
 }
 

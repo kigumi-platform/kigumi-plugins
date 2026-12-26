@@ -32,8 +32,11 @@ const (
 // The ways a provider refuses; any other error is one that is down.
 type (
 	// notReady is a store that cannot be used until someone changes it.
-	notReady struct{ msg string }
-	limited  struct{ after int } // seconds
+	notReady struct {
+		msg    string
+		reason string // the word for it in a status, if there is one
+	}
+	limited struct{ after int } // seconds
 	// badRequest is a path or cursor the provider refused.
 	badRequest struct{ code, msg string }
 )
@@ -69,11 +72,11 @@ func (c *connections) of(name string) (connection, error) {
 	case len(cs) == 1:
 		return cs[0], nil
 	case len(cs) > 1:
-		return connection{}, &notReady{fmt.Sprintf("Two plugins have a connection named %q. Ask an administrator to rename one.", name)}
+		return connection{}, &notReady{fmt.Sprintf("Two plugins have a connection named %q. Ask an administrator to rename one.", name), "noConnection"}
 	case len(c.missing) > 0:
 		return connection{}, errDown
 	}
-	return connection{}, &notReady{fmt.Sprintf("There is no connection named %q. Check the name, or ask an administrator to add it.", name)}
+	return connection{}, &notReady{fmt.Sprintf("There is no connection named %q. Check the name, or ask an administrator to add it.", name), "noConnection"}
 }
 
 // problems says what an administrator has to look at, "" when nothing.
@@ -224,7 +227,9 @@ func (b *backends) ask(ctx context.Context, c connection, op, method, rest strin
 	}
 	switch {
 	case e.Status == http.StatusConflict:
-		return &notReady{e.Message}
+		return &notReady{msg: e.Message}
+	case e.Code == secretstore.NotGranted:
+		return &notReady{e.Message, "notGranted"}
 	case e.Status == http.StatusTooManyRequests:
 		n, _ := strconv.Atoi(a.Header.Get("Retry-After"))
 		return &limited{min(max(n, 1), 300)}
@@ -288,7 +293,7 @@ func (b *backends) storeOf(ctx context.Context, st *store) storeHealth {
 	var nr *notReady
 	switch {
 	case errors.As(err, &nr):
-		h.State, h.Message, h.reason = isNotReady, nr.msg, "noConnection"
+		h.State, h.Message, h.reason = isNotReady, nr.msg, nr.reason
 	case err != nil:
 		if ctx.Err() == nil {
 			slog.WarnContext(ctx, "cannot check a SecretStore", "store", st.Ref, "err", err)

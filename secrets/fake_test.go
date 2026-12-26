@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
 )
 
 const (
@@ -73,6 +75,7 @@ type world struct {
 	incomplete bool
 	secrets    map[string]obj // store and key -> what the backend answers
 	notReady   map[string]string
+	ungranted  string          // a store its provider may not read in full
 	down       map[string]bool // providers
 	limited    bool
 	checking   bool // the catalog is what calls the plugin
@@ -354,6 +357,10 @@ func (wd *world) backend(w http.ResponseWriter, r *http.Request, plugin, op stri
 	e := wd.entities[ref]
 	if e == nil || !slices.Contains(mine, e["spec"].(obj)["connection"].(string)) {
 		writeError(w, 404, "no_connection", "")
+		return
+	}
+	if ref == wd.ungranted {
+		writeError(w, 503, secretstore.NotGranted, "It doesn't have access.")
 		return
 	}
 	if op == "store" {

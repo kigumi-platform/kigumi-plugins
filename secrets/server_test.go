@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -143,7 +145,7 @@ func TestListSecrets(t *testing.T) {
 		t.Error("no Retry-After")
 	}
 	wd.set(func() { wd.limited, wd.down["secret-store-vault"] = false, true })
-	wd.get(502, "alice", "/secrets?store="+prod, nil)
+	wd.get(503, "alice", "/secrets?store="+prod, nil)
 
 	wd.flush()
 	denied := 0
@@ -250,6 +252,23 @@ func TestEntitySecrets(t *testing.T) {
 	wd.set(func() { wd.incomplete = true })
 	wd.s.index.Forget()
 	wd.get(503, "alice", "/entity-secrets?entity=workflow:default/ship", nil)
+}
+
+// TestNotGranted checks that a store its provider may not read is told as
+// one to fix, not as an outage.
+func TestNotGranted(t *testing.T) {
+	wd := newWorld(t)
+	wd.set(func() { wd.ungranted = prod })
+	st := &store{Ref: prod, Connection: "vault", place: prod}
+	h := wd.s.backends.storeOf(t.Context(), st)
+	if h.State != isNotReady || h.reason != "notGranted" || h.Message != "It doesn't have access." {
+		t.Errorf("%+v", h)
+	}
+	got, err := wd.s.backends.lookup(t.Context(), st, []secretstore.Name{{Key: "github"}}, 0)
+	var nr *notReady
+	if !errors.As(err, &nr) {
+		t.Errorf("%+v, %v", got, err)
+	}
 }
 
 func TestLocations(t *testing.T) {

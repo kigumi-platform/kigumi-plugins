@@ -288,7 +288,7 @@ func TestPageOutages(t *testing.T) {
 	}
 	wd := newWorld(t)
 	wd.set(func() { wd.down["secret-store-vault"] = true })
-	wd.page(502, "alice", "/api/secrets/secrets?store="+prod, nil)
+	wd.page(503, "alice", "/api/secrets/secrets?store="+prod, nil)
 	if rec := wd.page(200, "alice", "/api/secrets/entity?entity=workflow:default/deploy", nil); !strings.Contains(rec.Body.String(), `"unavailable"`) || strings.Contains(rec.Body.String(), `"missing"`) {
 		t.Errorf("%s", rec.Body)
 	}

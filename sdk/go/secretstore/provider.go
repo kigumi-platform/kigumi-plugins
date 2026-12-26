@@ -137,6 +137,10 @@ func (p *Provider) listConnections(w http.ResponseWriter, r *http.Request, conns
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// NotGranted is the code of the 503 for a store whose owner the plugin may
+// not read: unlike other 503s it lasts until someone grants it.
+const NotGranted = "plugin_not_granted"
+
 // find reads the store ref names from the catalog and holds it to its
 // connection's limits, or answers the request. bad is a store outside them.
 func (p *Provider) find(w http.ResponseWriter, r *http.Request, conns map[string]*conn, ref string) (c *conn, st Store, bad *NotReadyError, ok bool) {
@@ -145,13 +149,12 @@ func (p *Provider) find(w http.ResponseWriter, r *http.Request, conns map[string
 		writeError(w, http.StatusBadRequest, "bad_request", "store must be a SecretStore's ref, such as secretstore:default/payments-prod")
 		return nil, st, nil, false
 	}
-	raw, err := p.catalog.ReadFull(r.Context(), full)
+	raw, err := p.catalog.ReadAsPlugin(r.Context(), full)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such SecretStore")
 		return nil, st, nil, false
 	case err != nil:
-		// ErrIncomplete too: a store read in part has an owner in doubt.
 		slog.WarnContext(r.Context(), "cannot read a SecretStore from the catalog", "store", full, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
 		return nil, st, nil, false
@@ -162,6 +165,13 @@ func (p *Provider) find(w http.ResponseWriter, r *http.Request, conns map[string
 	if err := json.Unmarshal(raw, &e); err != nil {
 		slog.WarnContext(r.Context(), "cannot read a SecretStore's spec", "store", full)
 		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the SecretStore can't be read right now")
+		return nil, st, nil, false
+	}
+	if e.Spec.Owner == "" {
+		// A store has an owner, so the catalog left out one the plugin may
+		// not read. The limits go by it: without it the store isn't used.
+		slog.WarnContext(r.Context(), "the plugin needs catalog.entity.read on the group that owns a SecretStore", "store", full)
+		writeError(w, http.StatusServiceUnavailable, NotGranted, "The plugin that connects this store doesn't have access to the store's owner in the catalog. Ask an administrator.")
 		return nil, st, nil, false
 	}
 	if c = conns[e.Spec.Connection]; c == nil {
@@ -268,7 +278,9 @@ func (p *Provider) failed(w http.ResponseWriter, r *http.Request, c *conn, st St
 		writeError(w, http.StatusTooManyRequests, "rate_limited", c.Title+" limits calls right now; try again soon")
 	default:
 		slog.WarnContext(r.Context(), "secret backend failed", "connection", c.Name, "store", st.Ref, "err", err)
-		writeError(w, http.StatusBadGateway, "store_unavailable", c.Title+" is unavailable right now")
+		// Not a 502, which core counts as this plugin failing: after a few it
+		// would stop calling it for the stores of other connections too.
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", c.Title+" is unavailable right now")
 	}
 }
 

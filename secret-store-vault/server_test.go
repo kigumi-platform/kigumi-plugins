@@ -132,7 +132,7 @@ func (g *rig) start(core, cfg string) {
 
 func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 	name, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/secretstore/default/")
-	if !ok || r.URL.Query().Get("full") != "true" || r.Header.Get("X-Kigumi-Identity") != "" {
+	if !ok || r.URL.RawQuery != "" || r.Header.Get("X-Kigumi-Identity") != "" {
 		g.t.Errorf("unexpected call to core: %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -341,7 +341,7 @@ func TestOneOfMany(t *testing.T) {
 		t.Errorf("%+v", h)
 	}
 	g.vault.set(func() { delete(g.vault.mounts, "secret") })
-	g.json(502, "GET", "/secrets?store=secretstore:default/payments", "", nil)
+	g.json(503, "GET", "/secrets?store=secretstore:default/payments", "", nil)
 	if h := g.store("payments"); h.Reason != "noAccess" {
 		t.Errorf("%+v", h)
 	}
@@ -464,6 +464,28 @@ func TestCheckStores(t *testing.T) {
 	}
 }
 
+// TestNotGranted checks that a store whose owner the catalog leaves out, as
+// the plugin may not read it, is told as a missing grant, not as an outage,
+// and isn't used.
+func TestNotGranted(t *testing.T) {
+	g := newRig(t)
+	const store = "secretstore:default/payments"
+	delete(g.stores["payments"], "owner")
+	names := `{"store":"` + store + `","secrets":[{"key":"github"}]}`
+	for _, c := range [][3]string{
+		{"GET", "/store?store=" + store, ""}, {"GET", "/secrets?store=" + store, ""},
+		{"POST", "/lookup", names}, {"POST", "/locations", names},
+	} {
+		var e struct{ Error struct{ Code string } }
+		if g.json(http.StatusServiceUnavailable, c[0], c[1], c[2], &e); e.Error.Code != secretstore.NotGranted {
+			t.Errorf("%s: %q", c[1], e.Error.Code)
+		}
+	}
+	if len(g.vault.requests) > 0 {
+		t.Errorf("Vault was asked: %v", g.vault.requests)
+	}
+}
+
 func TestLinksAndCommands(t *testing.T) {
 	g := newRig(t)
 	var conns struct{ Items []map[string]any }
@@ -515,8 +537,8 @@ func TestVaultDown(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	g.vault.set(func() { g.vault.down = 503 })
-	g.json(502, "POST", "/lookup", lookupBody("payments", "github"), nil)
-	g.json(502, "GET", "/secrets?store=secretstore:default/payments", "", nil)
+	g.json(503, "POST", "/lookup", lookupBody("payments", "github"), nil)
+	g.json(503, "GET", "/secrets?store=secretstore:default/payments", "", nil)
 	if h := g.store("checkout"); h.State != "unavailable" || h.Reason != "unreachable" {
 		t.Errorf("%+v", h)
 	}
@@ -532,7 +554,7 @@ func TestVaultDown(t *testing.T) {
 	// A redirect is not followed: the token would go along.
 	forget()
 	g.vault.set(func() { g.vault.down = 307 })
-	g.json(502, "POST", "/lookup", lookupBody("payments", "github"), nil)
+	g.json(503, "POST", "/lookup", lookupBody("payments", "github"), nil)
 	g.vault.set(func() { g.vault.down = 0 })
 	forget()
 	if got := g.lookup("payments", "github"); got[0].State != "found" {

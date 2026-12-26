@@ -7,6 +7,7 @@ It asks the plugins that connect secret backends, such as [secret-store-vault](.
 | You want to | Read |
 |---|---|
 | Turn it on | [Quick start](#quick-start) |
+| Set it up for production | [Secrets](../guides/secrets.md) |
 | Find a secret, or see what an app uses | [In the browser](#in-the-browser) |
 | Let someone pick a secret in a form | [Pick a secret in a form](#pick-a-secret-in-a-form) |
 | Let people see their secrets | [Permissions](#permissions) |
@@ -114,7 +115,7 @@ Sharing a store lets the other team's entities use it. It doesn't let that team 
 
 Without a permission plugin, everyone can see them.
 
-**The plugin** reads the catalog as itself. Grant it `catalog.entity.read` on every `SecretStore`, on what names secrets, and on what those refer to. What it can't read, it can't check.
+**The plugin** reads the catalog as itself. Grant it `catalog.entity.read` on every kind. Any app or workflow can name a secret, and the plugin needs to read all that is related to it. What it can't read, it can't check.
 
 Each time someone lists or looks up a store's secrets, on the page or in a form, or is refused, the audit trail has a `secrets.secret.discover` event with the store and the folder. Opening an app's Secrets tab gives one for each store it shows secrets of, with the app.
 
