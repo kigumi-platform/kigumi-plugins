@@ -297,11 +297,16 @@ const peopleTTL = 5 * time.Minute
 // get answers user from the catalog; one it does not have has no address.
 func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 	c.mu.Lock()
-	if p, ok := c.m[user]; ok && c.s.now().Sub(p.at) < peopleTTL {
-		c.mu.Unlock()
-		return p.person, nil
-	}
+	last, known := c.m[user]
 	c.mu.Unlock()
+	if known {
+		if c.s.now().Sub(last.at) < peopleTTL {
+			return last.person, nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, knownWait)
+		defer cancel()
+	}
 	var e struct {
 		Metadata struct {
 			Title string `json:"title"`
@@ -317,6 +322,9 @@ func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 	_, name, _ := strings.Cut(strings.TrimPrefix(user, "user:"), "/")
 	err := c.s.coreGet(ctx, core.Path("catalog.v1", "", "/entities/user/default/"+name), &e)
 	if err != nil && !errors.Is(err, core.ErrNotFound) { // nobody of that name: all empty
+		if known {
+			return last.person, nil // as the catalog last had them
+		}
 		return person{}, err
 	}
 	p := person{Name: e.Spec.Profile.DisplayName, Email: e.Spec.Profile.Email, Timezone: e.Spec.Profile.Timezone}

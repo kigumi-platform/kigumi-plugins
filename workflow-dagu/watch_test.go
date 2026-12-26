@@ -304,13 +304,21 @@ func TestWatchCatalogWait(t *testing.T) {
 	}
 }
 
-// TestWatchNoCatalog: without a catalog no Workflow runs a DAG, and that is
-// known, so runs are passed over at once rather than held.
+// TestWatchNoCatalog: the plugin requires a catalog, so runs wait for one
+// as they do for a catalog that is starting, and are passed over after
+// catalogWait.
 func TestWatchNoCatalog(t *testing.T) {
 	wd := newWorld(t)
 	watching(t, wd)
 	wd.noCatalog = true
 	wd.runs = runs(run("cleanup", "c1", "failed", "", -time.Minute))
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wd.s.watcher.state.Seen["cleanup/c1"]; ok {
+		t.Fatal("passed over before catalogWait")
+	}
+	wd.s.now = func() time.Time { return watchNow.Add(catalogWait) }
 	if err := wd.s.watchOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}

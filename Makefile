@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod build test fmt agents docs-check docs-lint docs-lint-update images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod race-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -61,7 +61,12 @@ mod:
 		out=$$(cd $$m && GOWORK=off go mod tidy -diff 2>&1) || { echo "go mod tidy needed in $$m:"; echo "$$out" | head -20; fail=1; }; \
 	done; exit $$fail
 
-test: fmt mod agents docs-check docs-lint images-check
+# race-check fails on a Makefile that runs Go tests without -race: plugins
+# answer many people at once, and a race shows only when it is looked for.
+race-check:
+	@if grep -n 'go test' */Makefile sdk/go/Makefile | grep -v -e '-race'; then echo "run go test with -race"; exit 1; fi
+
+test: fmt mod race-check agents docs-check docs-lint images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \

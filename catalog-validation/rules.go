@@ -318,9 +318,6 @@ func (s *server) fetchRules(ctx context.Context) (*ruleSet, bool, error) {
 		}
 		rs.add(r)
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return nil, false, err
-	}
 	if err == nil && s.metrics != nil {
 		s.metrics.rules.WithLabelValues("applied").Set(float64(len(rs.rules)))
 		s.metrics.rules.WithLabelValues("invalid").Set(float64(invalid))

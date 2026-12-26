@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -57,7 +58,8 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
-	authz     *authz.Client
+	authz     *authz.Client // permissions() makes it
+	authzOnce sync.Once
 	// workflows are the catalog's Workflows whose runs are deployments.
 	workflows catalog.Cache[[]deployWorkflow]
 	answers   answerCache
@@ -92,10 +94,9 @@ func (s *server) catalog() *catalog.Client {
 	return &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
+// permissions is made at the first request, when core's address is known.
 func (s *server) permissions() *authz.Client {
-	if s.authz == nil {
-		s.authz = &authz.Client{Core: s.core, Token: s.coreToken}
-	}
+	s.authzOnce.Do(func() { s.authz = &authz.Client{Core: s.core, Token: s.coreToken} })
 	return s.authz
 }
 
@@ -193,7 +194,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{engineCap, "permission.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "refuse", "workflow.v1": "hide", "permission.v1": "refuse"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", "workflow.v1": "refuse", "permission.v1": "refuse"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, engineCap: {permissions.WorkflowRunRead}},

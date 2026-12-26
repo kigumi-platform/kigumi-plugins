@@ -96,8 +96,11 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 	if c == nil {
 		return outcome{wait: 30 * time.Second}
 	}
-	subs, _ := s.subs.Load(ctx)
+	subs, complete := s.subs.Load(ctx)
 	i := slices.IndexFunc(subs, func(sub *subscription) bool { return sub.Ref == ref })
+	if i < 0 && !complete {
+		return outcome{wait: retryMin} // not read yet isn't gone
+	}
 	if i < 0 || subs[i].Suspend {
 		return outcome{wait: 30 * time.Second} // reconcile ends this sender, or empties the queue
 	}

@@ -214,6 +214,37 @@ func TestBadAnswerIsProblem(t *testing.T) {
 	}
 }
 
+// Every source gone at once, as while the only one is replaced, takes
+// nothing away: the entities stay, with a problem that says why, until a
+// source is there again.
+func TestEverySourceGone(t *testing.T) {
+	s, ft := newTestServer(t)
+	rootA, rootB := twoSources(t, s)
+	coreOf(s).setSources()
+	ft.tick()
+	x := s.index()
+	if x.get("component:default/payments") == nil || x.get("component:default/ledger") == nil {
+		t.Fatal("the entities went with their sources")
+	}
+	if got := problemTexts(x); !strings.Contains(strings.Join(got, "\n"), "no catalog source is installed") {
+		t.Errorf("problems %q", got)
+	}
+	coreOf(s).setSources("catalog-source-fs", rootA, "catalog-source-git", rootB)
+	ft.tick()
+	if x = s.index(); len(x.problems) != 0 || !x.complete || x.get("component:default/payments") == nil {
+		t.Errorf("back: complete %v, problems %q", x.complete, problemTexts(x))
+	}
+}
+
+// A catalog that never had a source can't say what is absent.
+func TestNoSource(t *testing.T) {
+	s, _ := newTestServer(t)
+	applyAndWait(t, s, "{}")
+	if s.index().complete {
+		t.Error("complete without a source")
+	}
+}
+
 func TestSourceRemovedFromListIsDropped(t *testing.T) {
 	s, ft := newTestServer(t)
 	rootA, _ := twoSources(t, s)

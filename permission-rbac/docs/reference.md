@@ -83,6 +83,8 @@ The next complete answer loads as usual. The [group hierarchy](policies.md#group
 
 If the catalog can't be read, or there is none, the policies in force stay. The policy page shows the problem. Until the first load, the plugin answers `503`.
 
+A check about a catalog entity needs that entity, so it gets `503` too, and the caller denies it. Other checks are answered as usual.
+
 ## When policies don't load
 
 One problem in any document rejects the whole change, and the last good policies stay in force.

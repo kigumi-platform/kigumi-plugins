@@ -28,6 +28,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | [`logs`](docs/running.md#logs) | Logs so that core can read it, and passes request ids and traces on. |
 | [`tracing`](docs/running.md#tracing) | Sends the plugin's own spans. |
 | [`metrics`](docs/running.md#metrics) | Serves Prometheus metrics. |
+| [`coretest`](docs/running.md#coretest) | Tests what the plugin does while another one is down. |
 | [`route`](docs/running.md#route) | Names the route of each request for core's metrics. |
 
 **[People and secrets](docs/security.md)**

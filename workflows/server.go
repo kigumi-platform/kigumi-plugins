@@ -378,7 +378,7 @@ func (s *server) manifest() map[string]any {
 			// A pull request's check, as the trigger's service account (reportStatus).
 			"scm.v1": {permissions.ScmStatusCreate}},
 		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "cdevents.v1", "notify.v1"},
-		"whenDown": map[string]string{"catalog.v1": "refuse", "workflow.v1": "refuse", "permission.v1": "refuse", "entity-status.v1": "hide", "picker.v1": "refuse", "scm.v1": "hide", "registry.v1": "hide", "cdevents.v1": "hide", "notify.v1": "hide"},
+		"whenDown": map[string]string{"catalog.v1": "refuse", "workflow.v1": "refuse", "permission.v1": "refuse", "entity-status.v1": "hide", "picker.v1": "hide", "scm.v1": "hide", "registry.v1": "hide", "cdevents.v1": "hide", "notify.v1": "hide"},
 		// To a Workflow's owners, of a fork's pull request waiting for approval.
 		"notifications": notifyTopics,
 		"permissions": []map[string]string{

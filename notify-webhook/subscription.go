@@ -158,9 +158,6 @@ func (s *server) fetchSubscriptions(ctx context.Context) ([]*subscription, bool,
 		}
 		list = append(list, sub)
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return list, true, nil
-	}
 	if err == nil {
 		for _, e := range all {
 			s.reportSubscription(ctx, e)

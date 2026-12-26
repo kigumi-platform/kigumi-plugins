@@ -52,7 +52,7 @@ The answer is `202 {"recipients": 2}` once every inbox has it. Other channels fo
 | `timestamps` | No | Up to 10 [times to show in the text](#times-in-the-text). |
 
 - **Text is plain text.** Markup isn't rendered anywhere.
-- **Groups count by their direct members.** All recipients together can be at most `maxRecipients` people.
+- **Groups count by their direct members.** While the catalog is down, a group you sent to before goes to the members it last had. All recipients together can be at most `maxRecipients` people.
 - **Labels** are what people can silence on. The delivery record shows them.
 
 The [contract](../../../kigumi/spec/capabilities/notify.v1/openapi.yml) has every field.

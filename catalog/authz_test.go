@@ -557,18 +557,18 @@ func TestAuthzNoProviderExpiresAfterTTL(t *testing.T) {
 	s.now = clk.now
 	f.status = 404
 	for i := 0; i < 3; i++ {
-		clk.advance(3 * time.Second)
+		clk.advance(noProviderTTL / 4)
 		if rec := unprovidedCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
 			t.Fatal(rec.Code)
 		}
 	}
 	if n, _ := f.stats(); n != 1 {
-		t.Fatalf("%d calls within 10s, want 1", n)
+		t.Fatalf("%d calls within %s, want 1", n, noProviderTTL)
 	}
 	// A provider appears; the next call after the TTL notices.
 	f.status = 0
 	f.deny = denyRefs("group:default/g2")
-	clk.advance(5 * time.Second)
+	clk.advance(noProviderTTL)
 	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
 	var l listResp
 	json.Unmarshal(rec.Body.Bytes(), &l)

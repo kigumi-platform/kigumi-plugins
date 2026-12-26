@@ -244,7 +244,7 @@ type group struct {
 }
 
 // recipients answers the people to names, groups by their members as the
-// catalog has them now, each once with every reason, sorted, and the
+// catalog has them (memberCache), each once with every reason, sorted, and the
 // groups: errTooMany past max people. A user ref needs no catalog; a
 // group does.
 func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipient, []group, error) {
@@ -278,41 +278,14 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 			}
 			continue
 		}
-		var e struct {
-			Metadata struct {
-				Title string `json:"title"`
-			} `json:"metadata"`
-			Spec struct {
-				Profile struct {
-					DisplayName string `json:"displayName"`
-					Email       string `json:"email"`
-					Timezone    string `json:"timezone"`
-				} `json:"profile"`
-			} `json:"spec"`
-			Relations []struct {
-				Type      string `json:"type"`
-				TargetRef string `json:"targetRef"`
-			} `json:"relations"`
-		}
-		err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &e)
-		if errors.Is(err, core.ErrNotInstalled) {
-			return nil, nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
-		}
-		if errors.Is(err, core.ErrNotFound) {
-			return nil, nil, &badRecipient{ref, "no such group in the catalog"}
-		}
+		g, members, err := s.members.get(ctx, ref, ns, name)
 		if err != nil {
 			return nil, nil, err
 		}
-		g := group{Ref: ref, Name: cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, name), Email: e.Spec.Profile.Email,
-			Zone: timezone.Load(e.Spec.Profile.Timezone, timezone.Org())}
 		groups = append(groups, g)
-		// Service accounts are members too, but get no notifications.
-		for _, rel := range e.Relations {
-			if rel.Type == "hasMember" && strings.HasPrefix(rel.TargetRef, "user:default/") {
-				if err := add(rel.TargetRef, reason{Type: reasonGroup, Ref: ref}); err != nil {
-					return nil, nil, err
-				}
+		for _, u := range members {
+			if err := add(u, reason{Type: reasonGroup, Ref: ref}); err != nil {
+				return nil, nil, err
 			}
 		}
 	}
@@ -322,6 +295,91 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 	}
 	slices.SortFunc(out, func(a, b recipient) int { return strings.Compare(a.User, b.User) })
 	return out, groups, nil
+}
+
+// memberCache keeps each group a sender named as the catalog last had it,
+// for while the catalog is down: its people are still told, those known
+// then. A catalog that answers is always asked.
+type memberCache struct {
+	s *server
+
+	mu sync.Mutex
+	m  map[string]cachedGroup
+}
+
+type cachedGroup struct {
+	group   group
+	members []string // user refs
+}
+
+const (
+	// maxGroupsKept bounds the groups kept; more start it over.
+	maxGroupsKept = 5000
+	// knownWait is how long the catalog is waited for when what it last
+	// had is known.
+	knownWait = 2 * time.Second
+)
+
+// get answers the group ref and its members' user refs, or a
+// *badRecipient when there is no such group.
+func (c *memberCache) get(ctx context.Context, ref, ns, name string) (group, []string, error) {
+	var e struct {
+		Metadata struct {
+			Title string `json:"title"`
+		} `json:"metadata"`
+		Spec struct {
+			Profile struct {
+				DisplayName string `json:"displayName"`
+				Email       string `json:"email"`
+				Timezone    string `json:"timezone"`
+			} `json:"profile"`
+		} `json:"spec"`
+		Relations []struct {
+			Type      string `json:"type"`
+			TargetRef string `json:"targetRef"`
+		} `json:"relations"`
+	}
+	c.mu.Lock()
+	last, known := c.m[ref]
+	c.mu.Unlock()
+	ask := ctx
+	if known { // a slow catalog doesn't cost the sender its time
+		var cancel context.CancelFunc
+		ask, cancel = context.WithTimeout(ctx, knownWait)
+		defer cancel()
+	}
+	err := c.s.coreGet(ask, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &e)
+	if errors.Is(err, core.ErrNotFound) {
+		c.mu.Lock()
+		delete(c.m, ref)
+		c.mu.Unlock()
+		return group{}, nil, &badRecipient{ref, "no such group in the catalog"}
+	}
+	if err != nil {
+		switch {
+		case known:
+			slog.WarnContext(ctx, "cannot read a group from the catalog; telling the members it last had", "group", ref, "err", err)
+			return last.group, last.members, nil
+		case errors.Is(err, core.ErrNotInstalled):
+			return group{}, nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
+		}
+		return group{}, nil, err
+	}
+	g := cachedGroup{group: group{Ref: ref, Name: cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, name), Email: e.Spec.Profile.Email,
+		Zone: timezone.Load(e.Spec.Profile.Timezone, timezone.Org())}}
+	// Service accounts are members too, but get no notifications.
+	for _, rel := range e.Relations {
+		if rel.Type == "hasMember" && strings.HasPrefix(rel.TargetRef, "user:default/") {
+			g.members = append(g.members, rel.TargetRef)
+		}
+	}
+	c.mu.Lock()
+	if c.m == nil || len(c.m) >= maxGroupsKept {
+		c.m = map[string]cachedGroup{}
+	}
+	c.m[ref] = g
+	c.mu.Unlock()
+	return g.group, g.members, nil
 }
 
 // topicCache holds the topics plugins declare, as core lists them, fetched

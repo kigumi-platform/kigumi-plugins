@@ -156,7 +156,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, wake: make(chan struct{}, 1)}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
-	s.authz = &authz.Client{Core: core, Token: token}
+	s.authz = &authz.Client{Core: core, Token: token, Required: true}
 	s.events = events.NewPublisher(core, token)
 	s.audit = audit.New(core, token)
 	v := identity.NewVerifier(core, defaultPluginName, hc)
@@ -631,7 +631,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability, validatorCapability, entityUICapability},
 		"requires":    []string{"catalog.v1", "permission.v1"},
 		"optional":    []string{"entity-status.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", "entity-status.v1": "hide"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse", "entity-status.v1": "hide"},
 		"audit":       map[string]any{"types": s.auditTypes()},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the tab's module, which the catalog loads without a session

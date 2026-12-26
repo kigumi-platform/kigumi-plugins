@@ -82,6 +82,10 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	listErr := ""
 	if err != nil {
 		listErr = err.Error()
+	} else if len(names) == 0 && slices.ContainsFunc(p.sources, func(src *sourceState) bool { return src.answered }) {
+		// Every source gone at once is the catalog's to outlive, as while
+		// the only one is replaced: what they last had stays.
+		listErr = "no catalog source is installed; the entities are those the last ones had"
 	} else {
 		p.listed = true
 		cur := make([]string, len(p.sources))
@@ -158,7 +162,8 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	// Consumers that act on an entity being absent wait for every source,
 	// and for every defaults provider to have answered: a field it fills,
 	// such as an owner, may decide what they do.
-	idx.complete = p.listed && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered }) && d.complete
+	// With no source at all, nothing says what is absent.
+	idx.complete = p.listed && len(p.sources) > 0 && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered }) && d.complete
 	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
 	if len(idx.problems) > 0 {
 		slog.WarnContext(ctx, "catalog has problems", "count", len(idx.problems))

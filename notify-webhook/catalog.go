@@ -109,9 +109,6 @@ func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 		}
 		list = append(list, h)
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return list, true, nil // only those of the configuration
-	}
 	return list, complete, err
 }
 

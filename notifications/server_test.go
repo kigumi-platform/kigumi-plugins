@@ -185,9 +185,13 @@ func TestSendToGroups(t *testing.T) {
 		t.Errorf("too many: %d %s", rec.Code, rec.Body)
 	}
 	g.do("PUT", "/_kigumi/config", `{}`, nil, nil)
+	// Down, a group goes to those it last had; one never read is refused.
 	g.core.down = true
-	if rec := g.send("auth-token", body); rec.Code != 503 {
+	if rec := g.send("auth-token", body); rec.Code != 202 || !strings.Contains(rec.Body.String(), `"recipients":2`) {
 		t.Errorf("catalog down: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.send("auth-token", strings.Replace(body, "group:default/dev", "group:default/sre", 1)); rec.Code != 503 {
+		t.Errorf("catalog down, unknown group: %d %s", rec.Code, rec.Body)
 	}
 }
 

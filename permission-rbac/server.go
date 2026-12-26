@@ -287,7 +287,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1", "entity-validator.v1"},
 		"optional":    []string{"catalog.v1", "entity-status.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "stale", "entity-status.v1": "hide"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", "entity-status.v1": "hide"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},

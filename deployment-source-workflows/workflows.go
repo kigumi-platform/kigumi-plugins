@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"regexp"
 
@@ -82,8 +81,5 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]deployWorkflow, bool, er
 		}
 		out = append(out, deployWorkflow{Ref: ref, Engine: e.Spec.Engine, Version: d.Version, Revision: d.Revision, EnvField: d.Environment, Targets: targets})
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return nil, true, nil
-	}
 	return out, complete, err
 }

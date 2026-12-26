@@ -216,7 +216,7 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, dataDir: dataDir}
 	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
-	s.authz = &authz.Client{Core: core, Token: token}
+	s.authz = &authz.Client{Core: core, Token: token, Required: true}
 	s.events = events.NewPublisher(core, token)
 	s.audit = audit.New(core, token)
 	s.refused = &refusals{counts: map[refusalKey]int{}}

@@ -147,7 +147,7 @@ func newServer(token string) *server {
 func (s *server) connect(core string) {
 	s.core = strings.TrimRight(core, "/")
 	s.verifier = identity.NewVerifier(s.core, s.name, s.httpClient)
-	s.authz = &authz.Client{Core: s.core, Token: s.coreToken, HTTP: s.httpClient}
+	s.authz = &authz.Client{Core: s.core, Token: s.coreToken, HTTP: s.httpClient, Required: true}
 	s.audit = audit.New(s.core, s.coreToken, audit.WithHTTP(s.httpClient))
 }
 

@@ -91,6 +91,7 @@ func main() {
 	auditStore(alice, bob)
 	pluginIdentity(alice)
 	platformHealth(alice)
+	outages(alice, bob) // after platformHealth, which waits for notifications to run a while
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
 	ciExchange(bob)
@@ -1037,8 +1038,10 @@ func pluginMetrics() {
 		}
 	}
 	for line := range strings.Lines(b) {
-		if strings.HasPrefix(line, `kigumi_plugin_scrape_errors_total{plugin="`+chaosVictim+`"}`) {
-			continue // a scrape while selfHealing hung it timed out, as it should
+		if slices.ContainsFunc(append([]string{chaosVictim, "permission-rbac"}, outageVictims...), func(p string) bool {
+			return strings.HasPrefix(line, `kigumi_plugin_scrape_errors_total{plugin="`+p+`"}`)
+		}) {
+			continue // a scrape while selfHealing or outages hung it timed out, as it should
 		}
 		if (strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{")) && !strings.HasSuffix(line, "} 0\n") {
 			failed("core counted: " + strings.TrimSpace(line))
@@ -1793,6 +1796,144 @@ func selfHealing(alice, bob *user) {
 	waitFor("restarted after it hung", func(p pluginStatus) bool {
 		return p.Status == "ready" && p.Restarts == before.Restarts+2 && p.LivenessRestarts == before.LivenessRestarts+1
 	})
+}
+
+// outageVictims are the plugins outages stops together: those most others
+// need.
+var outageVictims = []string{"catalog", "auth-basic", "workflow-dagu", "notifications"}
+
+// outages hangs the plugins the others need, and checks that each of those
+// does meanwhile what its manifest's whenDown says, in time, that one can
+// start while what it needs is away, and that all of it works again by
+// itself, with only the broken ones restarted.
+//
+// Permissions go first and alone: nothing is shown that can't be checked.
+func outages(alice, bob *user) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	const entity = "/api/_cap/catalog.v1/entities/component/default/receipts"
+	const docsPage, inbox = "/docs/default/receipts-runbook/restart", "/api/_cap/inbox.v1/inbox"
+	const form = "/api/workflows/workflows/default/restart-service"
+	down := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+	probe := *bob // its own copy: no Location or request id of others
+	restarts := func() map[string]int {
+		var out struct{ Items []pluginStatus }
+		alice.getJSON("/_kigumi/status", &out)
+		n := map[string]int{}
+		for _, p := range out.Items {
+			n[p.Name] = p.Restarts
+		}
+		return n
+	}
+	// status is an answer's, 0 without one; nothing may take longer than
+	// core gives a plugin.
+	status := func(path string) int {
+		start := time.Now()
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		resp, err := probe.c.Do(req)
+		if err != nil {
+			fail(bob, http.MethodGet, path, err.Error())
+			return 0
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		if took := time.Since(start); took > 15*time.Second {
+			fail(bob, http.MethodGet, path, "took "+took.String()+" during an outage")
+		}
+		return resp.StatusCode
+	}
+	// refused is a request that needs what hangs: an error, or, when core
+	// held it until the plugin was back, its real answer. A quick one would
+	// be made up without it, and 404 would say there is no such thing.
+	refused := func(path, why string) {
+		start := time.Now()
+		code := status(path)
+		if took := time.Since(start); !slices.Contains(down, code) && (code != http.StatusOK || took < 2*time.Second) {
+			fail(bob, http.MethodGet, path, fmt.Sprintf("%d after %s while %s", code, took, why))
+		}
+	}
+	hang := func(names ...string) bool {
+		for _, name := range names {
+			pid := pidOf(name)
+			if pid == 0 {
+				failed("outages: no " + name + " process to break")
+				return false
+			}
+			syscall.Kill(pid, syscall.SIGSTOP)
+		}
+		return true
+	}
+	back := func(what string, paths ...string) {
+		deadline := time.Now().Add(40 * time.Second)
+		for _, path := range paths {
+			for code := status(path); code != http.StatusOK; code = status(path) {
+				if time.Now().After(deadline) {
+					fail(bob, http.MethodGet, path, fmt.Sprintf("still %d 40s after %s went away", code, what))
+					break
+				}
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+	}
+
+	// The restarted ones count anew, so what they counted until now is
+	// checked here: docs, as itself, is refused the kinds it isn't granted.
+	if !regexp.MustCompile(`(?m)^permission_rbac_plugin_decisions_total\{caller="docs",permission="catalog.entity.read",plugin="permission-rbac",result="deny"\} [1-9]`).MatchString(scrape()) {
+		failed("metrics: docs was never refused an entity it isn't granted")
+	}
+	before := restarts()
+	for _, path := range []string{entity, docsPage, inbox, form} {
+		if code := status(path); code != http.StatusOK {
+			fail(bob, http.MethodGet, path, fmt.Sprintf("%d before anything is broken", code))
+			return
+		}
+	}
+	if !hang("permission-rbac") {
+		return
+	}
+	refused(entity, "permissions can't be checked")
+	back("permission-rbac", entity, docsPage, inbox, form)
+
+	// Both signed in and here: core lets a session it checked within the
+	// last 30s go on while auth-basic can't be asked.
+	alice.get("/_kigumi/me")
+	status("/_kigumi/me")
+	if !hang(outageVictims...) {
+		return
+	}
+	together(
+		func() { // docs starts while the catalog it needs is away
+			alice.do(http.MethodPost, "/_kigumi/plugins/docs/restart", "", nil, http.StatusAccepted)
+		},
+		func() { refused(entity, "the catalog is down") },
+		func() { refused(form, "the catalog is down") },
+		func() { // signed in stays signed in, without the plugin that did it
+			if code := status("/_kigumi/me"); code != http.StatusOK {
+				fail(bob, http.MethodGet, "/_kigumi/me", fmt.Sprintf("%d while auth-basic is down", code))
+			}
+		},
+		func() { // a page of a plugin that needs none of them
+			if code := status("/diagram-d2/"); code >= 500 {
+				fail(bob, http.MethodGet, "/diagram-d2/", fmt.Sprintf("%d while others are down", code))
+			}
+		},
+	)
+	back("the catalog, sign-in, the workflow engine and notifications", entity, docsPage, inbox, form)
+	// The catalog counts anew since; the dashboard reads its searches.
+	alice.get("/api/_cap/picker.v1@workflows/pickers/field?workflow=" + q("workflow:default/request-access") + "&field=COMPONENT&q=ledger")
+	again := newUser("bob")
+	again.login("bobpass1")
+
+	want := map[string]int{"permission-rbac": 1, "docs": 1}
+	for _, name := range outageVictims {
+		want[name] = 1
+	}
+	for name, n := range restarts() {
+		if n-before[name] != want[name] {
+			fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("outages: %s restarted %d times, want %d", name, n-before[name], want[name]))
+		}
+	}
 }
 
 func logout(u *user) {
@@ -3904,13 +4045,12 @@ func metrics(anon *user) {
 		`(?m)^permission_rbac_decisions_total\{plugin="permission-rbac",result="allow"\} [1-9]`,
 		`(?m)^permission_rbac_policy_problems\{plugin="permission-rbac"\} 0$`,
 		// Plugins' own reads are scoped: workflow-dagu reads what it is
-		// granted (policies/plugins.yaml), docs is refused the kinds it is
-		// not, and the entities checks are about are read by
-		// permission-rbac, not by the plugins asking.
+		// granted (policies/plugins.yaml), and the entities checks are
+		// about are read by permission-rbac, not by the plugins asking.
+		// That docs is refused other kinds, outages checks.
 		`(?m)^permission_rbac_plugin_decisions_total\{caller="workflow-dagu",permission="catalog.entity.read",plugin="permission-rbac",result="allow"\} [1-9]`,
 		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="found"\} [1-9]`,
 		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`,
-		`(?m)^permission_rbac_plugin_decisions_total\{caller="docs",permission="catalog.entity.read",plugin="permission-rbac",result="deny"\} [1-9]`,
 		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
 		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
 		`(?m)^catalog_source_git_fetches_total\{plugin="catalog-source-git",result="success"\} [1-9]`,

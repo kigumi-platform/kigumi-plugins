@@ -38,6 +38,7 @@ if err != nil || !ok {
 In the manifest, list `permission.v1` under `optional`, and your own permissions under `permissions`. [Permissions](../../../kigumi/docs/plugins/permissions.md) explains both.
 
 - **Permissions are off** when no plugin provides `permission.v1`. Every check is then allowed.
+- **Set `Required: true`** on the client when your manifest lists `permission.v1` under `requires`. A check then fails while nothing provides it, instead of being allowed.
 - **`AllowedBatch`** asks many checks at once, with one answer for each.
 - **`Authorize`** does too, and also tells you whether permissions are on.
 - **`Decide`** also gives the rule that decided.

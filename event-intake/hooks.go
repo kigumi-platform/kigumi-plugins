@@ -305,9 +305,6 @@ func (s *server) fetchHooks(ctx context.Context) (map[string]*hook, bool, error)
 		}
 		out[e.Metadata.Namespace+"/"+e.Metadata.Name] = h
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return out, true, nil
-	}
 	if err == nil && complete {
 		s.reportHooks(ctx, all)
 	}

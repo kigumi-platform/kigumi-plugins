@@ -1,6 +1,6 @@
 // Package authz asks the permission.v1 provider, through core, whether a
 // user may do something. It batches checks, fails closed and treats a
-// missing provider as permissions being off.
+// missing provider as permissions being off, unless they are Required.
 package authz
 
 import (
@@ -22,7 +22,7 @@ const (
 
 	// noProviderTTL is how long "nobody provides permission.v1" is believed;
 	// a provider may be installed later without the plugin hearing of it.
-	noProviderTTL = 10 * time.Second
+	noProviderTTL = time.Second
 )
 
 // Entity is the catalog entity ref names (kind:namespace/name, a full ref)
@@ -59,6 +59,9 @@ type Client struct {
 	Core  string       // KIGUMI_CORE without a trailing slash
 	Token string       // KIGUMI_TOKEN
 	HTTP  *http.Client // nil = a client like http.DefaultClient that sends the trace on to core
+	// Required is for a plugin whose manifest requires permission.v1: with no
+	// provider nothing is allowed (ErrUnavailable), rather than everything.
+	Required bool
 	// Now is replaceable for tests; nil = time.Now.
 	Now func() time.Time
 
@@ -69,7 +72,8 @@ type Client struct {
 
 // Authorize asks about checks for the user whose X-Kigumi-Identity token is
 // identity, sent on unchanged. enforced is false when nobody provides
-// permission.v1: permissions are off and allow is nil. Every other failure
+// permission.v1 and it isn't Required: permissions are off and allow is nil.
+// Every other failure
 // is an error wrapping ErrUnavailable, to be treated as a denial.
 func (c *Client) Authorize(ctx context.Context, identity string, checks []Check) (allow []bool, enforced bool, err error) {
 	ds, enforced, err := c.decide(ctx, identity, checks)
@@ -120,6 +124,9 @@ func (c *Client) decide(ctx context.Context, identity string, checks []Check) (o
 		res, provided, err := c.chunk(ctx, identity, chunk)
 		if err != nil {
 			return nil, true, err
+		}
+		if !provided && c.Required {
+			return nil, true, fmt.Errorf("%w: no permission plugin is installed", ErrUnavailable)
 		}
 		if !provided {
 			if start > 0 {

@@ -28,7 +28,7 @@ const (
 
 	// noProviderTTL is how long "nobody provides permission.v1" is believed; a
 	// provider may be installed later without a config push reaching us.
-	noProviderTTL = 10 * time.Second
+	noProviderTTL = time.Second
 )
 
 var errPermissionUnavailable = errors.New("permission check unavailable")

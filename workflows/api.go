@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"log/slog"
@@ -513,13 +514,24 @@ func (s *server) calls() *core.Client {
 // coreCall calls core for the user, or the plugin itself when identity is
 // "", and returns the status and the body, whatever the status.
 func (s *server) coreCall(ctx context.Context, method, identity, path string, body []byte) (int, []byte, error) {
+	ans, err := s.coreAnswer(ctx, method, identity, path, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	if errors.Is(ans.Err(), core.ErrNotInstalled) {
+		// No plugin to ask, as while it is being replaced, is not "no such
+		// entity" or "no such run": a run would be taken for deleted.
+		return http.StatusServiceUnavailable, ans.Body, nil
+	}
+	return ans.Status, ans.Body, nil
+}
+
+// coreAnswer is coreCall with core's own answer, for callers that do
+// without the capability when nothing provides it.
+func (s *server) coreAnswer(ctx context.Context, method, identity, path string, body []byte) (*core.Answer, error) {
 	r := core.Request{Method: method, Path: path, Identity: identity, MaxAnswer: maxAnswer}
 	if body != nil {
 		r.Body = body
 	}
-	ans, err := s.calls().Do(ctx, r)
-	if err != nil {
-		return 0, nil, err
-	}
-	return ans.Status, ans.Body, nil
+	return s.calls().Do(ctx, r)
 }

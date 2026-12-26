@@ -548,9 +548,6 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]entity, bool, error) {
 			out = append(out, e)
 		}
 	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return out, true, nil // no Workflows: runs tell nobody
-	}
 	return out, complete, err
 }
 

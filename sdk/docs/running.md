@@ -147,6 +147,22 @@ A `GET` whose connection broke is tried once more. For a `POST` that changes not
 
 The SDK's tests fail a plugin in this repository that calls core by hand.
 
+## `coretest`
+
+Test that your plugin does what its `whenDown` says while another plugin is missing, down, slow or broken:
+
+```go
+func TestOutages(t *testing.T) {
+	faults, url := coretest.Break(t, contracts, fakeCore.URL)
+	srv := newServer(url)
+	coretest.Outages(t, contracts, srv, faults, map[string]plugintest.Outage{
+		"catalog.v1": {Request: func() *http.Request { return httptest.NewRequest("GET", "/docs/", nil) }},
+	})
+}
+```
+
+[Testing](../../../kigumi/docs/plugins/testing.md#when-a-dependency-fails) explains what it checks. Don't run such a test in parallel with others.
+
 ## `tracing`
 
 Send your plugin's own spans, in the traces core started:

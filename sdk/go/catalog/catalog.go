@@ -38,6 +38,10 @@ const (
 	// DefaultRetry is how soon a Cache asks again after a failure or an
 	// incomplete answer, unless it says otherwise.
 	DefaultRetry = 5 * time.Second
+	// staleWait is how long a Cache that has an answer waits for a newer
+	// one, and fetchTimeout how long a read of the catalog may take.
+	staleWait    = time.Second
+	fetchTimeout = time.Minute
 )
 
 // Client lists catalog.v1 entities at Core with the plugin's Token.
@@ -322,6 +326,9 @@ func (c *Client) ReadAs(ctx context.Context, ref, identity string) (json.RawMess
 	}
 	var out json.RawMessage
 	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), identity, &out)
+	if errors.Is(err, core.ErrNotInstalled) {
+		return nil, ErrNoCatalog // not "no such entity": nobody looked
+	}
 	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
 		return nil, ErrNotFound
 	}
@@ -346,6 +353,9 @@ func (c *Client) ReadAsPlugin(ctx context.Context, ref string) (json.RawMessage,
 	}
 	var out json.RawMessage
 	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), "", &out)
+	if errors.Is(err, core.ErrNotInstalled) {
+		return nil, ErrNoCatalog // not "no such entity": nobody looked
+	}
 	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
 		return nil, ErrNotFound
 	}
@@ -370,6 +380,8 @@ func (c *Client) ReadFull(ctx context.Context, ref string) (json.RawMessage, err
 	var full json.RawMessage
 	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name)+"?full=true", "", &full)
 	switch e := (*Error)(nil); {
+	case errors.Is(err, core.ErrNotInstalled):
+		return nil, ErrNoCatalog
 	case errors.As(err, &e) && e.Status == http.StatusNotFound:
 		return nil, ErrNotFound
 	case errors.As(err, &e) && e.Status == http.StatusForbidden && e.Code == "incomplete":
@@ -421,24 +433,86 @@ type Cache[T any] struct {
 	read     bool // asked at least once since Forget
 	complete bool // val is a complete answer
 	next     time.Time
+	flight   *flight     // the read under way; nil = none
+	began    time.Time   // when it began
 	stale    atomic.Bool // Invalidate was called: read again at the next Load
 }
 
 // Load answers what the catalog has, reading it again first when due,
 // and whether that answer is complete: only then is something absent
 // from it absent from the catalog.
+//
+// One read serves every Load that waits for it. Load waits for it only
+// briefly (staleWait) when the cache has a complete answer already: a slow
+// catalog then costs a page the newest data, not its time. Else it waits
+// until ctx is done.
 func (c *Cache[T]) Load(ctx context.Context) (T, bool) {
+	now := c.clock()
+	for {
+		c.mu.Lock()
+		if c.read && now.Before(c.next) && !c.stale.Load() {
+			defer c.mu.Unlock()
+			return c.val, c.complete
+		}
+		f, mine := c.flight, c.flight == nil
+		if mine {
+			f = &flight{done: make(chan struct{})}
+			c.flight, c.began = f, time.Now()
+			c.stale.Store(false)
+			// The read outlives a request that leaves: others wait for it.
+			go c.fetch(context.WithoutCancel(ctx), f)
+		}
+		var enough <-chan time.Time
+		if c.complete {
+			enough = time.After(staleWait - time.Since(c.began))
+		}
+		c.mu.Unlock()
+		waited := false
+		select {
+		case <-f.done:
+			waited = true
+		case <-enough:
+		case <-ctx.Done():
+		}
+		// A read that was under way before may be older than an Invalidate
+		// since, and one Forget dropped answers nothing: then it is read
+		// again, never taken for an empty catalog.
+		c.mu.Lock()
+		if !waited && (c.complete || ctx.Err() != nil) || waited && mine && !f.dropped {
+			defer c.mu.Unlock()
+			return c.val, c.complete
+		}
+		c.mu.Unlock()
+	}
+}
+
+// flight is one read of the catalog that several Loads wait for.
+type flight struct {
+	done    chan struct{} // closed when it is in
+	dropped bool          // Forget was called meanwhile: its answer isn't kept
+}
+
+func (c *Cache[T]) clock() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// fetch reads the catalog for the Loads waiting on flight.
+func (c *Cache[T]) fetch(ctx context.Context, f *flight) {
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	v, complete, err := c.Fetch(ctx)
+	now := c.clock() // from when it is in, so a slow read isn't due again at once
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
-	if c.Now != nil {
-		now = c.Now()
+	defer close(f.done)
+	if c.flight != f {
+		f.dropped = true
+		return
 	}
-	if c.read && now.Before(c.next) && !c.stale.Load() {
-		return c.val, c.complete
-	}
-	c.stale.Store(false)
-	v, complete, err := c.Fetch(ctx)
+	c.flight = nil
 	retry := c.Retry
 	if retry == 0 {
 		retry = DefaultRetry
@@ -457,7 +531,6 @@ func (c *Cache[T]) Load(ctx context.Context) (T, bool) {
 		slog.Warn("the catalog has not read every source again yet; keeping the last " + c.What)
 	}
 	c.read = true
-	return c.val, c.complete
 }
 
 // Forget drops what the cache holds, so the next Load reads afresh.
@@ -465,7 +538,7 @@ func (c *Cache[T]) Forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var zero T
-	c.val, c.read, c.complete = zero, false, false
+	c.val, c.read, c.complete, c.flight = zero, false, false, nil
 }
 
 // Hierarchy is the catalog's hierarchy, as listAncestors answers it.

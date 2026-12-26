@@ -596,9 +596,9 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// TestNoCatalogInstalled: without a catalog there are no catalog webhooks,
-// and that is known, so the channel is complete and a delivery to one is
-// refused rather than asked again.
+// TestNoCatalogInstalled: the plugin requires a catalog, so without one it
+// can't tell which webhooks there are: the channel isn't complete, and a
+// delivery is asked again rather than refused.
 func TestNoCatalogInstalled(t *testing.T) {
 	g := newRig(t)
 	g.noCatalog = true
@@ -607,10 +607,10 @@ func TestNoCatalogInstalled(t *testing.T) {
 		Destinations []any
 	}
 	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
-	if err := json.Unmarshal(rec.Body.Bytes(), &ch); err != nil || !ch.Complete {
+	if err := json.Unmarshal(rec.Body.Bytes(), &ch); err != nil || ch.Complete {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusUnprocessableEntity {
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

@@ -353,6 +353,8 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&n)
 		tw.notified = append(tw.notified, n)
 		w.WriteHeader(http.StatusAccepted)
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/"):
+		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/_kigumi/audit":
 		var b struct{ Events []map[string]any }
 		json.NewDecoder(r.Body).Decode(&b)

@@ -26,8 +26,8 @@ if !complete {
 
 - **`List`** reads every page. It asks as the plugin, or as a person when you pass their `X-Kigumi-Identity` token.
 - **A kind the catalog doesn't load** gives an empty, complete list.
-- **No catalog installed** is `catalog.ErrNoCatalog`. You decide whether that is fine or a mistake in the setup.
-- **`Cache`** keeps the last complete answer. An incomplete one never replaces it, and is asked again after `Retry`. So nothing disappears while the catalog restarts.
+- **No catalog installed** is `catalog.ErrNoCatalog`. You get it from `List` and from reading one entity. Don't treat it as "there are none": the catalog can be away only while it is being replaced.
+- **`Cache`** keeps the last complete answer. An incomplete one never replaces it, and is asked again after `Retry`. So nothing disappears while the catalog restarts. A slow catalog delays you by at most a second once the cache has an answer.
 - **`QueryEntities`** asks with an entity selector, as a person sees the catalog. `QueryAsPlugin` does it as the plugin, for selectors in your own config.
 
 ### Hear changes at once

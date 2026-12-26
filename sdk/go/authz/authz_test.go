@@ -53,6 +53,24 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
+// A plugin that requires permissions allows nothing without them, and asks
+// again each time.
+func TestNoProviderRequired(t *testing.T) {
+	srv, calls := fakeCore(t, func(w http.ResponseWriter, _ []Check) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider"}}`))
+	})
+	c := &Client{Core: srv.URL, Token: "tok", Required: true}
+	for range 2 {
+		if ok, err := c.Allowed(context.Background(), "id", Check{Permission: "a.read"}); ok || !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("Allowed = %v, %v", ok, err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d, want 2", calls.Load())
+	}
+}
+
 func TestNoProvider(t *testing.T) {
 	srv, calls := fakeCore(t, func(w http.ResponseWriter, _ []Check) {
 		w.WriteHeader(http.StatusNotFound)

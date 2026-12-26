@@ -358,7 +358,11 @@ func (e *evaluator) readEvents(ctx context.Context, f *feed, cursor string) ([]s
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
-		code, body, err = e.s.coreCall(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil)
+		// A feed can do without its plugin (f.optional): 404 is then none.
+		var ans *core.Answer
+		if ans, err = e.s.coreAnswer(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil); err == nil {
+			code, body = ans.Status, ans.Body
+		}
 		if limit == 1 || !errors.Is(err, core.ErrTooLarge) {
 			break
 		}
