@@ -295,12 +295,14 @@ type repoView struct {
 }
 
 // credView is one of a Repository's credentials, by where it is kept.
-type credView struct{ Use, Store, Key, Property string }
+// Store is the SecretStore's name, "" when the viewer may not see it, and
+// Href its page, when the catalog has it.
+type credView struct{ Use, Store, Href, Key, Property string }
 
 // credUses are the credentials a Repository names, in the order shown.
 var credUses = []struct{ key, label string }{{"read", "Read"}, {"write", "Write"}, {"webhook", "Webhook"}}
 
-func repoViewOf(e *Entity) *repoView {
+func repoViewOf(x *index, rs *readSet, prefix string, e *Entity) *repoView {
 	v := &repoView{Type: specString(e, "type"), URL: specString(e, "url"), SSHURL: specString(e, "sshUrl"),
 		Purpose: specString(e, "purpose"), Lifecycle: specString(e, "lifecycle"), DefaultBranch: specString(e, "defaultBranch")}
 	v.Identity, _ = catalogspec.RepositoryIdentity(v.URL)
@@ -313,8 +315,14 @@ func repoViewOf(e *Entity) *repoView {
 		store, _ := c["store"].(string)
 		key, _ := c["key"].(string)
 		prop, _ := c["property"].(string)
-		if store != "" && key != "" {
-			v.Credentials = append(v.Credentials, credView{u.label, store, key, prop})
+		if key != "" { // the store is gone from a spec whose viewer may not see it
+			c := credView{Use: u.label, Key: key, Property: prop}
+			if o := x.get(store); o == nil {
+				_, c.Store, _ = strings.Cut(store, "/")
+			} else if rs == nil || rs.can(o) {
+				c.Store, c.Href = displayName(o), entityHref(prefix, o)
+			}
+			v.Credentials = append(v.Credentials, c)
 		}
 	}
 	return v

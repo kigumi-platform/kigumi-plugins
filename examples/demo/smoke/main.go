@@ -2792,7 +2792,7 @@ spec:
 // entity file stops it loading.
 func repositories(alice, bob *user) {
 	page := string(bob.get("/catalog/repository/default/acme-platform"))
-	for _, want := range []string{`data-k-copy-text="https://127.0.0.1:8097/acme/platform"`, "<code>vault: repos/acme-platform (token)</code>", "<code>services/receipts</code>"} {
+	for _, want := range []string{`data-k-copy-text="https://127.0.0.1:8097/acme/platform"`, `dev-secrets</a>: <code>repos/acme-platform (token)</code>`, "<code>services/receipts</code>"} {
 		if !strings.Contains(page, want) {
 			fail(bob, http.MethodGet, "/catalog/repository/default/acme-platform", "no "+want)
 		}
@@ -3709,31 +3709,57 @@ func sinkGet(path string, out any) {
 // that made the delivery, with the channel's own span under them.
 func traceAcross(alice *user) {
 	const wf = "/api/workflows/workflows/default/receipts-backup"
-	rid := fmt.Sprintf("smoke-across-%d", time.Now().UnixNano())
-	alice.getJSON(wf, &struct{}{}) // the status knows it running
-	daguSuspend("receipts-backup", true)
-	alice.rid = rid
-	alice.getJSON(wf, &struct{}{})
-	alice.rid = ""
-	defer func() {
+	events := "/_kigumi/events?all=true&types=workflow-dagu.trigger.changed.v1&subject=" + q("workflow:default/receipts-backup") + "&limit=50"
+	told := func(id string) bool {
+		var evs struct {
+			Items []struct {
+				TraceParent string `json:"traceparent"`
+			}
+		}
+		alice.getJSON(events, &evs)
+		for _, e := range evs.Items {
+			if strings.Contains(e.TraceParent, id) {
+				return true
+			}
+		}
+		return false
+	}
+	resume := func() {
 		daguSuspend("receipts-backup", false)
 		alice.getJSON(wf, &struct{}{})
-	}()
-	// At once, before later work takes the histograms' buckets over.
-	exemplars := scrapeOpenMetrics()
-
-	var root []traceSpan
-	for range 30 {
-		if sinkGet("/spans?attr="+url.QueryEscape("kigumi.request_id="+rid), &root); len(root) > 0 {
+	}
+	defer resume()
+	// A pause is news only once workflow-dagu has seen the DAG running, and
+	// outages restarted it moments ago: pause again until it has.
+	var rid, id, exemplars string
+	for try := range 6 {
+		if try > 0 {
+			resume()
+			time.Sleep(3 * time.Second)
+		}
+		rid = fmt.Sprintf("smoke-across-%d", time.Now().UnixNano())
+		alice.getJSON(wf, &struct{}{})
+		daguSuspend("receipts-backup", true)
+		alice.rid = rid
+		alice.getJSON(wf, &struct{}{})
+		alice.rid = ""
+		// At once, before later work takes the histograms' buckets over.
+		exemplars = scrapeOpenMetrics()
+		var root []traceSpan
+		for range 30 {
+			if sinkGet("/spans?attr="+url.QueryEscape("kigumi.request_id="+rid), &root); len(root) > 0 {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if len(root) == 0 {
+			failed("trace across: no span of request " + rid + " reached tracesink")
+			return
+		}
+		if id = root[0].TraceID; told(id) {
 			break
 		}
-		time.Sleep(time.Second)
 	}
-	if len(root) == 0 {
-		failed("trace across: no span of request " + rid + " reached tracesink")
-		return
-	}
-	id := root[0].TraceID
 	checks := map[string]func(traceSpan) bool{
 		"workflow-dagu's span of the read": func(s traceSpan) bool {
 			return s.Service == "workflow-dagu" && s.Kind == "SERVER" && strings.Contains(s.Name, "/workflows/")
@@ -3764,18 +3790,8 @@ func traceAcross(alice *user) {
 		failed("trace across: trace " + id + " has no " + what)
 	}
 
-	var evs struct {
-		Items []struct {
-			TraceParent string `json:"traceparent"`
-		}
-	}
-	path := "/_kigumi/events?all=true&types=workflow-dagu.trigger.changed.v1&subject=" + q("workflow:default/receipts-backup") + "&limit=50"
-	if alice.getJSON(path, &evs) && !slices.ContainsFunc(evs.Items, func(e struct {
-		TraceParent string `json:"traceparent"`
-	}) bool {
-		return strings.Contains(e.TraceParent, id)
-	}) {
-		fail(alice, http.MethodGet, path, "no trigger.changed event in trace "+id)
+	if !told(id) {
+		fail(alice, http.MethodGet, events, "no trigger.changed event in trace "+id)
 	}
 
 	logged := false

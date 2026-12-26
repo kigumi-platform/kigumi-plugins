@@ -120,7 +120,7 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 			starting = true
 			continue
 		}
-		got, err := s.runValidator(ctx, name, "load", x.entities, func(e *Entity) []string { return e.ancestors })
+		got, err := s.runValidator(ctx, name, "load", "", x.entities, func(e *Entity) []string { return e.ancestors })
 		result := "success"
 		if err != nil {
 			result = "error"
@@ -149,14 +149,22 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 // ref, which an entity's JSON does not say, for rules that ask (within):
 // those its ancestors field has, or, for proposed entities, ancestors
 // answers.
-func (s *server) runValidator(ctx context.Context, name, mode string, ents []*Entity, ancestors func(*Entity) []string) (map[string][]validatorProblem, error) {
+//
+// identity is the person who asked for a check, "" for none. Only a
+// validator that asks for the caller is called for them, so the others get
+// nothing they could act with.
+func (s *server) runValidator(ctx context.Context, name, mode, identity string, ents []*Entity, ancestors func(*Entity) []string) (map[string][]validatorProblem, error) {
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	var kinds struct {
-		Items []string `json:"items"`
+		Items       []string `json:"items"`
+		NeedsCaller bool     `json:"needsCaller"`
 	}
-	if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/kinds"), nil, &kinds); err != nil {
+	if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/kinds"), "", nil, &kinds); err != nil {
 		return nil, err
+	}
+	if !kinds.NeedsCaller {
+		identity = ""
 	}
 	var mine []*Entity
 	for _, e := range ents {
@@ -180,7 +188,7 @@ func (s *server) runValidator(ctx context.Context, name, mode string, ents []*En
 				anc[e.Ref()] = a
 			}
 		}
-		if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/validate"), map[string]any{"mode": mode, "entities": batch, "ancestors": anc}, &ans); err != nil {
+		if err := s.askJSON(ctx, core.Path(validatorCapability, name, "/validate"), identity, map[string]any{"mode": mode, "entities": batch, "ancestors": anc}, &ans); err != nil {
 			return nil, err
 		}
 		for _, it := range ans.Items {
@@ -203,10 +211,11 @@ func (s *server) listProviders(ctx context.Context, capability string) ([]core.P
 	return ps, answerError(err)
 }
 
-// askJSON asks a validator or defaults provider: a GET, or with body a
-// POST, which changes nothing there, so it may be asked twice.
-func (s *server) askJSON(ctx context.Context, path string, body, v any) error {
-	r := core.Request{Path: path, MaxAnswer: maxValidateAnswer}
+// askJSON asks a validator or defaults provider, for the person identity is
+// of, or as the catalog without one: a GET, or with body a POST, which
+// changes nothing there, so it may be asked twice.
+func (s *server) askJSON(ctx context.Context, path, identity string, body, v any) error {
+	r := core.Request{Path: path, Identity: identity, MaxAnswer: maxValidateAnswer}
 	if body != nil {
 		r.Method, r.Body, r.Repeatable = http.MethodPost, body, true
 	}

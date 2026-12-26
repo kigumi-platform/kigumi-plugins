@@ -15,7 +15,7 @@ spec:
   owner: platform
   defaultBranch: main
   credentials:
-    read: {store: vault, key: repos/acme-platform, property: token}
+    read: {store: platform-secrets, key: repos/acme-platform, property: token}   # a SecretStore, and a key in it
 ---
 apiVersion: kigumi/v1
 kind: Component

@@ -235,6 +235,12 @@ func TestListKinds(t *testing.T) {
 		}) {
 		t.Errorf("Component %+v", c)
 	}
+	if r := byRef["repository"].Versions[0].SecretRefs; !slices.Equal(r, []string{"credentials.read", "credentials.write", "credentials.webhook"}) {
+		t.Errorf("Repository's secretRefs %q", r)
+	}
+	if r := byRef["component"].Versions[0].SecretRefs; r != nil {
+		t.Errorf("Component's secretRefs %q", r)
+	}
 	q := byRef["queue.queues.acme.com"]
 	if q.BuiltIn || q.Name != "Queue" || q.Group != "queues.acme.com" || len(q.Versions) != 1 || q.Versions[0].APIVersion != "queues.acme.com/v1" {
 		t.Fatalf("Queue %+v", q)

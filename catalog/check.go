@@ -264,7 +264,7 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, v := range vs {
 			name := v.Name
-			got, err := s.runValidator(r.Context(), name, "check", proposed, ancestors)
+			got, err := s.runValidator(r.Context(), name, "check", callerIdentity(r), proposed, ancestors)
 			if err != nil {
 				add("", 0, "error", "entity validator "+name+" unavailable: "+err.Error())
 				continue

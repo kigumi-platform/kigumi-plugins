@@ -278,7 +278,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Origin = originRows(x, v.reads, prefix, e)
 		if e.is("Repository") {
-			v.Repo, v.UsedBy = repoViewOf(e), usedByRows(x, v.reads, prefix, e)
+			v.Repo, v.UsedBy = repoViewOf(x, v.reads, prefix, e), usedByRows(x, v.reads, prefix, e)
 		}
 		v.Repos = repositoryRows(x, v.reads, prefix, e)
 		render(w, http.StatusOK, "entity", v)

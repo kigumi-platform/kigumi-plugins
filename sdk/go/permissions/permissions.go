@@ -41,6 +41,10 @@ const (
 // registry.v1's, on the oci Repository whose tags are read.
 const RegistryTagRead = "registry.tag.read"
 
+// secrets.v1's, on the SecretStore the secrets are in: which there are and
+// how they are, never a value.
+const SecretsSecretDiscover = "secrets.secret.discover"
+
 // workflow.v1's, on the entity a run is of.
 const (
 	WorkflowRunRead   = "workflow.run.read"
@@ -58,5 +62,6 @@ var Contract = []string{
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
 	RegistryEventCreate, RegistryEventRead, RegistryTagRead,
+	SecretsSecretDiscover,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowWaitUse,
 }

@@ -18,6 +18,7 @@ What each kind is for, with an example to copy. [Entity files](file-format.md) e
 | [Documentation](#documentation) | A set of documentation pages |
 | [Schedule](#schedule) | When something applies, such as business hours or a change freeze |
 | [Repository](#repository) | Where code, configuration, images or charts are kept |
+| [SecretStore](#secretstore) | A team's place in a secret backend, such as a folder in Vault |
 
 Plugins can add [other kinds](#other-kinds), such as permission-rbac's `Policy`.
 
@@ -425,7 +426,7 @@ spec:
   purpose: source
   defaultBranch: main
   credentials:
-    read: {store: vault, key: repos/payments, property: token}
+    read: {store: payments-prod, key: github, property: token}   # a SecretStore, and a key in it
 ---
 apiVersion: kigumi/v1
 kind: Component
@@ -454,6 +455,37 @@ These are problems:
 The Repository's page shows where it is, where its credentials are kept, and **Used by**: every entity kept in it, with its folder. An entity that names repositories has a **Repositories** card.
 
 [All fields of Repository](../../../kigumi/docs/catalog-entities.md#repository)
+
+## SecretStore
+
+A team's place in a secret backend, such as a folder in Vault. Entities name the store and a key in it. Tools read the value there with their own access, and kigumi never does.
+
+```yaml
+apiVersion: kigumi/v1
+kind: SecretStore
+metadata: {name: payments-prod}
+spec:
+  owner: payments
+  connection: vault              # a connection the administrators declare
+  path: teams/payments/prod
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: receipts-prod}
+spec:
+  instanceOf: receipts
+  environment: production
+  secretPaths:
+    - {store: payments-prod, path: receipts}   # every secret in teams/payments/prod/receipts
+```
+
+- **Name a secret** with `{store, key, property}`, as a Repository's `credentials` and a Workflow's `secrets` do. The key is under the store's `path`.
+- **Name a folder** with `spec.secretPaths` on a Component or Instance. If production and development have different secrets, use the instances.
+- **Have several stores** if that helps, such as one for production and one for development.
+- **`sharedWith`** lets other groups' entities use the store. It doesn't let those groups see what else is in it.
+- **A path can't leave the store.** One with `..`, or a `/` at its start or end, is a problem.
+
+[All fields of SecretStore](../../../kigumi/docs/catalog-entities.md#secretstore)
 
 ## Other kinds
 

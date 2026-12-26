@@ -924,7 +924,7 @@ func TestGlobalNamespacesConfig(t *testing.T) {
 // TestGuardedFields, so someone decides which it is.
 var notGrants = []string{"dependsOn", "dependencyOf",
 	"providesApi", "apiProvidedBy", "consumesApi", "apiConsumedBy", "documents", "documentedBy", "linksTo", "linkedFrom", "usesRepository", "repositoryOf",
-	"runsAs", "runsFor", "triggeredBy", "triggers"}
+	"runsAs", "runsFor", "triggeredBy", "triggers", "usesSecretStore", "secretStoreOf"}
 
 // TestGuardedFields checks that every built-in ref field making an owner or
 // membership relation, either way, is filled in only by a global rule or a
@@ -940,7 +940,7 @@ func TestGuardedFields(t *testing.T) {
 	for _, f := range catalogspec.RefFields {
 		name, _ := catalogspec.KindOf(f.Kind)
 		e := &Entity{APIVersion: "kigumi/v1", Kind: name}
-		path := strings.Split(strings.ReplaceAll(f.Name, "[]", ""), ".")
+		path := strings.Split(strings.NewReplacer("[]", "", "{}", "").Replace(f.Name), ".")
 		grant := slices.Contains(grantRelations, f.Relation) || slices.Contains(grantRelations, f.Inverse)
 		if !grant && (!slices.Contains(notGrants, f.Relation) || !slices.Contains(notGrants, f.Inverse)) {
 			t.Errorf("%s spec.%s makes %s/%s: add it to grantRelations or notGrants", f.Kind, f.Name, f.Relation, f.Inverse)

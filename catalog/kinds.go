@@ -74,6 +74,7 @@ type kindView struct {
 type versionView struct {
 	APIVersion string         `json:"apiVersion"`
 	RefFields  []refFieldView `json:"refFields"`
+	SecretRefs []string       `json:"secretRefs,omitempty"`
 }
 
 type refFieldView struct {
@@ -94,7 +95,7 @@ func (s *server) handleKinds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := func(apiVersion, kind string) versionView {
-		v := versionView{APIVersion: apiVersion, RefFields: []refFieldView{}}
+		v := versionView{APIVersion: apiVersion, RefFields: []refFieldView{}, SecretRefs: x.kinds.SecretRefs(apiVersion, kind)}
 		for _, f := range x.kinds.Fields(apiVersion, kind) {
 			v.RefFields = append(v.RefFields, refFieldView{f.Name, f.List, f.DefaultKind, f.Allowed, f.Literals, f.Relation, f.Inverse})
 		}

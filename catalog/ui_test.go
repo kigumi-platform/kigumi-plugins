@@ -872,7 +872,7 @@ func TestAuthzGroupCardsHideUnreadable(t *testing.T) {
 	if !strings.Contains(body, ">Dev<") {
 		t.Error("readable subgroup missing")
 	}
-	if strings.Contains(body, "secret") || strings.Contains(body, "alice") {
+	if strings.Contains(body, "default/secret") || strings.Contains(strings.ToLower(body), ">secret<") || strings.Contains(body, "alice") {
 		t.Error("group page leaks an unreadable entity")
 	}
 }

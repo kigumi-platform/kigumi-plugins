@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,43 @@ func TestValidatorsOnCheck(t *testing.T) {
 	c.mu.Unlock()
 	if ps := check(); len(ps) == 0 || ps[len(ps)-1].Severity != "error" || !strings.Contains(ps[len(ps)-1].Message, "entity validator lifecycles unavailable") {
 		t.Errorf("unavailable validator: %v", ps)
+	}
+}
+
+// TestValidatorCaller checks that the person who asked for a check is sent
+// only to a validator that asks for the caller, only with the entities, and
+// never when the catalog loads.
+func TestValidatorCaller(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	rule := func(string, map[string]any) []map[string]string { return nil }
+	asks := &testValidator{kinds: []string{"component"}, check: rule, needsCaller: true}
+	plain := &testValidator{kinds: []string{"component"}, check: rule}
+	c.setValidator("asks", asks)
+	c.setValidator("plain", plain)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", validated2)
+	configure(t, s, root, "")
+	seen := func(v *testValidator) []string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return slices.Clone(v.callers)
+	}
+	eventually(t, "validation on load", func() bool { return len(seen(asks)) >= 2 && len(seen(plain)) >= 2 })
+	files, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "new.yaml", "content": validated2}}})
+	call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(files), testToken) // for no person
+	for _, v := range []*testValidator{asks, plain} {
+		if got := seen(v); slices.ContainsFunc(got, func(id string) bool { return id != "" }) {
+			t.Fatalf("an identity was sent for no person: %q", got)
+		}
+	}
+	n := len(seen(asks))
+	rec := call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(files), testToken, "X-Kigumi-Identity", "a.b.c")
+	if got := seen(asks)[n:]; !slices.Equal(got, []string{"", "a.b.c"}) {
+		t.Errorf("asks was sent %q (%d %s)", got, rec.Code, rec.Body)
+	}
+	if got := seen(plain); slices.Contains(got, "a.b.c") {
+		t.Errorf("plain was sent the person: %q", got)
 	}
 }
 

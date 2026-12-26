@@ -46,6 +46,7 @@ A field under `spec`, the kinds that have it, and what it makes:
 | `providesApis` | Component | `api` |  | `providesApi` | `apiProvidedBy` |
 | `consumesApis` | Component | `api` |  | `consumesApi` | `apiConsumedBy` |
 | `repositories[].repository` | Component, Instance, API, Resource, System, Workflow, Documentation | `repository` |  | `usesRepository` | `repositoryOf` |
+| `secretPaths[].store` | Component, Instance | `secretstore` |  | `usesSecretStore` | `secretStoreOf` |
 | `instanceOf` | Instance | `component` | `resource` | `instanceOf` | `hasInstance` |
 | `dependsOn` | Instance | `instance` | `component`, `resource` | `dependsOn` | `dependencyOf` |
 | `domain` | System | `domain` |  | `partOf` | `hasPart` |
@@ -54,12 +55,17 @@ A field under `spec`, the kinds that have it, and what it makes:
 | `parent` | Group | `group` |  | `childOf` | `parentOf` |
 | `members` | Group | `user` |  | `hasMember` | `memberOf` |
 | `memberOf` | User, ServiceAccount | `group` |  | `memberOf` | `hasMember` |
-| `owner` | ServiceAccount | `group` |  | `ownedBy` | `ownerOf` |
+| `owner` | ServiceAccount, SecretStore | `group` |  | `ownedBy` | `ownerOf` |
+| `secrets{}.store` | Workflow | `secretstore` |  | `usesSecretStore` | `secretStoreOf` |
 | `triggers[].serviceAccount` | Workflow | `serviceaccount` |  | `runsAs` | `runsFor` |
 | `triggers[].workflowRun.workflow` | Workflow | `workflow` |  | `triggeredBy` | `triggers` |
 | `triggers[].repository.ref` | Workflow | `repository` |  | `triggeredBy` | `triggers` |
 | `documents` | Documentation | `component` | any | `documents` | `documentedBy` |
 | `siblings[].doc` | Documentation | `documentation` |  | `linksTo` | `linkedFrom` |
+| `credentials.read.store` | Repository | `secretstore` |  | `usesSecretStore` | `secretStoreOf` |
+| `credentials.write.store` | Repository | `secretstore` |  | `usesSecretStore` | `secretStoreOf` |
+| `credentials.webhook.store` | Repository | `secretstore` |  | `usesSecretStore` | `secretStoreOf` |
+| `sharedWith` | SecretStore | `group` |  | `sharedWith` | `usesSharedStore` |
 <!-- /ref-fields -->
 
 A ref to a kind the field doesn't take is left out, with a problem.

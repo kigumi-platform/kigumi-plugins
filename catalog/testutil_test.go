@@ -182,9 +182,11 @@ func (c *testCore) handleDefaulter(w http.ResponseWriter, r *http.Request) bool 
 
 // testValidator stands in for an entity-validator.v1 provider.
 type testValidator struct {
-	kinds    []string
-	starting bool // core lists it as starting
-	status   int  // answers validate with this status when set
+	needsCaller bool     // asks for the person who asked for a check
+	callers     []string // the X-Kigumi-Identity of each call, kinds and validate
+	kinds       []string
+	starting    bool // core lists it as starting
+	status      int  // answers validate with this status when set
 	// check answers an entity's problems; calls are the modes it was asked in.
 	check func(mode string, e map[string]any) []map[string]string
 	calls []string
@@ -233,7 +235,8 @@ func (c *testCore) handleValidator(w http.ResponseWriter, r *http.Request) bool 
 		w.WriteHeader(503)
 		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
 	case op == "kinds" && r.Method == "GET":
-		json.NewEncoder(w).Encode(map[string]any{"items": v.kinds})
+		v.callers = append(v.callers, r.Header.Get("X-Kigumi-Identity"))
+		json.NewEncoder(w).Encode(map[string]any{"items": v.kinds, "needsCaller": v.needsCaller})
 	case op == "validate" && r.Method == "POST":
 		var in struct {
 			Mode      string              `json:"mode"`
@@ -242,6 +245,7 @@ func (c *testCore) handleValidator(w http.ResponseWriter, r *http.Request) bool 
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		v.calls = append(v.calls, in.Mode)
+		v.callers = append(v.callers, r.Header.Get("X-Kigumi-Identity"))
 		v.ancestors = append(v.ancestors, in.Ancestors)
 		if v.status != 0 {
 			w.WriteHeader(v.status)

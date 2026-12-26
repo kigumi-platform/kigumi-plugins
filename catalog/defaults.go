@@ -421,7 +421,7 @@ func (s *server) defaultsInputs(ctx context.Context, name string) ([]string, err
 	var out struct {
 		Items []string `json:"items"`
 	}
-	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/inputs"), nil, &out); err != nil {
+	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/inputs"), "", nil, &out); err != nil {
 		return nil, err
 	}
 	if out.Items == nil {
@@ -450,7 +450,7 @@ func (s *server) defaultsBatch(ctx context.Context, name, mode string, batch, in
 		Problems []defaultsProblem `json:"problems"`
 	}
 	body := map[string]any{"mode": mode, "entities": batch, "inputs": inputs, "globalNamespaces": global}
-	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/defaults"), body, &ans); err != nil {
+	if err := s.askJSON(ctx, core.Path(defaultsCapability, name, "/defaults"), "", body, &ans); err != nil {
 		return nil, nil, err
 	}
 	sent := map[string]bool{}
@@ -832,16 +832,17 @@ func fillIn(node *yaml.Node, e *Entity, msgs []string, fills []pendingFill, kind
 // authors: an entity's owner, a group's members, and the system,
 // environment and component an entity is in, which policies select by
 // (within reads the hierarchy) and its tier (the change freeze, tier())
-// and an Instance's owner come from. A ref field making one, either way,
+// and an Instance's owner come from; and the groups an entity is shared
+// with, which may use it as its owner does. A ref field making one, either way,
 // is filled in only by the platform's rules.
 var grantRelations = []string{"ownedBy", "ownerOf", "memberOf", "hasMember", "childOf", "parentOf",
-	"partOf", "hasPart", "inEnvironment", "environmentOf", "instanceOf", "hasInstance"}
+	"partOf", "hasPart", "inEnvironment", "environmentOf", "instanceOf", "hasInstance", "sharedWith"}
 
 // guardedFields are the paths under spec of e's kind's ref fields that make
 // a grantRelations relation, from the kind's schema (the built-in kinds'
 // and extraKindSchemas'), so no list of fields is kept by hand. A field of
-// each item of a list is guarded as the whole list, since a fill sets a
-// list whole.
+// each item of a list, or value of a map, is guarded as the whole list or
+// map.
 func guardedFields(kinds *catalogspec.KindSet, e *Entity) [][]string {
 	var out [][]string
 	for _, f := range kinds.Fields(e.APIVersion, e.Kind) {
@@ -851,8 +852,9 @@ func guardedFields(kinds *catalogspec.KindSet, e *Entity) [][]string {
 		var path []string
 		for _, seg := range strings.Split(f.Name, ".") {
 			name, list := strings.CutSuffix(seg, "[]")
+			name, values := strings.CutSuffix(name, "{}")
 			path = append(path, name)
-			if list {
+			if list || values {
 				break
 			}
 		}

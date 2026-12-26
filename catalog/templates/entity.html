@@ -110,7 +110,7 @@ for each URL, and its credentials by where they are kept. */}}
 </dl>
 {{if .Credentials}}<h3>Credentials</h3>
 <p class="k-muted">Where they are kept. The values never come through kigumi.</p>
-<dl>{{range .Credentials}}<dt>{{.Use}}</dt><dd><code>{{.Store}}: {{.Key}}{{with .Property}} ({{.}}){{end}}</code></dd>{{end}}</dl>{{end}}
+<dl>{{range .Credentials}}<dt>{{.Use}}</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.Store}}</a>: {{else if .Store}}{{.Store}}: {{end}}<code>{{.Key}}{{with .Property}} ({{.}}){{end}}</code></dd>{{end}}</dl>{{end}}
 {{end}}{{end}}
 {{define "repolifecycle"}}{{if eq . "archived"}}<span class="k-badge">Archived</span>{{else if eq . "deprecated"}}<span class="k-badge k-tone-warning">Deprecated</span>{{else}}{{.}}{{end}}{{end}}
 {{define "usedby"}}{{if .UsedBy}}

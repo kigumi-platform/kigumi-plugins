@@ -222,12 +222,17 @@ spec:
   type: oci
   url: oci://ghcr.io/acme/payments
   owner: pay
-  credentials: {read: {store: vault, key: registries/ghcr, property: pull}}
+  credentials: {read: {store: pay-secrets, key: registries/ghcr, property: pull}}
 ---
 apiVersion: kigumi/v1
 kind: Component
 metadata: {name: plain}
 spec: {owner: pay}
+---
+apiVersion: kigumi/v1
+kind: SecretStore
+metadata: {name: pay-secrets}
+spec: {owner: pay, connection: vault, path: teams/pay}
 `
 	s, f := authzServer(t, doc, "")
 	f.deny = denyRefs("component:default/secret", "component:default/findable")
@@ -247,10 +252,14 @@ spec: {owner: pay}
 		}
 	}
 	body = get(s, "/catalog/repository/default/images", userHdr, "a.b.c").Body.String()
-	for _, want := range []string{"<code>oci://ghcr.io/acme/payments</code>", "<code>vault: registries/ghcr (pull)</code>", "Nothing names this repository yet."} {
+	for _, want := range []string{"<code>oci://ghcr.io/acme/payments</code>", `<a href="/catalog/secretstore/default/pay-secrets">pay-secrets</a>: <code>registries/ghcr (pull)</code>`, "Nothing names this repository yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("images page has no %q", want)
 		}
+	}
+	f.deny = denyRefs("secretstore:default/pay-secrets")
+	if b := get(s, "/catalog/repository/default/images", userHdr, "d.e.f").Body.String(); strings.Contains(b, "pay-secrets") || !strings.Contains(b, "<code>registries/ghcr (pull)</code>") {
+		t.Error("the page names a store the viewer may not see, or lost the key")
 	}
 	if strings.Contains(body, `href="oci://`) {
 		t.Error("an oci:// URL is a link")
