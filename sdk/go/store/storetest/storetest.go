@@ -12,14 +12,18 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the driver pgx
@@ -55,6 +59,7 @@ func (e *Env) Open(t *testing.T) *store.DB {
 func Run(t *testing.T, migrations []store.Migration, f func(t *testing.T, e *Env)) {
 	t.Helper()
 	checkSQL(t, migrations)
+	checkMove(t, migrations)
 	t.Run(store.SQLite, func(t *testing.T) {
 		f(t, &Env{Engine: store.SQLite, Opts: store.Options{DataDir: t.TempDir(), Migrations: migrations}})
 	})
@@ -118,4 +123,34 @@ func checkSQL(t *testing.T, ms []store.Migration) {
 			}
 		}
 	}
+}
+
+var moved sync.Map
+
+// checkMove moves a new store with the plugin's own db commands: each table
+// must be one that kigumi db export and import take. Once for a schema.
+func checkMove(t *testing.T, ms []store.Migration) {
+	t.Helper()
+	if len(ms) == 0 {
+		return
+	}
+	key := fmt.Sprintf("%d %s", len(ms), ms[len(ms)-1].SQL)
+	if _, done := moved.LoadOrStore(key, true); done {
+		return
+	}
+	run := func(dir string, in io.Reader, verb string) *bytes.Buffer {
+		var out, errs bytes.Buffer
+		env := map[string]string{"KIGUMI_DATA_DIR": dir}
+		if store.CommandFrom(context.Background(), []string{verb}, func(k string) string { return env[k] }, ms, in, &out, &errs) != 0 {
+			t.Errorf("the store can't be moved to another database: db %s: %s%s", verb, errs.String(), out.String())
+		}
+		return &out
+	}
+	dir := t.TempDir()
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: ms})
+	if err != nil {
+		return // the test's own store says why
+	}
+	db.Close()
+	run(t.TempDir(), run(dir, nil, "export"), "import")
 }

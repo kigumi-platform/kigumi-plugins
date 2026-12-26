@@ -226,19 +226,11 @@ func (d *DB) step(ctx context.Context, m Migration) error {
 		return err
 	}
 	defer tx.Rollback()
-	if d.engine == Postgres {
-		// The role's own limits are for queries; a migration may take longer.
-		for _, q := range []string{`SET LOCAL statement_timeout = 0`, `SET LOCAL lock_timeout = '30s'`,
-			`SELECT pg_advisory_xact_lock(hashtextextended('` + lockKey + `' || current_schema(), 0))`} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return fmt.Errorf("migration %s: %w", m.title(), err)
-			}
-		}
+	if err := d.migrating(ctx, tx); err != nil {
+		return fmt.Errorf("migration %s: %w", m.title(), err)
 	}
-	for _, q := range []string{historyTable, leaseTable} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
+	if err := places(ctx, tx); err != nil {
+		return err
 	}
 	var last sql.NullInt64
 	if err := tx.QueryRowContext(ctx, d.bind(`SELECT MAX(version) FROM kigumi_migrations WHERE part = ?`), m.Part).Scan(&last); err != nil {
@@ -247,15 +239,7 @@ func (d *DB) step(ctx context.Context, m Migration) error {
 	if last.Int64 != int64(m.Version-1) {
 		return nil // another replica ran it while this one waited
 	}
-	if _, err := tx.ExecContext(ctx, m.sql(d.engine)); err != nil {
-		return fmt.Errorf("migration %s: %w", m.title(), err)
-	}
-	breaking := 0
-	if m.Breaking {
-		breaking = 1
-	}
-	if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO kigumi_migrations (part, version, name, checksum, breaking, applied) VALUES (?, ?, ?, ?, ?, ?)`),
-		m.Part, m.Version, m.Name, m.checksum(), breaking, time.Now().UnixNano()); err != nil {
+	if err := d.apply(ctx, tx, m); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -263,6 +247,46 @@ func (d *DB) step(ctx context.Context, m Migration) error {
 	}
 	slog.Info("changed the store's schema", "part", m.Part, "version", m.Version, "name", m.Name, "took", time.Since(start).Round(time.Millisecond).String())
 	return nil
+}
+
+// migrating waits for whoever else changes the schema, and keeps them out
+// until tx ends.
+func (d *DB) migrating(ctx context.Context, tx *sql.Tx) error {
+	if d.engine != Postgres {
+		return nil
+	}
+	// The role's own limits are for queries; a migration may take longer.
+	for _, q := range []string{`SET LOCAL statement_timeout = 0`, `SET LOCAL lock_timeout = '30s'`,
+		`SELECT pg_advisory_xact_lock(hashtextextended('` + lockKey + `' || current_schema(), 0))`} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// places makes the tables every store has.
+func places(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{historyTable, leaseTable} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// apply runs m in tx and records that it ran.
+func (d *DB) apply(ctx context.Context, tx *sql.Tx, m Migration) error {
+	if _, err := tx.ExecContext(ctx, m.sql(d.engine)); err != nil {
+		return fmt.Errorf("migration %s: %w", m.title(), err)
+	}
+	breaking := 0
+	if m.Breaking {
+		breaking = 1
+	}
+	_, err := tx.ExecContext(ctx, d.bind(`INSERT INTO kigumi_migrations (part, version, name, checksum, breaking, applied) VALUES (?, ?, ?, ?, ?, ?)`),
+		m.Part, m.Version, m.Name, m.checksum(), breaking, time.Now().UnixNano())
+	return err
 }
 
 // history is what ran in the store; nil for a new one.

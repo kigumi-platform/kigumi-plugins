@@ -364,6 +364,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",

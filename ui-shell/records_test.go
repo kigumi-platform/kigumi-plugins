@@ -61,3 +61,44 @@ func TestRecordsInStore(t *testing.T) {
 		}
 	}
 }
+
+var (
+	opensStore   = regexp.MustCompile(`\b(store|records)\.FromEnv\(`)
+	saysDatabase = regexp.MustCompile(`(?m)^\s*"database":\s+true,`)
+)
+
+// TestRecordsDeclared: a plugin that opens a store says so in its manifest.
+// Without it core does not give it the database, and its records quietly
+// stay in a file.
+func TestRecordsDeclared(t *testing.T) {
+	mains, err := filepath.Glob("../*/main.go")
+	if err != nil || len(mains) < 20 {
+		t.Fatal(len(mains), err)
+	}
+	n := 0
+	for _, m := range mains {
+		dir := filepath.Dir(m)
+		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+		var opens, says bool
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opens = opens || opensStore.Match(b)
+			says = says || saysDatabase.Match(b)
+		}
+		if opens != says {
+			t.Errorf("%s: opens a store: %v, but its manifest says database: %v", filepath.Base(dir), opens, says)
+		}
+		if opens {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Error("no plugin opens a store: opensStore no longer finds them")
+	}
+}

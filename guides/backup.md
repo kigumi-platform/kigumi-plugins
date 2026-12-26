@@ -45,14 +45,32 @@ Plugins that aren't listed here keep nothing.
 
 ## Make a backup
 
-1. **Copy each SQLite file** (`store.db`). While kigumi runs, use `sqlite3 store.db ".backup copy.db"`: a plain copy can miss the latest changes. With kigumi stopped, a plain copy is fine.
+1. **Export the records.** This takes what is in every `store.db`, or in PostgreSQL, while kigumi runs:
+
+    ```sh
+    kigumi db export -o records.zip
+    ```
+
+    The file holds password hashes and keys. Keep it as you keep secrets.
+
 2. **Copy core's audit directory at the same time,** so that a restore brings both back to one moment.
+3. **Copy the key files** in the table, to another place than the export.
+
+With PostgreSQL you can use its own backups instead of the export. They also let you go back to any moment.
 
 In production, give plugins their keys from your secret store, with the `keyFile` of `auth-token` and `auth-oidc` and core's `audit.signingKeyFile`. Those keys are then not in the data directory.
 
 ## Restore one
 
 1. Stop kigumi.
-2. Put the files back, with their owner and modes: `0700` for directories and `0600` for files.
-3. Start kigumi.
-4. Look at the Status page. Plugins report what they found, such as `RestrictionsKept`.
+2. Put back the audit directory and the key files, with their owner and modes: `0700` for directories and `0600` for files.
+3. Import the records. `--replace` deletes the ones that are there:
+
+    ```sh
+    kigumi db import records.zip --replace
+    ```
+
+    To restore one plugin, add its name.
+
+4. Start kigumi.
+5. Look at the Status page. Plugins report what they found, such as `RestrictionsKept`.

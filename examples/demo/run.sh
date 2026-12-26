@@ -188,6 +188,27 @@ export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 # batch span processor setting).
 export OTEL_BSP_SCHEDULE_DELAY="${OTEL_BSP_SCHEDULE_DELAY:-1000}"
 
+# With DEMO_POSTGRES_URL, the URL of a PostgreSQL user that may make schemas
+# and logins, plugins keep their records there. The first time, what the
+# demo has in SQLite is copied to it.
+rm -f data/postgres.env
+if [ -n "${DEMO_POSTGRES_URL:-}" ]; then
+	[ -s data/database.key ] || (umask 077 && head -c 32 /dev/urandom | base64 > data/database.key)
+	(umask 077 && printf '%s\n' "$DEMO_POSTGRES_URL" > data/database-admin-url)
+	cat > data/postgres.env <<EOF
+export KIGUMI__DATABASE__URL='$(printf '%s' "$DEMO_POSTGRES_URL" | sed 's#//[^/@]*@#//#')'
+export KIGUMI__DATABASE__KEY_FILE='$(pwd)/data/database.key'
+export KIGUMI__DATABASE__ADMIN_URL_FILE='$(pwd)/data/database-admin-url'
+EOF
+	. data/postgres.env
+	"$kigumi" db setup -c kigumi.yml
+	if [ "$(cat data/database-copied 2>/dev/null)" != "$DEMO_POSTGRES_URL" ]; then
+		"$kigumi" db copy -c kigumi.yml
+		(umask 077 && printf '%s\n' "$DEMO_POSTGRES_URL" > data/database-copied)
+	fi
+	"$kigumi" db check -c kigumi.yml
+fi
+
 "$kigumi" validate --strict -c kigumi.yml # every plugin checked, as in CI
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,

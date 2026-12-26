@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod race-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -84,6 +84,11 @@ demo:
 # free. See examples/demo/smoke.sh.
 smoke:
 	examples/demo/smoke.sh
+
+# The same with plugins' records in PostgreSQL, in a container it starts and
+# removes: podman, else docker.
+smoke-postgres:
+	examples/demo/smoke.sh postgres
 
 # Starts Prometheus, with kigumi's alert and SLO rules, and Grafana, with
 # kigumi's dashboard, for the demo: podman or docker, Linux only, on

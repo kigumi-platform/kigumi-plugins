@@ -28,6 +28,7 @@ make test      # gofmt, go mod tidy and docs checks, then go vet and tests in ev
 make docs-lint # links, and docs that are hard to read
 make demo      # every plugin with sample data, http://127.0.0.1:8080
 make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
+make smoke-postgres   # the same with plugins' records in PostgreSQL, in a container (podman or docker)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
 make bundle    # core and every plugin in one image; examples/compose runs it
 ```

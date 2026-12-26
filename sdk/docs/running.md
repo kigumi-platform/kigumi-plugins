@@ -47,7 +47,7 @@ CREATE TABLE stars (person TEXT NOT NULL, entity TEXT NOT NULL, starred BIGINT N
 var files embed.FS
 var migrations = store.MustLoad(files, "migrations")
 
-if len(args) > 0 && args[0] == "db" { // kigumi db runs it
+if len(args) > 0 && args[0] == "db" { // kigumi db runs it, for backups and moves too
 	return store.Command(ctx, args[1:], getenv, migrations, stdout, stderr)
 }
 opts, err := store.FromEnv(getenv)

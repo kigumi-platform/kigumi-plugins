@@ -17,6 +17,9 @@ const (
 	StateNewer   = "newer"   // a newer version of the plugin changed it, and this one can use it
 	StateEmpty   = "empty"   // it was never opened
 	StateFailed  = "failed"  // it cannot be read or used
+
+	StateExported = "exported" // db export wrote its records
+	StateImported = "imported" // db import read them in
 )
 
 // Status is what a store holds, as the plugin's db commands print it.
@@ -25,16 +28,26 @@ type Status struct {
 	Version int    `json:"version"`
 	Latest  int    `json:"latest"`
 	State   string `json:"state"`
+	Applied int    `json:"applied,omitempty"` // schema changes db migrate made
+	Records int64  `json:"records,omitempty"` // moved by db export or import
 	Message string `json:"message,omitempty"`
 }
 
 const commandUsage = `usage: %s db status|migrate|check [--json]
+       %[1]s db export [--stopped] [--json] >FILE
+       %[1]s db import [--replace] [--json] <FILE
 
 The plugin's records, in KIGUMI_DATA_DIR or at KIGUMI_DATABASE_URL.
 
   status    where they are, and their schema's version
   migrate   bring the schema up to date
   check     check that they can be read and the schema is as expected
+  export    write them to stdout, as they are at one moment, while the
+            plugin runs or not; with --stopped, only when it does not run.
+            The export has password hashes and keys: keep it as a secret
+  import    read an export from stdin, from either kind of database, with
+            the plugin stopped. The database must have no records yet;
+            --replace deletes those it has. All is read in, or nothing
 `
 
 // Command runs a plugin's db command, which kigumi db runs, and answers
@@ -43,7 +56,15 @@ The plugin's records, in KIGUMI_DATA_DIR or at KIGUMI_DATABASE_URL.
 //	if len(args) > 0 && args[0] == "db" {
 //		return store.Command(ctx, args[1:], os.Getenv, migrations, os.Stdout, os.Stderr)
 //	}
+//
+// db import reads os.Stdin. db export writes the records to stdout, so what
+// it answers goes to stderr.
 func Command(ctx context.Context, args []string, getenv func(string) string, ms []Migration, stdout, stderr io.Writer) int {
+	return CommandFrom(ctx, args, getenv, ms, os.Stdin, stdout, stderr)
+}
+
+// CommandFrom is Command with another stdin.
+func CommandFrom(ctx context.Context, args []string, getenv func(string) string, ms []Migration, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := fmt.Sprintf(commandUsage, "<plugin>")
 	if n := getenv("KIGUMI_PLUGIN_NAME"); n != "" {
 		usage = fmt.Sprintf(commandUsage, n)
@@ -53,7 +74,7 @@ func Command(ctx context.Context, args []string, getenv func(string) string, ms 
 		verb, args = args[0], args[1:]
 	}
 	switch verb {
-	case "status", "migrate", "check":
+	case "status", "migrate", "check", "export", "import":
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -64,6 +85,13 @@ func Command(ctx context.Context, args []string, getenv func(string) string, ms 
 	fs := flag.NewFlagSet("db "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
+	var stopped, replace bool
+	switch verb {
+	case "export":
+		fs.BoolVar(&stopped, "stopped", false, "fail when the plugin runs")
+	case "import":
+		fs.BoolVar(&replace, "replace", false, "delete the records the database has")
+	}
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -77,25 +105,44 @@ func Command(ctx context.Context, args []string, getenv func(string) string, ms 
 		return 1
 	}
 	opts.Migrations = ms
-	st := command(ctx, verb, opts)
+	var st Status
+	answer := stdout
+	switch verb {
+	case "export":
+		answer = stderr
+		st = move(ctx, opts, !stopped, func(d *DB) (int64, error) { return d.export(ctx, stdout, getenv("KIGUMI_PLUGIN_NAME"), stopped) })
+		if st.State == StateCurrent {
+			st.State = StateExported
+		}
+	case "import":
+		st = move(ctx, opts, false, func(d *DB) (int64, error) { return d.load(ctx, stdin, replace) })
+		if st.State == StateCurrent {
+			st.State = StateImported
+		}
+	default:
+		st = command(ctx, verb, opts)
+	}
 	code := 0
 	if st.State == StateFailed || verb == "check" && st.State == StatePending {
 		code = 1
 	}
 	if *asJSON {
 		b, _ := json.Marshal(st)
-		fmt.Fprintf(stdout, "%s\n", b)
+		fmt.Fprintf(answer, "%s\n", b)
 		return code
 	}
-	fmt.Fprintf(stdout, "%s: %s, schema %d of %d\n", st.Engine, st.State, st.Version, st.Latest)
+	fmt.Fprintf(answer, "%s: %s, schema %d of %d\n", st.Engine, st.State, st.Version, st.Latest)
+	if st.State == StateExported || st.State == StateImported {
+		fmt.Fprintf(answer, "%d records\n", st.Records)
+	}
 	if st.Message != "" {
-		fmt.Fprintln(stdout, st.Message)
+		fmt.Fprintln(answer, st.Message)
 	}
 	return code
 }
 
-func command(ctx context.Context, verb string, opts Options) Status {
-	st := Status{Engine: SQLite, Latest: len(opts.Migrations), State: StateFailed}
+func command(ctx context.Context, verb string, opts Options) (st Status) {
+	st = Status{Engine: SQLite, Latest: len(opts.Migrations), State: StateFailed}
 	if opts.URL != "" || opts.Ask != nil {
 		st.Engine = Postgres
 	}
@@ -129,6 +176,11 @@ func command(ctx context.Context, verb string, opts Options) Status {
 		return failed(err)
 	}
 	if verb == "migrate" {
+		had, err := d.history(ctx)
+		if err != nil {
+			return failed(d.wrap(err))
+		}
+		defer func() { st.Applied = max(0, st.Version-len(had)) }()
 		if err := d.wrap(d.migrate(ctx, true)); err != nil {
 			return failed(err)
 		}
@@ -156,6 +208,55 @@ func command(ctx context.Context, verb string, opts Options) Status {
 	default:
 		st.State = StateCurrent
 	}
+	return st
+}
+
+// move runs do, an export or import, on the store: current when it went
+// well, empty when there is nothing to export. beside opens it next to the
+// running plugin.
+func move(ctx context.Context, opts Options, beside bool, do func(*DB) (int64, error)) Status {
+	st := Status{Engine: SQLite, Latest: len(opts.Migrations), State: StateFailed}
+	d := &DB{opts: opts}
+	d.opts.Tool = beside
+	d.opts.MaxConns = 1
+	err := checkMigrations(opts.Migrations)
+	if err == nil {
+		if opts.URL != "" || opts.Ask != nil {
+			st.Engine = Postgres
+			err = d.openPostgres(ctx)
+		} else {
+			err = d.openSQLite()
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		st.State, st.Message = StateEmpty, errNoRecords.Error()
+		return st
+	}
+	if errors.Is(err, ErrInUse) {
+		err = errRunning
+	}
+	if err == nil {
+		defer d.close()
+		pctx, stop := context.WithTimeout(ctx, connectTimeout)
+		err = d.db.PingContext(pctx)
+		stop()
+	}
+	if err == nil {
+		st.Records, err = do(d)
+	}
+	if errors.Is(err, errNoRecords) {
+		st.State, st.Message = StateEmpty, err.Error()
+		return st
+	}
+	var have []applied
+	if err == nil {
+		have, err = d.history(ctx)
+	}
+	if err != nil {
+		st.Records, st.Message = 0, d.wrap(err).Error()
+		return st
+	}
+	st.State, st.Version = StateCurrent, len(have)
 	return st
 }
 

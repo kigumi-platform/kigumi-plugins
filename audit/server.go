@@ -296,6 +296,7 @@ func (s *server) manifest() map[string]any {
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"title":       "Audit",

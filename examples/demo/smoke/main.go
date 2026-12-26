@@ -82,9 +82,9 @@ func main() {
 	// together, each as its own copy of the user. Triggers start runs in
 	// Dagu, so they go once Dagu answers again; and after deployments,
 	// whose deploys change what runs where.
-	healer, watcher, cli, trigAlice, trigBob, evAlice, evBob, secAlice, secBob := *alice, *alice, *bob, *alice, *bob, *alice, *bob, *alice, *bob
+	healer, watcher, cli, trigAlice, trigBob, evAlice, evBob, secAlice, secBob, dbAlice := *alice, *alice, *bob, *alice, *bob, *alice, *bob, *alice, *bob, *alice
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) },
-		func() { eventsOut(&evAlice, &evBob) }, func() { secrets(&secAlice, &secBob) })
+		func() { eventsOut(&evAlice, &evBob) }, func() { secrets(&secAlice, &secBob) }, func() { exportRecords(&dbAlice) })
 	restartPlugin(alice, bob)
 	reloadConfig(alice, bob)
 	auditSinks()
@@ -1650,6 +1650,56 @@ func auditStore(alice, bob *user) {
 	out, err := cmd.Output()
 	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); err != nil || len(lines) != 3 || !strings.Contains(lines[0], `"type":"core.session.`) {
 		failed(fmt.Sprintf("kigumi audit query: %v: %.300q", err, out))
+	}
+}
+
+// exportRecords takes a backup of every plugin's records while they run,
+// which core then records.
+func exportRecords(alice *user) {
+	dir, err := os.MkdirTemp("", "kigumi-smoke")
+	if err != nil {
+		failed(err.Error())
+		return
+	}
+	defer os.RemoveAll(dir)
+	since := time.Now().UTC().Add(-time.Second)
+	cmd := exec.Command("../data/bin/kigumi", "db", "export", "-c", "../.kigumi.smoke.yml", "-o", filepath.Join(dir, "records.zip"), "--json")
+	cmd.Env = append(os.Environ(), "CATALOG_GIT_URL=unused", "KIGUMI_CONTRACT_CHECK=enforce") // which kigumi.yml reads
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var a struct {
+		Plugins []struct {
+			Plugin, Engine, State, Message string
+			Records                        int
+		}
+	}
+	if err != nil || json.Unmarshal(out, &a) != nil {
+		failed(fmt.Sprintf("kigumi db export: %v: %.500s %.500s", err, stderr.String(), out))
+		return
+	}
+	engine, users := "sqlite", 0
+	if os.Getenv("KIGUMI__DATABASE__URL") != "" {
+		engine = "postgres"
+	}
+	for _, p := range a.Plugins {
+		if p.State != "exported" || p.Engine != engine {
+			failed(fmt.Sprintf("kigumi db export: %+v, want exported from %s", p, engine))
+		}
+		if p.Plugin == "auth-basic" {
+			users = p.Records
+		}
+	}
+	if len(a.Plugins) < 10 || users < 2 {
+		failed(fmt.Sprintf("kigumi db export: %d plugins, %d records of auth-basic", len(a.Plugins), users))
+	}
+	path := "/api/audit/events?type=core.database.export&from=" + url.QueryEscape(since.Format(time.RFC3339))
+	var got struct{ Items []json.RawMessage }
+	for deadline := time.Now().Add(40 * time.Second); len(got.Items) < len(a.Plugins) && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		alice.getJSON(path, &got)
+	}
+	if len(got.Items) != len(a.Plugins) {
+		fail(alice, http.MethodGet, path, fmt.Sprintf("%d events of the export of %d plugins", len(got.Items), len(a.Plugins)))
 	}
 }
 

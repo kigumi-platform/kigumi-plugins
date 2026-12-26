@@ -256,6 +256,16 @@ All of these start and stop with the demo:
 
 After a change in `git-catalog/`, restart the demo. `run.sh` commits it to the demo's repository, and the catalog picks it up.
 
+## Use PostgreSQL
+
+Plugins keep their records in SQLite files. To try them with [PostgreSQL](../../../kigumi/docs/configuration/database.md), give the demo a user that can make schemas and logins:
+
+```sh
+DEMO_POSTGRES_URL=postgres://postgres:...@127.0.0.1:5432/kigumi make demo
+```
+
+The first time, the records the demo has are copied to it.
+
 ## Smoke test
 
 Stop the demo first. In either repository:
@@ -265,6 +275,8 @@ make smoke
 ```
 
 It starts the demo, signs in as alice, bob and a guest, uses every plugin and stops the demo. It fails on an unexpected answer, or when a plugin breaks its API contract (`contractCheck: enforce`). The log is in `data/smoke.log`.
+
+`make smoke-postgres`, in this repository, does the same with every plugin's records in PostgreSQL. It starts one in a container, copies the demo's records to it, and at the end back. It needs Podman or Docker.
 
 ## Troubleshooting
 
