@@ -22,6 +22,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | Package | What it does |
 |---|---|
 | [`listener`](docs/running.md#listener) | Serves on the address you are given, and answers container health checks. |
+| [`store`](docs/running.md#store) | Keeps records in SQLite or PostgreSQL. |
 | [`envfile`](docs/running.md#envfile) | Reads the token from a mounted file. |
 | [`health`](docs/running.md#health) | Answers core's health check, with conditions for admins. |
 | [`core`](docs/running.md#core) | Calls core and other plugins, and tells "down" from "not there". |
@@ -102,6 +103,10 @@ Your plugin's README doesn't list these.
 | `workqueue_adds_total` | counter | `name` | Keys queued. |
 | `workqueue_retries_total` | counter | `name` | Keys queued again after a failure. |
 | `workqueue_queue_duration_seconds` | histogram | `name` | How long a key waits for a worker. |
+| `store_up` | gauge | | 1 while the plugin's database can be used, 0 while it can't or the plugin has none. |
+| `store_schema_version` | gauge | | The number of the last schema change in the plugin's database. |
+| `store_operation_duration_seconds` | histogram | `operation` | How long a call to the database takes, with the wait for a connection. `operation` is `query`, `exec` or `tx`. |
+| `store_operation_failures_total` | counter | `operation` | Calls to the database that failed. |
 | `tracing_spans_exported_total` | counter | | Spans sent to the collector. |
 | `tracing_spans_failed_total` | counter | | Spans the collector didn't take, and so lost. |
 | `workflow_runs_started_total` | counter | `trigger` (`manual`, `schedule`, `retry`, `rerun`, `api`, `repository`, `other`) | Runs a workflow engine started. |

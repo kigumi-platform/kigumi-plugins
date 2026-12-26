@@ -2,30 +2,30 @@ package main
 
 import (
 	"context"
-	_ "embed"
-	"encoding/json"
+	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
-// Each person's starred entities are in <data dir>/stars.json (mode 0600),
-// rewritten on every change, by user ref. One replica keeps them; several
-// need a shared store. A star outlives the entity and the user's access to
-// it: what is shown is only what they may read now (see visibleStars), so a
-// star comes back with the access, and a gone entity looks as an unreadable
-// one does.
+// Each person's starred entities are in the plugin's store, by user ref. A
+// star outlives the entity and the user's access to it: what is shown is
+// only what they may read now (see visibleStars), so a star comes back with
+// the access, and a gone entity looks as an unreadable one does.
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = store.MustLoad(migrationFiles, "migrations")
 
 const (
-	starsFileName = "stars.json"
 	// maxStars is the most entities one person stars, counting those they
 	// cannot read now.
 	maxStars = 200
@@ -37,99 +37,63 @@ const (
 // errTooManyStars is a star past maxStars.
 var errTooManyStars = fmt.Errorf("at most %d starred entities, counting any you cannot see now: unstar one first", maxStars)
 
-type starStore struct {
-	path string
-
-	mu  sync.Mutex
-	all map[string][]string // user ref -> entity refs (lowercase), newest first
-}
-
-// openStars loads dir's file. One that cannot be parsed is set aside, not
-// fatal: everyone starts with none.
-func openStars(dir string) (*starStore, error) {
-	st := &starStore{path: filepath.Join(dir, starsFileName), all: map[string][]string{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.all) != nil:
-		bad := st.path + ".corrupt"
-		if err := os.Rename(st.path, bad); err != nil {
-			return nil, err
-		}
-		st.all = map[string][]string{}
-		slog.Warn("the starred entities were corrupt; starting with none", "moved to", bad)
-	}
-	return st, nil
-}
+// starStore keeps the stars; nil keeps none.
+type starStore struct{ db *store.DB }
 
 // list answers user's stars, newest first; none on a nil store.
-func (st *starStore) list(user string) []string {
-	if st == nil {
-		return nil
+func (st *starStore) list(ctx context.Context, user string) ([]string, error) {
+	if st == nil || user == "" {
+		return nil, nil
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return slices.Clone(st.all[user])
+	var refs []string
+	err := st.db.Each(ctx, `SELECT entity FROM stars WHERE person = ? ORDER BY starred DESC, entity`, []any{user}, func(scan func(...any) error) error {
+		var ref string
+		err := scan(&ref)
+		refs = append(refs, ref)
+		return err
+	})
+	return refs, err
+}
+
+// shown is list for a page or an order that goes on without the stars
+// while they cannot be read; ok says whether they could.
+func (st *starStore) shown(ctx context.Context, user string) (refs []string, ok bool) {
+	refs, err := st.list(ctx, user)
+	if err != nil && !errors.Is(err, store.ErrUnavailable) {
+		slog.ErrorContext(ctx, "cannot read the stars", "err", err)
+	}
+	return refs, err == nil
 }
 
 // add stars ref for user, first; one starred already moves nowhere.
-func (st *starStore) add(user, ref string) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	old := st.all[user]
-	if slices.Contains(old, ref) {
-		return nil
-	}
-	if len(old) >= maxStars {
-		return errTooManyStars
-	}
-	return st.replace(user, old, append([]string{ref}, old...))
+func (st *starStore) add(ctx context.Context, user, ref string) error {
+	return st.db.Tx(ctx, func(tx *store.Tx) error {
+		var n, had int
+		if err := tx.Row(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN entity = ? THEN 1 ELSE 0 END), 0) FROM stars WHERE person = ?`, []any{ref, user}, &n, &had); err != nil {
+			return err
+		}
+		if had == 0 && n >= maxStars {
+			return errTooManyStars
+		}
+		_, err := tx.Exec(`INSERT INTO stars (person, entity, starred) VALUES (?, ?, ?) ON CONFLICT (person, entity) DO NOTHING`, user, ref, store.Nanos(time.Now()))
+		return err
+	})
 }
 
 // remove unstars ref for user, whether or not it was starred.
-func (st *starStore) remove(user, ref string) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	old := st.all[user]
-	if !slices.Contains(old, ref) {
-		return nil
-	}
-	return st.replace(user, old, slices.DeleteFunc(slices.Clone(old), func(r string) bool { return r == ref }))
+func (st *starStore) remove(ctx context.Context, user, ref string) error {
+	_, err := st.db.Exec(ctx, `DELETE FROM stars WHERE person = ? AND entity = ?`, user, ref)
+	return err
 }
 
-// replace sets user's stars from old to next and saves, putting old back
-// when that fails. st.mu is held.
-func (st *starStore) replace(user string, old, next []string) error {
-	if len(next) == 0 {
-		delete(st.all, user)
-	} else {
-		st.all[user] = next
+// starsFailed answers a call whose stars could not be read or saved.
+func starsFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "your stars can't be reached right now; try again shortly")
+		return
 	}
-	if err := st.save(); err != nil {
-		if old == nil {
-			delete(st.all, user)
-		} else {
-			st.all[user] = old
-		}
-		return err
-	}
-	return nil
-}
-
-// save writes the file whole, through a temporary one, so a crash leaves
-// the old or the new.
-func (st *starStore) save() error {
-	b, err := json.Marshal(st.all)
-	if err != nil {
-		return err
-	}
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, st.path)
+	slog.ErrorContext(r.Context(), "cannot read or save the stars", "err", err)
+	writeError(w, http.StatusInternalServerError, "internal", "your stars can't be read or saved right now")
 }
 
 // ---- the API ----
@@ -209,20 +173,28 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	case method == http.MethodPut:
 		s.putStar(w, r, x, token, user, x.refOf(segs[0], segs[1], segs[2]))
 	default:
-		if err := s.stars.remove(user, x.refOf(segs[0], segs[1], segs[2])); err != nil {
-			slog.ErrorContext(r.Context(), "cannot save the stars", "err", err)
-			writeError(w, http.StatusInternalServerError, "internal", "cannot save your stars now")
+		if err := s.stars.remove(r.Context(), user, x.refOf(segs[0], segs[1], segs[2])); err != nil {
+			starsFailed(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
+// starsError is visibleStars failing to read the stars, not permissions.
+type starsError struct{ error }
+
+func (e *starsError) Unwrap() error { return e.error }
+
 // visibleStars is the entities of user's stars that the user whose identity
 // is token may read now, newest star first, with what they may read.
 func (s *server) visibleStars(ctx context.Context, token string, x *index, user string) ([]*Entity, *readSet, error) {
+	refs, err := s.stars.list(ctx, user)
+	if err != nil {
+		return nil, nil, &starsError{err}
+	}
 	var es []*Entity
-	for _, ref := range s.stars.list(user) {
+	for _, ref := range refs {
 		if e := x.get(ref); e != nil {
 			es = append(es, e)
 		}
@@ -241,6 +213,10 @@ func (s *server) visibleStars(ctx context.Context, token string, x *index, user 
 func (s *server) listStars(w http.ResponseWriter, r *http.Request, x *index, token, user, prefix string) {
 	items := []starSummary{}
 	es, _, err := s.visibleStars(r.Context(), token, x, user)
+	if se := (*starsError)(nil); errors.As(err, &se) {
+		starsFailed(w, r, err)
+		return
+	}
 	if err != nil {
 		permissionUnavailable(w)
 		return
@@ -279,13 +255,12 @@ func (s *server) putStar(w http.ResponseWriter, r *http.Request, x *index, token
 		writeError(w, http.StatusNotFound, "entity_not_found", "no entity "+ref)
 		return
 	}
-	switch err := s.stars.add(user, e.key()); {
+	switch err := s.stars.add(r.Context(), user, e.key()); {
 	case errors.Is(err, errTooManyStars):
 		writeError(w, http.StatusConflict, "too_many_stars", err.Error())
 		return
 	case err != nil:
-		slog.ErrorContext(r.Context(), "cannot save the stars", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot save your stars now")
+		starsFailed(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

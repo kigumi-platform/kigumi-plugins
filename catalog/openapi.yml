@@ -73,7 +73,8 @@ paths:
             checked (permission_unavailable, identity_unavailable), no such
             entity yet while the catalog has not read every source
             (not_complete, with Retry-After), or the catalog keeps no stars,
-            having no data directory (stars_unavailable).
+            having no data directory (stars_unavailable), or its database
+            is down (store_unavailable).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

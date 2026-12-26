@@ -229,7 +229,7 @@ You need read access to star an entity, and can have at most 200 stars. Guests a
 
 A star stays when its entity goes, or when you can no longer read it. It is hidden until both are back, and still counts towards the 200. You can always unstar.
 
-The plugin keeps stars in its data directory, `<dataDir>/<plugin>/stars.json`, which core sets with `KIGUMI_DATA_DIR`. Without one, nobody can star. Only one replica can keep them: several would need a shared store. Plugins can use the [stars API](docs/reference.md#stars-api).
+The plugin keeps stars in its [database](../../kigumi/docs/configuration/database.md): PostgreSQL, or a SQLite file in its data directory. While it is down, the catalog works on without stars. Plugins can use the [stars API](docs/reference.md#stars-api).
 
 ## Live changes
 

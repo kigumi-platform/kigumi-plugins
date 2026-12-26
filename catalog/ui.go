@@ -500,8 +500,10 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	v.EntityStatus = s.statusOf(x, e)
 	user, _ := s.starrer(r.Context(), identity)
 	if user != "" && s.stars != nil {
-		v.Star = &starView{slices.Contains(s.stars.list(user), e.key()),
-			"/api" + v.Prefix + "/stars/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name}
+		if refs, ok := s.stars.shown(r.Context(), user); ok {
+			v.Star = &starView{slices.Contains(refs, e.key()),
+				"/api" + v.Prefix + "/stars/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name}
+		}
 	}
 	v.Mine = user != "" && strings.EqualFold(user, e.Ref())
 	return v.Entity
@@ -762,7 +764,8 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	if user, _ := s.starrer(r.Context(), identity); user != "" {
 		v.starred = map[string]bool{}
-		for _, ref := range s.stars.list(user) {
+		refs, _ := s.stars.shown(r.Context(), user)
+		for _, ref := range refs {
 			if e := x.get(ref); e != nil && rs.can(e) {
 				v.starred[ref] = true
 			}

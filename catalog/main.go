@@ -20,6 +20,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -42,6 +43,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("catalog", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -73,14 +77,19 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "catalog: %v\n", err)
+		return 2
+	}
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "catalog: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
@@ -96,13 +105,16 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		defer cancel()
 		shutdownTracing(ctx)
 	}()
-	if dataDir == "" {
+	if records.DataDir == "" && records.URL == "" && records.Ask == nil {
 		slog.Warn("KIGUMI_DATA_DIR is not set; nobody can star entities")
 	} else {
-		var err error
-		if s.stars, err = openStars(dataDir); err != nil {
+		records.Migrations = migrations
+		db, err := store.Open(context.Background(), records)
+		if err != nil {
 			return err
 		}
+		defer db.Close()
+		s.stars = &starStore{db}
 	}
 	if name != "" {
 		s.name = name

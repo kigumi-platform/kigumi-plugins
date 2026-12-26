@@ -213,9 +213,8 @@ Both changes answer `204`, or:
 | `503 not_complete` | It isn't there, and the catalog hasn't read every source yet. |
 | `409 too_many_stars` | You have 200, counting those you can't see now. |
 | `403 forbidden` | You are a guest, a service account or no user, or the call comes from another site's page. |
-| `503 stars_unavailable` | The plugin has no data directory. |
-
-Stars are in `stars.json` in the plugin's data directory, by user ref. Each change rewrites the file whole, through a temporary file, with mode 0600. A file that can't be read is moved to `stars.json.corrupt`, and everyone starts with none.
+| `503 store_unavailable` | The plugin's database is down. |
+| `503 stars_unavailable` | The plugin has neither a data directory nor a database. |
 
 ## Kinds and schema
 

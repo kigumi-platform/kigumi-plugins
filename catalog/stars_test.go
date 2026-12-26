@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const starsPath = "/api/catalog/stars"
@@ -81,16 +84,10 @@ func TestStars(t *testing.T) {
 	if got := starred(t, s, alice); got != "component:default/payments component:default/pay" {
 		t.Errorf("after unstar: %q", got)
 	}
-	// Kept in the data directory: a store opened on it has them.
-	again, err := openStars(filepath.Dir(s.stars.path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(again.list("user:default/asmith"), " "); got != "component:default/payments component:default/pay" {
+	// Kept as refs, whether or not the entity is there.
+	refs, err := s.stars.list(context.Background(), "user:default/asmith")
+	if got := strings.Join(refs, " "); err != nil || got != "component:default/payments component:default/pay" {
 		t.Errorf("reopened: %q", got)
-	}
-	if fi, err := os.Stat(s.stars.path); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("file: %v %v", fi.Mode(), err)
 	}
 }
 
@@ -180,7 +177,7 @@ func TestStarsAtMost(t *testing.T) {
 	s, f := authzServer(t, searchFixture, "")
 	alice := f.token("user:default/asmith", false)
 	for i := range maxStars - 1 {
-		if err := s.stars.add("user:default/asmith", fmt.Sprintf("component:default/gone-%d", i)); err != nil {
+		if err := s.stars.add(context.Background(), "user:default/asmith", fmt.Sprintf("component:default/gone-%d", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,25 +199,6 @@ func TestStarsAtMost(t *testing.T) {
 	}
 	if got := starred(t, s, alice); got != "component:default/payments component:default/pay" {
 		t.Errorf("listed %q", got)
-	}
-}
-
-// A file that cannot be read as stars is set aside, and everyone starts
-// with none.
-func TestStarsCorruptFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, starsFileName), []byte("{nope"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	st, err := openStars(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := st.list("user:default/a"); got != nil {
-		t.Errorf("%v", got)
-	}
-	if _, err := os.Stat(filepath.Join(dir, starsFileName+".corrupt")); err != nil {
-		t.Error(err)
 	}
 }
 
@@ -519,4 +497,56 @@ func TestSettingsOnOwnPage(t *testing.T) {
 			t.Errorf("%s page has a Settings link", name)
 		}
 	}
+}
+
+// Without its database the catalog goes on, without the stars.
+func TestStarsStoreDown(t *testing.T) {
+	s, f := authzServer(t, searchFixture, "")
+	alice := f.token("user:default/asmith", false)
+	star(t, s, alice, "component:default/pay")
+	db, err := store.Open(context.Background(), store.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s.stars = &starStore{db}
+	for method, path := range map[string]string{"GET": starsPath, "PUT": starsPath + "/component/default/pay", "DELETE": starsPath + "/component/default/pay"} {
+		if rec := starCall(s, method, path, alice); rec.Code != 503 || errorCode(rec) != "store_unavailable" {
+			t.Errorf("%s: %d %s", method, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{"/catalog/", "/catalog/component/default/pay"} {
+		if rec := starCall(s, "GET", path, alice); rec.Code != 200 || strings.Contains(rec.Body.String(), "data-k-star=") {
+			t.Errorf("%s: %d, or it offers a star", path, rec.Code)
+		}
+	}
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 || !strings.Contains(rec.Body.String(), "StoreReady") {
+		t.Errorf("health: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestStarStore(t *testing.T) {
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		ctx, st := context.Background(), &starStore{e.Open(t)}
+		for _, r := range []string{"a:x/1", "a:x/2", "a:x/1"} {
+			if err := st.add(ctx, "user:default/a", r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := st.list(ctx, "user:default/a"); err != nil || strings.Join(got, " ") != "a:x/2 a:x/1" {
+			t.Errorf("%v %v", got, err)
+		}
+		if err := st.remove(ctx, "user:default/a", "a:x/2"); err != nil {
+			t.Fatal(err)
+		}
+		for i := range maxStars - 1 {
+			st.add(ctx, "user:default/a", fmt.Sprintf("b:x/%d", i))
+		}
+		if err := st.add(ctx, "user:default/a", "c:x/1"); !errors.Is(err, errTooManyStars) {
+			t.Error(err)
+		}
+		if got, _ := st.list(ctx, "user:default/b"); len(got) != 0 {
+			t.Errorf("b has a's: %v", got)
+		}
+	})
 }

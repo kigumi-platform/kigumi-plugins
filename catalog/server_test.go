@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -50,10 +52,12 @@ func (f *fakeTicks) polled() { f.done <- struct{}{} }
 func newTestServer(t *testing.T) (*server, *fakeTicks) {
 	t.Helper()
 	s := newServer(testToken)
-	var err error
-	if s.stars, err = openStars(t.TempDir()); err != nil {
+	db, err := store.Open(context.Background(), store.Options{DataDir: t.TempDir(), Migrations: migrations})
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { db.Close() })
+	s.stars = &starStore{db}
 	ft := &fakeTicks{ch: make(chan time.Time), done: make(chan struct{})}
 	s.newTicker, s.ticked = ft.newTicker, ft.polled
 	c := newTestCore(t)

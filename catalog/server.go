@@ -17,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
@@ -147,7 +148,8 @@ func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout, Transport: logs.Transport(nil)}, sourceClient: &http.Client{Timeout: sourceTimeout, Transport: logs.Transport(nil)}}
 	s.health.ReadyWhen(health.Configured, "SourcesListed")
-	s.health.SetSeverity("KindStyles", health.SeverityWarning) // icons alike, nothing broken
+	s.health.SetSeverity(store.StoreReady, health.SeverityWarning) // only the stars need it
+	s.health.SetSeverity("KindStyles", health.SeverityWarning)     // icons alike, nothing broken
 	s.statuses = newStatusStore()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -456,6 +458,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	idx := s.index()
 	s.health.SetConfigured(idx != nil)
+	if s.stars != nil {
+		s.stars.db.SetCondition(&s.health)
+	}
 	if s.sourcesReady.Load() {
 		s.health.Set("SourcesListed", true, "Listed", "")
 	} else {
@@ -499,6 +504,7 @@ func (s *server) manifest() map[string]any {
 		"whenDown":    map[string]string{"catalog-source.v1": "stale", "permission.v1": "refuse", "catalog-entity-ui.v1": "stale", "entity-validator.v1": "hide", "entity-defaults.v1": "stale"},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},

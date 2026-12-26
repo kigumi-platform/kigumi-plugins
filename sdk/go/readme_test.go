@@ -14,6 +14,7 @@ import (
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )

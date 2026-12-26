@@ -411,7 +411,7 @@ func asMap(e *Entity) map[string]any {
 // which is the user's whoever they are.
 func (s *server) userStars(ctx context.Context, token string) []string {
 	user, _ := s.starrer(ctx, token)
-	if stars := s.stars.list(user); stars != nil {
+	if stars, _ := s.stars.shown(ctx, user); stars != nil {
 		return stars
 	}
 	return []string{}

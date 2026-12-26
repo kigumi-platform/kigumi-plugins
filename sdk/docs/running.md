@@ -33,6 +33,49 @@ slog.Info("listening", "addr", ln.Addr().String()) // the port chosen for :0
 
 The SDK's tests fail a plugin in this repository that has a default for `-listen`, opens its own listener, or lacks `-probe`.
 
+## `store`
+
+Keep records in a database: a SQLite file by default, or the PostgreSQL one an administrator [sets up](../../../kigumi/docs/configuration/database.md). Your code is the same for both. Say `database: true` in the manifest, and put the schema in numbered files:
+
+```sql
+-- migrations/0001-init.sql
+CREATE TABLE stars (person TEXT NOT NULL, entity TEXT NOT NULL, starred BIGINT NOT NULL, PRIMARY KEY (person, entity));
+```
+
+```go
+//go:embed migrations/*.sql
+var files embed.FS
+var migrations = store.MustLoad(files, "migrations")
+
+if len(args) > 0 && args[0] == "db" { // kigumi db runs it
+	return store.Command(ctx, args[1:], getenv, migrations, stdout, stderr)
+}
+opts, err := store.FromEnv(getenv)
+opts.Migrations = migrations
+db, err := store.Open(ctx, opts)
+
+err = db.Tx(ctx, func(tx *store.Tx) error {
+	_, err := tx.Exec(`DELETE FROM stars WHERE person = ?`, person)
+	return err
+})
+```
+
+- **`Open`** changes the schema when needed. It returns also when PostgreSQL is away, and connects once it is back.
+- **`ErrUnavailable`** is a database that is away. Answer `503` with the code `store_unavailable`.
+- **`SetCondition`** shows `StoreReady` to administrators. Give it a lower severity if the plugin works without its records.
+- **`Tx`** can run your function again after a conflict, so change nothing else in it.
+- **`storetest.Run`** runs a test on both databases. PostgreSQL needs `KIGUMI_TEST_POSTGRES_URL`.
+
+### SQL for both
+
+Use `?` for values, `BIGINT` for whole numbers and times (`store.Nanos`), `TEXT` for JSON and `BYTEA` for bytes. If one step must differ, add `0002-search.postgres.sql` next to `0002-search.sql`.
+
+### Change the schema
+
+Add a file. Never edit one you released: the plugin refuses a database where it ran differently.
+
+During an upgrade the version before still runs, so make a change in two releases: first add, then remove what nothing uses. Name a change the version before can't work with `0004-drop-old.breaking.sql`. That version then refuses the database, and can't damage it.
+
 ## `envfile`
 
 Platforms hand secrets to a container as files, and many forbid them in the environment. Wrap `os.Getenv` once, in `main`:
