@@ -17,13 +17,16 @@ done
 
 mkdir -p data
 log=data/smoke.log
-KIGUMI_CONTRACT_CHECK=enforce ./run.sh >"$log" 2>&1 &
+# A copy, for the test to change and reload; beside it, for its paths.
+cp kigumi.yml .kigumi.smoke.yml
+DEMO_CONFIG=.kigumi.smoke.yml KIGUMI_CONTRACT_CHECK=enforce ./run.sh >"$log" 2>&1 &
 demo=$!
 stop() {
 	status=$?
 	trap - EXIT INT
 	trap '' TERM # stopping the demo can signal this process group too
 	kill "$demo" 2>/dev/null && wait "$demo" 2>/dev/null || true # run.sh answers TERM with 143
+	rm -f .kigumi.smoke.yml
 	exit "$status"
 }
 trap stop EXIT

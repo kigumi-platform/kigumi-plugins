@@ -86,6 +86,7 @@ func main() {
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) },
 		func() { eventsOut(&evAlice, &evBob) })
 	restartPlugin(alice, bob)
+	reloadConfig(alice, bob)
 	auditSinks()
 	auditStore(alice, bob)
 	pluginIdentity(alice)
@@ -1278,6 +1279,64 @@ func restartPlugin(alice, bob *user) {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// smokeConfig is the running demo's kigumi.yml, a copy smoke.sh makes.
+const smokeConfig = "../.kigumi.smoke.yml"
+
+// reloadConfig checks that a changed kigumi.yml applies while kigumi runs: a
+// plugin taken out is gone with its pages, one put back works again, a file
+// with a mistake changes nothing, and the other plugins never restart. Bob,
+// without core.config.reload, may not.
+func reloadConfig(alice, bob *user) {
+	const path, name = "/_kigumi/config/reload", "api-docs"
+	full, err := os.ReadFile(smokeConfig)
+	if err != nil {
+		fmt.Println("not checked: reloading kigumi.yml, which needs the demo started by smoke.sh")
+		return
+	}
+	set := func(b []byte) {
+		if err := os.WriteFile(smokeConfig, b, 0o644); err != nil {
+			failed(err.Error())
+		}
+	}
+	defer set(full)
+	type result struct{ Added, Removed, Restarted, Updated, Warnings []string }
+	reload := func() (r result) {
+		if err := json.Unmarshal(alice.do(http.MethodPost, path, "", nil), &r); err != nil {
+			fail(alice, http.MethodPost, path, err.Error())
+		}
+		return r
+	}
+	bob.do(http.MethodPost, path, "", nil, http.StatusForbidden)
+	catalog, _ := statusOf(alice, "catalog")
+
+	block := regexp.MustCompile(`(?m)^  - name: ` + name + `\b.*\n(?:    .*\n|\n)*`)
+	without := block.ReplaceAll(full, nil)
+	if len(without) == len(full) {
+		failed("no plugin " + name + " in " + smokeConfig)
+		return
+	}
+	set(without)
+	if r := reload(); !slices.Equal(r.Removed, []string{name}) || len(r.Restarted)+len(r.Updated)+len(r.Added) != 0 {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("taking %s out did %+v", name, r))
+	}
+	if _, ok := statusOf(alice, name); ok {
+		fail(alice, http.MethodGet, "/_kigumi/status", name+" is still there")
+	}
+	alice.get("/"+name+"/", http.StatusNotFound)
+
+	set(append(slices.Clone(without), "nope: 1\n"...))
+	alice.do(http.MethodPost, path, "", nil, http.StatusUnprocessableEntity)
+
+	set(full)
+	if r := reload(); !slices.Equal(r.Added, []string{name}) || len(r.Warnings) != 0 {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("putting %s back did %+v", name, r))
+	}
+	alice.get("/" + name + "/")
+	if now, _ := statusOf(alice, "catalog"); now.Restarts != catalog.Restarts {
+		fail(alice, http.MethodPost, path, "the catalog restarted, though nothing of it changed")
 	}
 }
 

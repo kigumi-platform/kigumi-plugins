@@ -338,6 +338,6 @@ fi
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"
-"$kigumi" run -c kigumi.yml &
+"$kigumi" run -c "${DEMO_CONFIG:-kigumi.yml}" &
 kigumi_pid=$!
 wait "$kigumi_pid"
