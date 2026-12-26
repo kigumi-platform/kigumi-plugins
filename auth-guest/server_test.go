@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const testToken = "tok-123"
@@ -21,14 +22,21 @@ type testEnv struct {
 	now time.Time
 }
 
+func testDB(t testing.TB, dir string) *records.DB {
+	t.Helper()
+	db, err := records.Open(context.Background(), records.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 // newTestEnv returns a server configured with cfg ("" leaves it unconfigured).
 func newTestEnv(t *testing.T, cfg string) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := newServer(testToken, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(testToken, testDB(t, dir))
 	env := &testEnv{t: t, s: s, dir: dir, now: time.Unix(1_700_000_000, 0)}
 	s.signer.now = func() time.Time { return env.now }
 	if cfg != "" {
@@ -308,27 +316,62 @@ func TestUIRoutesAndMount(t *testing.T) {
 	}
 }
 
-func TestKeyPersistsInDataDir(t *testing.T) {
-	dir := t.TempDir()
-	k1, err := loadOrCreateKey(dir)
-	if err != nil || len(k1) != keyLen {
+// Guest sessions outlast a restart, until sign-out ends them, which works
+// while the plugin runs.
+func TestSessionsKept(t *testing.T) {
+	env := newTestEnv(t, `{}`)
+	v, err := env.s.signer.sign(t.Context(), time.Hour)
+	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := os.Stat(filepath.Join(dir, keyFileName))
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("mode: %v %v", err, st)
+	cookie := map[string][]string{"Cookie": {cookieName + "=" + v}}
+	env.s.db.Close()
+	db := testDB(t, env.dir)
+	env.s = newServer(testToken, db)
+	env.s.signer.now = func() time.Time { return env.now }
+	if err := env.s.applyConfig([]byte(`{}`)); err != nil {
+		t.Fatal(err)
 	}
-	if k2, _ := loadOrCreateKey(dir); string(k2) != string(k1) {
-		t.Fatal("key not reused")
+	if _, body := env.authenticate(cookie); !strings.Contains(body, `"guest":true`) {
+		t.Errorf("after a restart: %s", body)
 	}
-	os.WriteFile(filepath.Join(dir, keyFileName), []byte("short"), 0o600)
-	if _, err := loadOrCreateKey(dir); err == nil {
-		t.Fatal("short key accepted")
+	var out, errb strings.Builder
+	if code := realMain([]string{"sign-out", "--data-dir", env.dir}, func(string) string { return "" }, &out, &errb); code != 0 {
+		t.Fatalf("sign-out: %d %s", code, errb.String())
 	}
-	a, _ := loadOrCreateKey("")
-	b, _ := loadOrCreateKey("")
-	if len(a) != keyLen || string(a) == string(b) {
-		t.Fatal("ephemeral keys not random")
+	if _, body := env.authenticate(cookie); strings.Contains(body, `"guest":true`) {
+		t.Errorf("after sign-out: %s", body)
+	}
+	if a, b := newSigner(nil), newSigner(nil); func() bool {
+		x, _ := a.key(t.Context())
+		y, _ := b.key(t.Context())
+		return len(x) != keyLen || string(x) == string(y)
+	}() {
+		t.Error("keys without a store are not random")
+	}
+}
+
+// With the database away a guest's session can't be told from a forged
+// one: core hears 503, not "nobody".
+func TestStoreDown(t *testing.T) {
+	db, err := records.Open(t.Context(), records.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	env := newTestEnv(t, "")
+	env.s = newServer(testToken, db)
+	if err := env.s.applyConfig([]byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := env.authenticate(map[string][]string{"Cookie": {cookieName + "=a.b"}}); code != 503 || !strings.Contains(body, "store_unavailable") {
+		t.Errorf("%d %s", code, body)
+	}
+	if code, _ := env.authenticate(nil); code != 200 {
+		t.Errorf("no cookie: %d", code)
+	}
+	if rec := env.do("GET", "/guest/login", "", nil); rec.Code != 503 {
+		t.Errorf("sign in: %d", rec.Code)
 	}
 }
 

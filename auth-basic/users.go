@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
@@ -31,13 +34,16 @@ commands:
   groups <username> a,b           replace groups (empty string clears)
   remove <username>               remove a user
   list                            list users (never shows hashes)
+  sign-out                        sign everyone out
 
---data-dir defaults to $KIGUMI_DATA_DIR.
+--data-dir defaults to $KIGUMI_DATA_DIR. With PostgreSQL, set KIGUMI_DATABASE_URL
+instead. kigumi plugins exec auth-basic users ... sets either from kigumi.yml.
+The commands work while the plugin runs.
 `
 
 // runUsers runs the `users` subcommands and returns the process exit code.
-func runUsers(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if err := usersMain(args, stdin, stdout, stderr); err != nil {
+func runUsers(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if err := usersMain(args, getenv, stdin, stdout, stderr); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -47,7 +53,7 @@ func runUsers(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func usersMain(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(strings.TrimSpace(usersUsage))
 	}
@@ -59,7 +65,7 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 
 	fs := flag.NewFlagSet("users "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dataDir := fs.String("data-dir", os.Getenv("KIGUMI_DATA_DIR"), "data directory (default $KIGUMI_DATA_DIR)")
+	dataDir := fs.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory (default $KIGUMI_DATA_DIR)")
 	var groups *string
 	var wantPos int
 	switch cmd {
@@ -70,7 +76,7 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		wantPos = 1
 	case "groups":
 		wantPos = 2
-	case "list":
+	case "list", "sign-out":
 	default:
 		return fmt.Errorf("unknown users command %q\n%s", cmd, strings.TrimSpace(usersUsage))
 	}
@@ -81,14 +87,28 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(pos) != wantPos {
 		return fmt.Errorf("usage: %s", cmdUsage(cmd))
 	}
-	if *dataDir == "" {
+	opts, err := records.FromEnv(getenv)
+	if err != nil {
+		return err
+	}
+	if opts.DataDir = *dataDir; opts.DataDir == "" && opts.URL == "" && opts.Ask == nil {
 		return errors.New("no data directory: pass --data-dir or set KIGUMI_DATA_DIR")
 	}
-	dir := *dataDir
+	ctx := context.Background()
+	opts.Migrations = migrations
+	with := func(do func(*store) error) error {
+		return records.Use(ctx, opts, func(db *records.DB) error { return do(&store{db}) })
+	}
 
 	switch cmd {
 	case "list":
-		return listUsers(dir, stdout)
+		return with(func(s *store) error { return listUsers(ctx, s, stdout) })
+	case "sign-out":
+		if err := with(func(s *store) error { return s.signOut(ctx) }); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "signed everyone out: their sessions end within "+revalidate)
+		return nil
 	case "groups":
 		name, err := normalizeUsername(pos[0])
 		if err != nil {
@@ -98,27 +118,13 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return updateUsers(dir, func(f *userFile) error {
-			i := findUser(f, name)
-			if i < 0 {
-				return fmt.Errorf("user %q not found", name)
-			}
-			f.Users[i].Groups = g
-			return nil
-		})
+		return with(func(s *store) error { return s.setGroups(ctx, name, g) })
 	case "remove":
 		name, err := normalizeUsername(pos[0])
 		if err != nil {
 			return err
 		}
-		if err := updateUsers(dir, func(f *userFile) error {
-			i := findUser(f, name)
-			if i < 0 {
-				return fmt.Errorf("user %q not found", name)
-			}
-			f.Users = append(f.Users[:i], f.Users[i+1:]...)
-			return nil
-		}); err != nil {
+		if err := with(func(s *store) error { return s.remove(ctx, name) }); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "removed user %s\n", name)
@@ -137,16 +143,20 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	}
 	// Fail early on an existing/missing user before prompting.
-	existing, err := readUsers(dir)
+	err = with(func(s *store) error {
+		_, exists, err := s.lookup(ctx, name)
+		switch {
+		case err != nil:
+			return err
+		case cmd == "add" && exists:
+			return errExists(name)
+		case cmd == "passwd" && !exists:
+			return errNoUser(name)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	exists := findUser(existing, name) >= 0
-	if cmd == "add" && exists {
-		return fmt.Errorf("user %q already exists", name)
-	}
-	if cmd == "passwd" && !exists {
-		return fmt.Errorf("user %q not found", name)
 	}
 	pw, err := newPrompter(stdin, stderr).password()
 	if err != nil {
@@ -157,27 +167,13 @@ func usersMain(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 	if cmd == "add" {
-		err = updateUsers(dir, func(f *userFile) error {
-			if findUser(f, name) >= 0 {
-				return fmt.Errorf("user %q already exists", name)
-			}
-			f.Users = append(f.Users, User{Username: name, PasswordHash: string(hash), Groups: g, CreatedAt: time.Now().UTC().Truncate(time.Second)})
-			return nil
-		})
-		if err == nil {
+		u := User{Username: name, PasswordHash: string(hash), Groups: g, CreatedAt: time.Now().UTC().Truncate(time.Second)}
+		if err = with(func(s *store) error { return s.add(ctx, u) }); err == nil {
 			fmt.Fprintf(stdout, "added user %s\n", name)
 		}
 		return err
 	}
-	err = updateUsers(dir, func(f *userFile) error {
-		i := findUser(f, name)
-		if i < 0 {
-			return fmt.Errorf("user %q not found", name)
-		}
-		f.Users[i].PasswordHash = string(hash)
-		return nil
-	})
-	if err == nil {
+	if err = with(func(s *store) error { return s.setPassword(ctx, name, string(hash)) }); err == nil {
 		fmt.Fprintf(stdout, "updated password for %s\n", name)
 	}
 	return err
@@ -189,29 +185,20 @@ func cmdUsage(cmd string) string {
 		return "auth-basic users add <username> [--groups a,b] [--data-dir DIR]"
 	case "groups":
 		return "auth-basic users groups <username> a,b [--data-dir DIR]"
-	case "list":
-		return "auth-basic users list [--data-dir DIR]"
+	case "list", "sign-out":
+		return "auth-basic users " + cmd + " [--data-dir DIR]"
 	}
 	return "auth-basic users " + cmd + " <username> [--data-dir DIR]"
 }
 
-func findUser(f *userFile, name string) int {
-	for i, u := range f.Users {
-		if u.Username == name {
-			return i
-		}
-	}
-	return -1
-}
-
-func listUsers(dir string, out io.Writer) error {
-	f, err := readUsers(dir)
+func listUsers(ctx context.Context, s *store, out io.Writer) error {
+	users, err := s.list(ctx)
 	if err != nil {
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "USERNAME\tGROUPS\tCREATED")
-	for _, u := range f.Users {
+	for _, u := range users {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", u.Username, strings.Join(u.Groups, ","), u.CreatedAt.Format(time.RFC3339))
 	}
 	return tw.Flush()

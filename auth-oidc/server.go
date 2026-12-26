@@ -28,6 +28,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 
 	"kigumi.sadman.xyz/kigumi/spec"
 )
@@ -93,6 +94,10 @@ type config struct {
 	// so an open session loses a group the provider took away, and ends
 	// once the provider no longer vouches for the user. 0 for never.
 	IdentityRefresh time.Duration
+	// KeyFile holds the key refresh tokens are encrypted with, and
+	// PreviousKeyFiles the ones used before it.
+	KeyFile          string
+	PreviousKeyFiles []string
 
 	// clientSecret is read from clientSecretFile. It is never logged and
 	// never leaves the plugin except to the token endpoint.
@@ -119,11 +124,13 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 			Claim string `json:"claim"`
 			As    string `json:"as"`
 		} `json:"groups"`
-		RedirectURL           *string `json:"redirectURL"`
-		PostLogoutRedirectURL *string `json:"postLogoutRedirectURL"`
-		SessionTTL            *string `json:"sessionTTL"`
-		Lookup                *bool   `json:"lookup"`
-		IdentityRefresh       *string `json:"identityRefresh"`
+		RedirectURL           *string  `json:"redirectURL"`
+		PostLogoutRedirectURL *string  `json:"postLogoutRedirectURL"`
+		SessionTTL            *string  `json:"sessionTTL"`
+		Lookup                *bool    `json:"lookup"`
+		IdentityRefresh       *string  `json:"identityRefresh"`
+		KeyFile               string   `json:"keyFile"`
+		PreviousKeyFiles      []string `json:"previousKeyFiles"`
 	}
 	if !isJSONObject(raw) {
 		return nil, errors.New("invalid config: a JSON object is required")
@@ -267,6 +274,10 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		}
 		c.IdentityRefresh = d
 	}
+	if (in.KeyFile != "" || len(in.PreviousKeyFiles) > 0) && !c.Lookup {
+		return nil, errors.New("invalid keyFile: it needs lookup: true, which keeps the refresh tokens it encrypts")
+	}
+	c.KeyFile, c.PreviousKeyFiles = in.KeyFile, in.PreviousKeyFiles
 	// The file last, so a config with a bad value does not touch the disk.
 	if in.ClientSecretFile != nil && *in.ClientSecretFile != "" {
 		secret, err := readSecret(*in.ClientSecretFile)
@@ -313,7 +324,9 @@ type server struct {
 
 	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	baseURL string            // KIGUMI_BASE_URL, without a trailing slash
+	db      *records.DB
+	dataDir string
+	baseURL string // KIGUMI_BASE_URL, without a trailing slash
 	now     func() time.Time
 	// client is used for every call to the provider; tests replace it.
 	client *http.Client
@@ -330,9 +343,6 @@ type server struct {
 	permsOnce  sync.Once
 	seen       *seenLogouts
 	mux        *http.ServeMux
-	// refreshing serialises redeeming each user's refresh token, which the
-	// provider may rotate: two at once would spend one token twice.
-	refreshing keyedMutex
 	// retryAt is when a session check may ask the provider again about a
 	// user after it could not be asked, by user.
 	retryMu sync.Mutex
@@ -343,8 +353,10 @@ type server struct {
 	idp *provider // for cfg.Issuer
 }
 
-func newServer(token, dataDir, baseURL string) (*server, error) {
-	s := &server{name: defaultPluginName,
+// newServer keeps its records in db. dataDir, which may be empty, holds the
+// key for refresh tokens unless keyFile names another.
+func newServer(token string, db *records.DB, dataDir, baseURL string) *server {
+	s := &server{name: defaultPluginName, db: db, dataDir: dataDir,
 		token:   sha256.Sum256([]byte(token)),
 		baseURL: strings.TrimRight(baseURL, "/"),
 		now:     time.Now,
@@ -353,18 +365,12 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 		coreToken:  token,
 		coreClient: &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
 	}
-	s.health.ReadyWhen(health.Configured) // its sign-in page says when the provider is away
+	s.health.ReadyWhen(health.Configured, records.StoreReady) // its sign-in page says when the provider is away
 	now := func() time.Time { return s.now() }
-	var err error
-	if s.signins, err = openSignins(dataDir, now); err != nil {
-		return nil, err
-	}
-	if s.grants, err = openGrants(dataDir, now); err != nil {
-		return nil, err
-	}
-	if s.subjects, err = openSubjects(dataDir, now); err != nil {
-		return nil, err
-	}
+	s.signins = &signinStore{db: db, now: now}
+	s.grants = &grantStore{db: db, now: now}
+	s.subjects = &subjectStore{db: db, now: now}
+	s.health.SetSeverity(grantsReadable, health.SeverityWarning)
 	s.flows = newFlowStore(now)
 	s.seen = &seenLogouts{now: now, m: map[string]time.Time{}}
 	s.mux = http.NewServeMux()
@@ -377,7 +383,7 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/logout", s.handleLogoutCall)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/user", s.handleUser)
 	s.mux.HandleFunc("/", s.serveUI)
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -418,6 +424,13 @@ func (s *server) applyConfig(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	var keys []sealKey
+	if c.Lookup {
+		if keys, err = loadSealKeys(s.dataDir, c.KeyFile, c.PreviousKeyFiles); err != nil {
+			return err
+		}
+	}
+	s.grants.setKeys(keys)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.idp == nil || s.idp.issuer != c.Issuer {
@@ -455,6 +468,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	cfg, idp := s.current()
 	s.health.SetConfigured(cfg != nil)
+	s.db.SetCondition(&s.health)
 	// Discovery happens at the first sign-in and is kept an hour. It is for
 	// admins: the sign-in page says when the provider is away.
 	var d *discovery
@@ -492,6 +506,7 @@ func (s *server) manifest() map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -499,7 +514,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Single sign-on",
 		"provides":    []string{"auth.v1"},
 		"mount":       defaultPrefix,
-		// The client secret file and the sign-ins file are on the host.
+		// The client secret and the key for refresh tokens are files on the host.
 		"runtime": map[string]any{"localFs": true},
 		"ui":      map[string]any{"entry": "/login"},
 		"api":     map[string]any{"openapi": "/openapi.yml"},
@@ -537,6 +552,8 @@ func (s *server) manifest() map[string]any {
 				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
 				"lookup":                map[string]any{"type": "boolean", "default": false, "description": "Keep each user's refresh token (adds scope offline_access) to tell kigumi who a user is now, so their API tokens stop once the provider no longer vouches for them, and open sessions follow the provider (identityRefresh)"},
 				"identityRefresh":       map[string]any{"type": "string", "default": "1h", "description": "With lookup, how old what kigumi knows of a signed-in user may be before it is taken anew from the provider, as a Go duration of at least 1m, or 0 for never: an open session loses groups the provider took away, takes new ones, and ends once the provider no longer vouches for the user"},
+				"keyFile":               str("With lookup, path of a file with the key refresh tokens are encrypted with, at least 32 bytes. Default: grants.key in the data directory, made on first use. Replicas need the same one"),
+				"previousKeyFiles":      map[string]any{"type": "array", "maxItems": 10, "items": map[string]any{"type": "string"}, "default": []string{}, "description": "Files of keys used before keyFile, so refresh tokens encrypted with them can still be read; each moves to keyFile when it is next used"},
 			},
 		},
 	}
@@ -617,7 +634,12 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id *identity
-	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
+	si, ok, err := s.signins.get(r.Context(), in.ExternalID)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	if ok && in.Sub == "user:default/"+si.User {
 		si, ok = s.followProvider(r.Context(), in.ExternalID, si)
 		if ok {
 			id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
@@ -640,7 +662,11 @@ func (s *server) handleLogoutCall(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	si, had := s.signins.remove(in.ExternalID)
+	si, had, err := s.signins.remove(r.Context(), in.ExternalID)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	if !had || in.Sub != "user:default/"+si.User {
 		writeJSON(w, http.StatusOK, map[string]any{"redirect": nil})
 		return

@@ -12,11 +12,7 @@ import (
 
 func newBareServer(t *testing.T, baseURL string) *server {
 	t.Helper()
-	s, err := newServer(testToken, t.TempDir(), baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return newServer(testToken, testDB(t, t.TempDir()), "", baseURL)
 }
 
 func call(s *server, method, path, body string, auth string) *httptest.ResponseRecorder {
@@ -66,7 +62,7 @@ func TestManifest(t *testing.T) {
 	schema, _ := m["configSchema"].(map[string]any)
 	req, _ := json.Marshal(schema["required"])
 	props, _ := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 16 {
+	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 18 {
 		t.Errorf("schema %v", schema)
 	}
 	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex", "icon": "cloud"})
@@ -100,7 +96,7 @@ func TestConfig(t *testing.T) {
 		`{` + ok + `,"usernameClaim":""}`, `{` + ok + `,"redirectURL":"/oidc/callback"}`, `{` + ok + `,"postLogoutRedirectURL":"javascript:x"}`,
 		`{` + ok + `,"sessionTTL":"10s"}`, `{` + ok + `,"secureCookie":true}`, `{` + ok + `,"clientSecret":"inline"}`,
 		`{` + ok + `,"clientSecretFile":"` + filepath.Join(dir, "missing") + `"}`, `{` + ok + `,"clientSecretFile":"` + empty + `"}`,
-		`{` + ok + `,"clientSecretFile":"` + big + `"}`, `null`, `[]`, ``,
+		`{` + ok + `,"clientSecretFile":"` + big + `"}`, `{` + ok + `,"lookup":true}`, `{` + ok + `,"lookup":true,"keyFile":"` + empty + `"}`, `{` + ok + `,"keyFile":"` + big + `"}`, `null`, `[]`, ``,
 	} {
 		rec := call(s, "PUT", "/_kigumi/config", bad, "Bearer "+testToken)
 		if rec.Code != 400 {
@@ -161,14 +157,6 @@ func TestAuthenticateBody(t *testing.T) {
 		if strings.TrimSpace(rec.Body.String()) != nobody {
 			t.Errorf("%s: %s", b, rec.Body)
 		}
-	}
-}
-
-func TestCorruptSigninsFile(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, signinsFileName), []byte("{nope"), 0o600)
-	if _, err := newServer(testToken, dir, testBase); err != nil {
-		t.Fatalf("corrupt file should start empty: %v", err)
 	}
 }
 

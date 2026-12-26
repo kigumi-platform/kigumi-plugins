@@ -78,7 +78,7 @@ func TestLabelsAnnotationConfig(t *testing.T) {
 			t.Errorf("%q: %v", v, err)
 		}
 	}
-	s := newServer(testToken)
+	s := newServer(testToken, testDB(t, t.TempDir()))
 	if err := s.applyConfig([]byte(`{"url": "http://x"}`)); err != nil || s.cfg.Load().labelsAnnotation != "kigumi/labels.workflow-dagu" {
 		t.Errorf("default: %v %q", err, s.cfg.Load().labelsAnnotation)
 	}

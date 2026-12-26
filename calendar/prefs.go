@@ -1,25 +1,21 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"io/fs"
-	"log/slog"
-	"maps"
-	"os"
-	"path/filepath"
-	"sync"
+	"context"
+	"embed"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
-// Each person's layer choices are in <data dir>/prefs.json (mode 0600),
-// rewritten on every change, by identity sub. One replica keeps them;
-// several need a shared store.
+// Each person's layer choices are in the plugin's store, by identity sub.
 
-const (
-	prefsFileName = "prefs.json"
-	// maxPrefLayers is the most layers one person chooses about.
-	maxPrefLayers = 500
-)
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = store.MustLoad(migrationFiles, "migrations")
+
+// maxPrefLayers is the most layers one person chooses about.
+const maxPrefLayers = 500
 
 // prefs is one person's choices: a layer on or off, by name, in place of
 // its default.
@@ -27,71 +23,37 @@ type prefs struct {
 	Layers map[string]bool `json:"layers"`
 }
 
-type prefStore struct {
-	path string
-
-	mu  sync.Mutex
-	all map[string]prefs // sub -> choices
-}
-
-// openPrefs loads dir's file. One that cannot be parsed is set aside, not
-// fatal: everyone starts with the defaults.
-func openPrefs(dir string) (*prefStore, error) {
-	st := &prefStore{path: filepath.Join(dir, prefsFileName), all: map[string]prefs{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.all) != nil:
-		bad := st.path + ".corrupt"
-		if err := os.Rename(st.path, bad); err != nil {
-			return nil, err
-		}
-		st.all = map[string]prefs{}
-		slog.Warn("the layer choices were corrupt; starting with the defaults", "moved to", bad)
-	}
-	return st, nil
-}
+type prefStore struct{ db *store.DB }
 
 // get answers sub's choices, none when they made none.
-func (st *prefStore) get(sub string) prefs {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return prefs{Layers: maps.Clone(st.all[sub].Layers)}
+func (st *prefStore) get(ctx context.Context, sub string) (prefs, error) {
+	p := prefs{Layers: map[string]bool{}}
+	err := st.db.Each(ctx, `SELECT layer, shown FROM layer_choices WHERE person = ?`, []any{sub}, func(scan func(...any) error) error {
+		var layer string
+		var shown int
+		err := scan(&layer, &shown)
+		p.Layers[layer] = shown == 1
+		return err
+	})
+	return p, err
 }
 
 // set replaces sub's choices; none forgets them.
-func (st *prefStore) set(sub string, p prefs) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	old, had := st.all[sub]
-	if len(p.Layers) == 0 {
-		delete(st.all, sub)
-	} else {
-		st.all[sub] = prefs{Layers: maps.Clone(p.Layers)}
-	}
-	if err := st.save(); err != nil {
-		if had {
-			st.all[sub] = old
-		} else {
-			delete(st.all, sub)
+func (st *prefStore) set(ctx context.Context, sub string, p prefs) error {
+	return st.db.Tx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM layer_choices WHERE person = ?`, sub); err != nil {
+			return err
 		}
-		return err
-	}
-	return nil
-}
-
-// save writes the file whole, through a temporary one, so a crash leaves
-// the old or the new.
-func (st *prefStore) save() error {
-	b, err := json.Marshal(st.all)
-	if err != nil {
-		return err
-	}
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, st.path)
+		for layer, on := range p.Layers {
+			shown := 0
+			if on {
+				shown = 1
+			}
+			// Of two changes at once, the last one stays for each layer.
+			if _, err := tx.Exec(`INSERT INTO layer_choices (person, layer, shown) VALUES (?, ?, ?) ON CONFLICT (person, layer) DO UPDATE SET shown = excluded.shown`, sub, layer, shown); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

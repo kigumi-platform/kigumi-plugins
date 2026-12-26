@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
@@ -344,50 +345,10 @@ func TestStoreDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	g.s.db, g.s.sent.db = db, db
+	g.s.db, g.s.sent = db, sent.New(db)
 	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || g.hook.count() != 0 {
 		t.Errorf("%d %s, %d requests", rec.Code, rec.Body, g.hook.count())
 	}
-}
-
-// TestSentOnce checks that of tries at one delivery at the same moment, on
-// any replica, one sends, and that one whose sender crashed goes later.
-func TestSentOnce(t *testing.T) {
-	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
-		l, ctx, now := &sentLog{e.Open(t)}, t.Context(), time.Now()
-		var mine atomic.Int32
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				at, busy, err := l.begin(ctx, "d", now)
-				if err != nil || !at.IsZero() {
-					t.Error(at, err)
-				}
-				if !busy {
-					mine.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-		if mine.Load() != 1 {
-			t.Fatalf("%d send it", mine.Load())
-		}
-		if _, busy, _ := l.begin(ctx, "d", now.Add(sendingFor+time.Second)); busy {
-			t.Error("a crashed one's is never tried again")
-		}
-		if err := l.failed(ctx, "d"); err != nil {
-			t.Fatal(err)
-		}
-		if _, busy, _ := l.begin(ctx, "d", now); busy {
-			t.Error("a failed one can't be tried again at once")
-		}
-		if err := l.add(ctx, "d", now); err != nil {
-			t.Fatal(err)
-		}
-		if at, _, _ := l.begin(ctx, "d", now.Add(time.Hour)); !at.Equal(now) {
-			t.Errorf("sent at %v, want %v", at, now)
-		}
-	})
 }
 
 // TestDeliveryID checks that an event's id is the same on every try and

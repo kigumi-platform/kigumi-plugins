@@ -8,12 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 // jan is the first two weeks of January 2027 in Tokyo.
@@ -392,10 +393,7 @@ func TestConfig(t *testing.T) {
 
 func TestHealthAndStarting(t *testing.T) {
 	g := newRig(t, "")
-	s, err := newServer(defaultPluginName, testToken, t.TempDir(), g.core.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), g.core.srv.URL)
 	g.s = s
 	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("health before config: %d", rec.Code)
@@ -453,7 +451,7 @@ func TestRequests(t *testing.T) {
 		t.Errorf("forged identity: %d", rec.Code)
 	}
 	g.core.srv.Close() // core's keys are not reachable, and not yet read
-	g.s, _ = newServer(defaultPluginName, testToken, t.TempDir(), g.core.srv.URL)
+	g.s = newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), g.core.srv.URL)
 	g.s.applyConfig([]byte("{}"))
 	if rec := g.do("GET", "/api/calendar/events?"+jan, "", &alice, nil); rec.Code != 503 {
 		t.Errorf("keys down: %d %s", rec.Code, rec.Body)
@@ -481,12 +479,19 @@ func TestPrefs(t *testing.T) {
 		t.Errorf("bob's on = %v %v", a.Layers[0].On, a.Layers[1].On)
 	}
 	// Kept across a restart.
-	st, err := openPrefs(g.dir)
-	if err != nil || !st.get(alice.sub).Layers["gone/layer"] || st.get(alice.sub).Layers["calendar/holidays"] {
-		t.Errorf("reopened: %v %v", st.get(alice.sub), err)
+	g.s.db.Close()
+	g.s.db = testDB(t, g.dir)
+	g.s.prefs = &prefStore{g.s.db}
+	kept := func() map[string]bool {
+		t.Helper()
+		p, err := g.s.prefs.get(t.Context(), alice.sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Layers
 	}
-	if fi, _ := os.Stat(filepath.Join(g.dir, prefsFileName)); fi.Mode().Perm() != 0o600 {
-		t.Errorf("prefs mode %v", fi.Mode().Perm())
+	if l := kept(); !l["gone/layer"] || l["calendar/holidays"] {
+		t.Errorf("reopened: %v", l)
 	}
 	for _, c := range []struct {
 		as   who
@@ -508,7 +513,7 @@ func TestPrefs(t *testing.T) {
 			t.Errorf("put as %s %.60s %v: %d, want %d", c.as.sub, c.body, c.hdr, code, c.code)
 		}
 	}
-	if !g.s.prefs.get(alice.sub).Layers["gone/layer"] {
+	if !kept()["gone/layer"] {
 		t.Error("a refused put changed the choices")
 	}
 	if code := put(alice, `{"layers":{`+manyLayers(maxPrefLayers)+`}}`, map[string]string{"Sec-Fetch-Site": "same-origin"}); code != 200 {
@@ -517,11 +522,11 @@ func TestPrefs(t *testing.T) {
 	if code := put(alice, `{"layers":{}}`, map[string]string{"Origin": "http://example.com"}); code != 200 {
 		t.Errorf("put from the site: %d", code)
 	}
-	if _, kept := g.s.prefs.all[alice.sub]; kept {
+	if len(kept()) != 0 {
 		t.Error("empty choices kept")
 	}
 	// Guests keep none, even with some stored for their sub.
-	g.s.prefs.set(guest.sub, prefs{Layers: map[string]bool{"calendar/holidays": false}})
+	g.s.prefs.set(t.Context(), guest.sub, prefs{Layers: map[string]bool{"calendar/holidays": false}})
 	if rec := g.do("GET", "/api/calendar/prefs", "", &guest, nil); rec.Code != 200 || rec.Body.String() != `{"layers":{}}`+"\n" {
 		t.Errorf("guest prefs: %d %s", rec.Code, rec.Body)
 	}
@@ -541,35 +546,44 @@ func manyLayers(n int) string {
 	return b.String()
 }
 
-func TestPrefsCorrupt(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, prefsFileName)
-	os.WriteFile(path, []byte("{"), 0o600)
-	st, err := openPrefs(dir)
-	if err != nil || len(st.all) != 0 {
-		t.Fatalf("corrupt: %v %v", st, err)
-	}
-	if _, err := os.Stat(path + ".corrupt"); err != nil {
-		t.Errorf("not set aside: %v", err)
-	}
-	// A failed save keeps the old choices.
-	if err := st.set("user:default/a", prefs{Layers: map[string]bool{"a/b": true}}); err != nil {
+// While the choices can't be read, the calendar says so: with the defaults
+// in their place, the next click would save those over them.
+func TestStoreDown(t *testing.T) {
+	g := newRig(t, `{}`)
+	db, err := store.Open(t.Context(), store.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
 		t.Fatal(err)
 	}
-	os.Remove(path)
-	os.Mkdir(path+".tmp", 0o700) // the save cannot write
-	if err := st.set("user:default/a", prefs{Layers: map[string]bool{"a/c": true}}); err == nil {
-		t.Fatal("save into a directory worked")
+	defer db.Close()
+	g.s.db, g.s.prefs = db, &prefStore{db}
+	for _, c := range [][3]string{
+		{"GET", "/api/calendar/prefs", ""},
+		{"PUT", "/api/calendar/prefs", `{"layers":{"a/b":true}}`},
+		{"GET", "/api/calendar/events?from=2027-01-01T00:00:00Z&to=2027-01-02T00:00:00Z", ""},
+	} {
+		rec := g.do(c[0], c[1], c[2], &alice, nil)
+		if rec.Code != 503 || !strings.Contains(rec.Body.String(), "store_unavailable") {
+			t.Errorf("%s %s: %d %s", c[0], c[1], rec.Code, rec.Body)
+		}
 	}
-	if err := st.set("user:default/b", prefs{Layers: map[string]bool{"a/c": true}}); err == nil {
-		t.Fatal("save into a directory worked")
+	// Guests keep none, so theirs works.
+	if rec := g.do("GET", "/api/calendar/prefs", "", &guest, nil); rec.Code != 200 {
+		t.Errorf("guest: %d %s", rec.Code, rec.Body)
 	}
-	if p := st.get("user:default/a").Layers; !p["a/b"] || p["a/c"] {
-		t.Errorf("after a failed save: %v", p)
-	}
-	if _, ok := st.all["user:default/b"]; ok {
-		t.Error("a new person's failed save kept")
-	}
+}
+
+func TestPrefStore(t *testing.T) {
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		st := &prefStore{e.Open(t)}
+		for _, want := range []map[string]bool{{"a/b": true, "a/c": false}, {"a/c": true}, {}} {
+			if err := st.set(t.Context(), "user:default/a", prefs{Layers: want}); err != nil {
+				t.Fatal(err)
+			}
+			if p, err := st.get(t.Context(), "user:default/a"); err != nil || !maps.Equal(p.Layers, want) {
+				t.Errorf("%v %v, want %v", p.Layers, err, want)
+			}
+		}
+	})
 }
 
 func TestCheck(t *testing.T) {

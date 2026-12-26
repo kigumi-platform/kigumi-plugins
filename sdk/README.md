@@ -73,7 +73,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | [`workflowsecrets`](docs/providing.md#workflowsecrets) | Finds where the secrets a Workflow names are kept, for its runs. |
 | [`workflowfields`](docs/providing.md#workflowfields) | Reads and checks a Workflow's entity and picker fields. |
 | [`workflowruns`](docs/providing.md#workflowruns) | Holds what every workflow engine does alike. |
-| [`notifychannel`](docs/providing.md#notifychannel) | Counts a channel's deliveries. |
+| [`notifychannel`](docs/providing.md#notifychannel) | Counts a channel's deliveries, and sends each one once (`notifychannel/sent`). |
 | [`auditsink`](docs/providing.md#auditsink) | Runs a plugin that copies the audit log elsewhere. |
 | [`editurl`](docs/providing.md#editurl) | Builds links to edit a source's files. |
 | [`pager`](docs/providing.md#pager) | Draws the pager on a page made on the server. |

@@ -19,6 +19,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -34,6 +35,12 @@ import (
 const (
 	maxApprovals = 500
 	maxReason    = 500
+	// claimFor is how long deciding an approval keeps others from deciding
+	// it: one whose decision was cut short waits again after it.
+	claimFor = time.Minute
+	// approvedEvery is how often the approved are looked for, for an
+	// approval another replica took.
+	approvedEvery = 2 * time.Second
 )
 
 // approval is a fork's pull request waiting for someone to approve its runs.
@@ -84,26 +91,21 @@ func (s *server) typeForkDeny() string    { return s.name + ".fork_pull_request.
 
 // awaitApproval keeps an approval for the trigger's runs of a fork's pull
 // request, replacing one for an older commit of it.
-func (e *evaluator) awaitApproval(w triggerWorkflow, t catalogspec.Trigger, a approval, d decision) {
-	now := e.s.now().UTC()
+func (e *evaluator) awaitApproval(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, a approval, d decision) {
 	b := make([]byte, 8)
 	rand.Read(b)
-	a.ID, a.Workflow, a.Trigger, a.Created, a.Owners = hex.EncodeToString(b), strings.ToLower(w.ref), t.Name, now, w.owners
-	e.mu.Lock()
-	var replaced []approval
-	e.state.Approvals = slices.DeleteFunc(e.state.Approvals, func(x approval) bool {
-		same := x.Workflow == a.Workflow && x.Trigger == a.Trigger && x.subjectKey() == a.subjectKey()
-		if same {
-			replaced = append(replaced, x)
-		}
-		return same
+	a.ID, a.Workflow, a.Trigger, a.Created, a.Owners = hex.EncodeToString(b), strings.ToLower(w.ref), t.Name, e.s.now().UTC(), w.owners
+	var (
+		replaced []approval
+		known    bool
+	)
+	e.must(ctx, "keep a pull request that waits for approval", func() (err error) {
+		replaced, known, err = e.addApproval(ctx, a)
+		return err
 	})
-	e.state.Approvals = append(e.state.Approvals, a)
-	if len(e.state.Approvals) > maxApprovals {
-		e.state.Approvals = e.state.Approvals[1:]
+	if ctx.Err() != nil || known {
+		return // the change is read again at the next start, or was already
 	}
-	e.saveState()
-	e.mu.Unlock()
 	for _, x := range replaced {
 		e.recordApproval(x, reasonSuperseded, "A newer change came while it waited for approval")
 	}
@@ -111,6 +113,59 @@ func (e *evaluator) awaitApproval(w triggerWorkflow, t catalogspec.Trigger, a ap
 	e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
 	e.recordRef(w.ref, t.Name, d)
 	e.bg.Go(func() { e.s.notifyApproval(context.Background(), a, w.e.Metadata.Title) })
+}
+
+// addApproval keeps a and answers those it replaced; known when a's change
+// waits already.
+func (e *evaluator) addApproval(ctx context.Context, a approval) (replaced []approval, known bool, err error) {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return nil, false, err
+	}
+	subject, event := store.Text(a.subjectKey()), store.Text(a.Event.ID)
+	err = e.s.db.Tx(ctx, func(tx *store.Tx) error {
+		replaced, known = nil, false
+		err := tx.Each(`SELECT approval FROM approvals WHERE workflow = ? AND trigger_name = ? AND subject = ? AND approved = 0`,
+			[]any{a.Workflow, a.Trigger, subject}, scanApprovals(&replaced))
+		if err != nil {
+			return err
+		}
+		if known = slices.ContainsFunc(replaced, func(x approval) bool { return store.Text(x.Event.ID) == event }); known {
+			return nil
+		}
+		for _, x := range replaced {
+			if _, err := tx.Exec(`DELETE FROM approvals WHERE id = ?`, x.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO approvals (id, workflow, trigger_name, subject, event, created, claimed, approved, approved_by, approval) VALUES (?, ?, ?, ?, ?, ?, 0, 0, '', ?)`,
+			a.ID, a.Workflow, a.Trigger, subject, event, store.Nanos(a.Created), string(b)); err != nil {
+			return err
+		}
+		// The oldest go when more wait than are kept.
+		_, err = tx.Exec(`DELETE FROM approvals WHERE approved = 0 AND id NOT IN (
+			SELECT id FROM approvals WHERE approved = 0 ORDER BY created DESC, id LIMIT ?)`, maxApprovals)
+		return err
+	})
+	return replaced, known, err
+}
+
+// scanApprovals appends each row's approval to out.
+func scanApprovals(out *[]approval) func(func(...any) error) error {
+	return func(scan func(...any) error) error {
+		var (
+			b string
+			a approval
+		)
+		if err := scan(&b); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(b), &a); err != nil {
+			return err
+		}
+		*out = append(*out, a)
+		return nil
+	}
 }
 
 // subjectKey is what a newer commit replaces an approval by: its pull
@@ -130,24 +185,29 @@ func forkApproval(ev scmEvent, c *change) approval {
 
 // closePullRequest withdraws the approvals waiting for a pull request the
 // git host says was closed or merged: there is nothing left to run.
-func (e *evaluator) closePullRequest(ev scmEvent, c *change) {
+func (e *evaluator) closePullRequest(ctx context.Context, ev scmEvent, c *change) {
 	if c.PullRequest == nil {
 		return
 	}
-	key := approval{Event: ev, PullRequest: c.PullRequest.Number}.subjectKey()
-	e.mu.Lock()
+	key := store.Text(approval{Event: ev, PullRequest: c.PullRequest.Number}.subjectKey())
 	var gone []approval
-	e.state.Approvals = slices.DeleteFunc(e.state.Approvals, func(a approval) bool {
-		if a.subjectKey() == key {
-			gone = append(gone, a)
-			return true
-		}
-		return false
+	e.must(ctx, "withdraw the approvals of a closed pull request", func() error {
+		return e.s.db.Tx(ctx, func(tx *store.Tx) error {
+			gone = nil
+			if err := tx.Each(`SELECT approval FROM approvals WHERE subject = ? AND approved = 0 ORDER BY created, id`, []any{key}, scanApprovals(&gone)); err != nil {
+				return err
+			}
+			for _, a := range gone {
+				if _, err := tx.Exec(`DELETE FROM approvals WHERE id = ?`, a.ID); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	})
-	if len(gone) > 0 {
-		e.saveState()
+	if ctx.Err() != nil {
+		return
 	}
-	e.mu.Unlock()
 	for _, a := range gone {
 		e.recordApproval(a, reasonWithdrawn, "The pull request was "+c.PullRequest.Action+" while it waited for approval")
 	}
@@ -168,71 +228,103 @@ func (a approval) decision() decision {
 }
 
 // approvalsOf answers a Workflow's waiting approvals, oldest first.
-func (e *evaluator) approvalsOf(workflow string) []approval {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *evaluator) approvalsOf(ctx context.Context, workflow string) ([]approval, error) {
 	out := []approval{}
-	for _, a := range e.state.Approvals {
-		if a.Workflow == workflow {
-			out = append(out, a)
+	err := e.s.db.Each(ctx, `SELECT approval FROM approvals WHERE workflow = ? AND approved = 0 ORDER BY created, id`, []any{workflow}, scanApprovals(&out))
+	return out, err
+}
+
+// peek answers the waiting approval id of workflow.
+func (e *evaluator) peek(ctx context.Context, workflow, id string) (approval, bool, error) {
+	var got []approval
+	err := e.s.db.Each(ctx, `SELECT approval FROM approvals WHERE id = ? AND workflow = ? AND approved = 0`, []any{id, workflow}, scanApprovals(&got))
+	if err != nil || len(got) == 0 {
+		return approval{}, false, err
+	}
+	return got[0], true, nil
+}
+
+// claim keeps others from deciding the approval id while its decision is
+// recorded; false when it no longer waits or someone else decides it.
+func (e *evaluator) claim(ctx context.Context, id string) (bool, error) {
+	now := e.s.now()
+	n, err := e.s.db.Exec(ctx, `UPDATE approvals SET claimed = ? WHERE id = ? AND approved = 0 AND claimed < ?`, store.Nanos(now), id, store.Nanos(now.Add(-claimFor)))
+	return n == 1, err
+}
+
+// unclaim has the approval id wait again.
+func (e *evaluator) unclaim(ctx context.Context, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	if _, err := e.s.db.Exec(ctx, `UPDATE approvals SET claimed = 0 WHERE id = ?`, id); err != nil {
+		slog.WarnContext(ctx, "cannot give an approval back; it can be decided again in a minute", "approval", id, "err", err)
+	}
+}
+
+// accept has the replica that runs the triggers start the approval's runs.
+func (e *evaluator) accept(ctx context.Context, id, by string) (bool, error) {
+	n, err := e.s.db.Exec(ctx, `UPDATE approvals SET approved = ?, approved_by = ? WHERE id = ? AND approved = 0`, store.Nanos(e.s.now()), store.Text(by), id)
+	return n == 1, err
+}
+
+// remove takes the approval id away, reporting whether it was there.
+func (e *evaluator) remove(ctx context.Context, id string) (bool, error) {
+	n, err := e.s.db.Exec(ctx, `DELETE FROM approvals WHERE id = ?`, id)
+	return n == 1, err
+}
+
+// startApproved starts the runs of what was approved. Each goes from the
+// table once that is decided, so one cut short is started again, as the
+// same run.
+func (e *evaluator) startApproved(ctx context.Context) {
+	type given struct{ by, approval string }
+	var all []given
+	err := e.s.db.Each(ctx, `SELECT approved_by, approval FROM approvals WHERE approved <> 0 ORDER BY created, id`, nil, func(scan func(...any) error) error {
+		var g given
+		if err := scan(&g.by, &g.approval); err != nil {
+			return err
+		}
+		all = append(all, g)
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "cannot read which pull requests were approved", "err", err)
+		}
+		return
+	}
+	for _, g := range all {
+		var a approval
+		if err := json.Unmarshal([]byte(g.approval), &a); err != nil {
+			slog.WarnContext(ctx, "cannot read an approved pull request", "err", err)
+			continue
+		}
+		if !e.approve(ctx, a, g.by) || ctx.Err() != nil {
+			continue // it stays, for the next look or the next start
+		}
+		if _, err := e.remove(ctx, a.ID); err != nil {
+			slog.WarnContext(ctx, "cannot take an approved pull request away", "approval", a.ID, "err", err)
 		}
 	}
-	return out
-}
-
-// peek answers the approval id of workflow.
-func (e *evaluator) peek(workflow, id string) (approval, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	i := slices.IndexFunc(e.state.Approvals, func(a approval) bool { return a.ID == id && a.Workflow == workflow })
-	if i < 0 {
-		return approval{}, false
-	}
-	return e.state.Approvals[i], true
-}
-
-// take removes and answers the approval id of workflow.
-func (e *evaluator) take(workflow, id string) (approval, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	i := slices.IndexFunc(e.state.Approvals, func(a approval) bool { return a.ID == id && a.Workflow == workflow })
-	if i < 0 {
-		return approval{}, false
-	}
-	a := e.state.Approvals[i]
-	e.state.Approvals = slices.Delete(e.state.Approvals, i, i+1)
-	e.saveState()
-	return a, true
-}
-
-// putBack has a wait for approval again.
-func (e *evaluator) putBack(a approval) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.state.Approvals = append(e.state.Approvals, a)
-	e.saveState()
 }
 
 // approve starts the runs of an approved change as its trigger would
-// have, had it not waited.
-func (e *evaluator) approve(ctx context.Context, a approval, by string) {
+// have, had it not waited; false when that can't be told yet.
+func (e *evaluator) approve(ctx context.Context, a approval, by string) bool {
 	wfs, complete := e.workflows.Load(ctx)
 	i := slices.IndexFunc(wfs, func(w triggerWorkflow) bool { return strings.ToLower(w.ref) == a.Workflow })
 	if i < 0 && !complete {
-		// Not read yet isn't gone: the approval waits to be given again.
-		slog.WarnContext(ctx, "cannot start an approved change: the catalog isn't all read; it waits for approval again", "workflow", a.Workflow, "approval", a.ID)
-		e.putBack(a)
-		return
+		return false // not read yet isn't gone
 	}
 	if i < 0 {
 		e.recordApproval(a, reasonWorkflowNotReady, "The Workflow is gone")
-		return
+		return true
 	}
 	w := wfs[i]
 	j := slices.IndexFunc(w.triggers, func(t triggerSpec) bool { return t.Name == a.Trigger })
 	if j < 0 {
 		e.recordApproval(a, reasonWorkflowNotReady, "The Workflow no longer has the trigger "+a.Trigger)
-		return
+		return true
 	}
 	t := w.triggers[j]
 	d := a.decision()
@@ -242,7 +334,7 @@ func (e *evaluator) approve(ctx context.Context, a approval, by string) {
 		d.Reason, d.Message = reasonStartFailed, "The approved change can't be read: "+err.Error()
 		e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
 		e.recordRef(a.Workflow, a.Trigger, d)
-		return
+		return true
 	}
 	repos := make([]string, len(c.Repositories))
 	for k, r := range c.Repositories {
@@ -257,9 +349,10 @@ func (e *evaluator) approve(ctx context.Context, a approval, by string) {
 		d.Reason = reason
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
 		e.recordRef(w.ref, t.Name, d)
-		return
+		return true
 	}
 	e.start(ctx, a.Event, &c, repos, w, t, files, known, d, true)
+	return true
 }
 
 // handleApprovals answers a Workflow's waiting approvals to whoever may
@@ -271,7 +364,12 @@ func (s *server) handleApprovals(w http.ResponseWriter, r *http.Request, identit
 	}
 	items := []map[string]any{}
 	may := s.mayApprove(r.Context(), identity, ref) == nil
-	for _, a := range s.evaluator.approvalsOf(ref) {
+	waiting, err := s.evaluator.approvalsOf(r.Context(), ref)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	for _, a := range waiting {
 		// The change itself stays in: its files are the git host's to show.
 		it := map[string]any{"id": a.ID, "kind": "fork", "type": a.decision().Type, "workflow": a.Workflow, "trigger": a.Trigger,
 			"created": a.Created, "canApprove": may}
@@ -330,13 +428,25 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 	if !ok {
 		return
 	}
-	a, ok := s.evaluator.peek(ref, id)
-	if !ok {
+	gone := func() {
 		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer commit or withdrawn")
+	}
+	a, ok, err := s.evaluator.peek(r.Context(), ref, id)
+	switch {
+	case err != nil:
+		writeStoreError(w, r, err)
+		return
+	case !ok:
+		gone()
 		return
 	}
 	if reason, why := s.evaluator.stale(r.Context(), a); why != "" {
-		if a, ok := s.evaluator.take(ref, id); ok {
+		ok, err := s.evaluator.remove(r.Context(), id)
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		if ok {
 			s.evaluator.recordApproval(a, reason, why)
 		}
 		writeError(w, http.StatusConflict, "stale", why)
@@ -357,8 +467,12 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 			return
 		}
 	}
-	if a, ok = s.evaluator.take(ref, id); !ok {
-		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer commit or withdrawn")
+	switch ok, err := s.evaluator.claim(r.Context(), id); {
+	case err != nil:
+		writeStoreError(w, r, err)
+		return
+	case !ok:
+		gone()
 		return
 	}
 	typ, verb := s.typeForkDeny(), "Refused"
@@ -373,14 +487,27 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 	if err := s.audit.Record(r.Context(), r, audit.Event{Type: typ, Outcome: audit.Success,
 		Resource: &audit.Resource{Type: "entity", Kind: "Workflow", Namespace: ns2, Name: name2}, Data: data}); err != nil {
 		// Unrecorded, it does not happen: the approval waits again.
-		s.evaluator.putBack(a)
+		s.evaluator.unclaim(r.Context(), id)
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit trail can't take the decision now; try again")
 		return
 	}
 	by := subject(identity)
+	decide := s.evaluator.remove
 	if *in.Approve {
-		// The runs start aside: the engine may take a while.
-		s.evaluator.bg.Go(func() { s.evaluator.approve(context.WithoutCancel(r.Context()), a, by) })
+		// The replica that runs the triggers starts them: here, or another.
+		decide = func(ctx context.Context, id string) (bool, error) { return s.evaluator.accept(ctx, id, by) }
+	}
+	switch ok, err := decide(r.Context(), id); {
+	case err != nil:
+		s.evaluator.unclaim(r.Context(), id)
+		writeStoreError(w, r, err)
+		return
+	case !ok:
+		gone()
+		return
+	}
+	if *in.Approve {
+		poke(s.evaluator.approvedPoke)
 	} else {
 		msg := "Refused by " + by
 		if in.Reason != "" {
@@ -406,7 +533,7 @@ func (s *server) readableWorkflow(w http.ResponseWriter, r *http.Request, identi
 		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return "", false
 	case s.evaluator == nil:
-		writeError(w, http.StatusServiceUnavailable, "triggers_off", "repository triggers are off: the plugin has no data directory")
+		writeError(w, http.StatusServiceUnavailable, "triggers_off", triggersOff)
 		return "", false
 	}
 	return strings.ToLower(ref), true
@@ -439,14 +566,20 @@ func (e *evaluator) stale(ctx context.Context, a approval) (string, string) {
 // withdrawStale withdraws the approvals stale says can't stand, so none
 // waits, is counted or is told of for a Workflow that changed.
 func (e *evaluator) withdrawStale(ctx context.Context) {
-	e.mu.Lock()
-	all := slices.Clone(e.state.Approvals)
-	e.mu.Unlock()
+	var all []approval
+	if err := e.s.db.Each(ctx, `SELECT approval FROM approvals WHERE approved = 0 ORDER BY created, id`, nil, scanApprovals(&all)); err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "cannot read the waiting approvals", "err", err)
+		}
+		return
+	}
 	for _, a := range all {
-		if reason, why := e.stale(ctx, a); why != "" {
-			if got, ok := e.take(a.Workflow, a.ID); ok {
-				e.recordApproval(got, reason, why)
-			}
+		reason, why := e.stale(ctx, a)
+		if why == "" {
+			continue
+		}
+		if ok, err := e.remove(ctx, a.ID); err == nil && ok {
+			e.recordApproval(a, reason, why)
 		}
 	}
 }

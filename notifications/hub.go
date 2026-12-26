@@ -10,6 +10,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -89,11 +90,23 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	}
 	chs := sync.OnceValue(func() []channel { return s.channels.all(ctx) })
 	sched := s.schedules.lookup(ctx)
+	silenced, err := s.silences.all(ctx)
+	if err != nil {
+		return 0, err
+	}
+	people := make([]string, len(to))
+	for i, r := range to {
+		people[i] = r.User
+	}
+	choices, err := s.prefs.of(ctx, people)
+	if err != nil {
+		return 0, err
+	}
 	// holder is what holds back d, sent through group g when g is not nil,
 	// by g's route route (-1 for none): a silence first, then the route's
 	// mutedDuring, then one of g's mutes.
 	holder := func(d *subject, g *policy, route int) held {
-		if id := s.silences.matching(d, now); id != "" {
+		if id := silencedBy(silenced, d, now); id != "" {
 			return held{silence: id}
 		}
 		if g == nil {
@@ -109,7 +122,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 
 	var inbox []inboxCopy
 	for _, r := range to {
-		p, _ := s.prefs.get(r.User)
+		p := choices[r.User]
 		var chosen *reason
 		var hold held
 		for i, why := range r.Reasons {
@@ -211,14 +224,22 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		viaRoute = ""
 	}
 
-	if len(inbox) > 0 {
-		if err := s.store.deliver(inbox, n.note, cfg.MaxPerUser); err != nil {
-			return 0, err
+	// Both or neither, so a send tried again after a failure tells no one
+	// twice.
+	err = s.db.Tx(ctx, func(tx *records.Tx) error {
+		if err := deliver(tx, inbox, n.note, cfg.MaxPerUser); err != nil {
+			return err
 		}
-	}
-	if err := s.deliveries.add(ds, cfg.MaxDeliveries); err != nil {
+		return addDeliveries(tx, ds, cfg.MaxDeliveries)
+	})
+	if err != nil {
 		return 0, err
 	}
+	reached := make([]string, len(inbox))
+	for i, c := range inbox {
+		reached[i] = c.User
+	}
+	s.store.changed(reached...)
 	m := s.metrics
 	m.received.WithLabelValues(n.Plugin, n.Severity).Inc()
 	m.inbox.WithLabelValues(n.Severity).Add(float64(len(inbox)))

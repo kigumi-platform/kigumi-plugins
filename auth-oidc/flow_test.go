@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
@@ -68,13 +70,23 @@ func newTestEnv(t *testing.T, extra map[string]any) *testEnv {
 	return env
 }
 
+func testDB(t testing.TB, dir string) *records.DB {
+	t.Helper()
+	db, err := records.Open(context.Background(), records.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 // newServer returns another server on the same data directory and clock.
 func (e *testEnv) newServer() *server {
 	e.t.Helper()
-	s, err := newServer(testToken, e.dir, testBase)
-	if err != nil {
-		e.t.Fatal(err)
+	if e.s != nil {
+		e.s.db.Close() // as a restart does
 	}
+	s := newServer(testToken, testDB(e.t, e.dir), e.dir, testBase)
 	s.now = e.clock
 	s.client = e.idp.srv.Client()
 	s.core = e.core.srv.URL
@@ -284,12 +296,6 @@ func failed(t *testing.T, rec *httptest.ResponseRecorder, code int, text string)
 
 func TestHappyPath(t *testing.T) {
 	env := newTestEnv(t, nil)
-	os.WriteFile(filepath.Join(env.dir, legacySessionsFileName), []byte("{}"), 0o600)
-	env.s = env.newServer()
-	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","clientSecretFile":%q}`, env.idp.url(), env.secretFile()))
-	if _, err := os.Stat(filepath.Join(env.dir, legacySessionsFileName)); err == nil {
-		t.Error("the old sessions file is still there")
-	}
 	loc := env.startLogin("L1")
 	q := mustQuery(t, loc)
 	if q.Get("redirect_uri") != testBase+"/oidc/callback" || q.Get("scope") != "openid profile email" ||
@@ -323,11 +329,7 @@ func TestHappyPath(t *testing.T) {
 	// The state is single use.
 	failed(t, env.do("GET", callback, nil), 400, "expired")
 
-	// Sign-ins are on disk, mode 0600, and survive a restart.
-	path := filepath.Join(env.dir, signinsFileName)
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("sign-ins file: %v %v", err, st)
-	}
+	// Sign-ins survive a restart.
 	env.s = env.newServer()
 	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi"}`, env.idp.url()))
 	if got := env.check("user:default/carol", h); got != carol {
@@ -424,9 +426,8 @@ func TestCoreFailures(t *testing.T) {
 	env.s.core = ""
 	failed(t, env.signIn(nil, nil), http.StatusServiceUnavailable, "unavailable")
 	// None of them left a sign-in behind.
-	b, _ := os.ReadFile(filepath.Join(env.dir, signinsFileName))
-	if strings.TrimSpace(string(b)) != "{}" {
-		t.Errorf("sign-ins left: %s", b)
+	if n, err := env.s.signins.removeAll(t.Context()); err != nil || n != 0 {
+		t.Errorf("sign-ins left: %d %v", n, err)
 	}
 }
 
@@ -924,8 +925,8 @@ func TestUserLookup(t *testing.T) {
 		if code, body := env.lookup("user:default/carol"); code != 200 || !strings.Contains(body, `"name":"Carol New"`) {
 			t.Fatalf("after restart: %d %s", code, body)
 		}
-		raw, _ := os.ReadFile(filepath.Join(env.dir, grantsFileName))
-		if strings.Contains(string(raw), "rt-") {
+		var sealed []byte
+		if err := env.s.db.Row(t.Context(), `SELECT sealed FROM grants WHERE person = 'carol'`, nil, &sealed); err != nil || len(sealed) == 0 || strings.Contains(string(sealed), "rt-") {
 			t.Error("refresh token stored in the clear")
 		}
 		if code, body := env.lookup("user:default/dave"); code != 200 || body != unknown {

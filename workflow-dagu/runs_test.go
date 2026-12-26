@@ -316,7 +316,7 @@ func strs(v any) []string {
 // TestStatusTable lists every Dagu status the plugin knows, and what each
 // means for a run and a step.
 func TestStatusTable(t *testing.T) {
-	s := newServer(testToken)
+	s := newServer(testToken, testDB(t, t.TempDir()))
 	type want struct{ run, step, label string }
 	table := map[string]want{
 		"not_started":         {"queued", "not_started", "not started"},
@@ -664,7 +664,7 @@ func TestRunBadRequests(t *testing.T) {
 
 // TestRunErrors: who may not, what is down, and what is not configured.
 func TestRunErrors(t *testing.T) {
-	fresh := &world{s: newServer(testToken)}
+	fresh := &world{s: newServer(testToken, testDB(t, t.TempDir()))}
 	if rec := fresh.call("GET", runsPath+"?"+rcpt, ""); rec.Code != 503 {
 		t.Errorf("not configured: %d", rec.Code)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
@@ -63,6 +65,7 @@ const (
 // world is the plugin with a fake core: a catalog, permissions, two plugins
 // that connect backends, and what the plugin sends.
 type world struct {
+	dir  string // the plugin's data
 	t    *testing.T
 	s    *server
 	core *httptest.Server
@@ -151,11 +154,16 @@ func newWorld(t *testing.T) *world {
 }
 
 func (wd *world) start(core, dir string) {
-	sn, err := openSeen(dir)
+	if wd.s != nil {
+		wd.s.db.Close()
+	}
+	db, err := records.Open(context.Background(), records.Options{DataDir: dir, Migrations: migrations})
 	if err != nil {
 		wd.t.Fatal(err)
 	}
-	wd.s = newServer(testToken, core, sn)
+	wd.t.Cleanup(func() { db.Close() })
+	wd.dir = dir
+	wd.s = newServer(testToken, core, db)
 	wd.s.now = func() time.Time { wd.mu.Lock(); defer wd.mu.Unlock(); return wd.now }
 	wd.config(`{}`)
 }

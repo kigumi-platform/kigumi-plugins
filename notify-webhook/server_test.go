@@ -20,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -257,7 +258,7 @@ func TestSign(t *testing.T) {
 
 func TestDeliver(t *testing.T) {
 	g := newRig(t)
-	sent, dup := served(t, `notify_channel_deliveries_total{result="sent"}`), served(t, `notify_channel_deliveries_total{result="duplicate"}`)
+	was, dup := served(t, `notify_channel_deliveries_total{result="sent"}`), served(t, `notify_channel_deliveries_total{result="duplicate"}`)
 	rec := g.deliver("d1", "default/ops")
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "HTTP 204") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -302,10 +303,10 @@ func TestDeliver(t *testing.T) {
 	}
 	// Remembered across restarts.
 	g.s.db.Close()
-	if at, _, err := (&sentLog{testDB(t, g.dir)}).begin(t.Context(), "d1", g.now); err != nil || at.IsZero() {
+	if at, _, err := sent.New(testDB(t, g.dir)).Begin(t.Context(), "d1", g.now); err != nil || at.IsZero() {
 		t.Errorf("forgot d1: %v", err)
 	}
-	if served(t, `notify_channel_deliveries_total{result="sent"}`) != sent+1 || served(t, `notify_channel_deliveries_total{result="duplicate"}`) != dup+1 {
+	if served(t, `notify_channel_deliveries_total{result="sent"}`) != was+1 || served(t, `notify_channel_deliveries_total{result="duplicate"}`) != dup+1 {
 		t.Error("not counted as sent once, then a duplicate")
 	}
 }
@@ -354,7 +355,7 @@ func TestAnswers(t *testing.T) {
 			t.Error("followed a redirect")
 		}
 	}
-	if at, busy, err := g.s.sent.begin(t.Context(), "d-busy", g.now); err != nil || busy || !at.IsZero() {
+	if at, busy, err := g.s.sent.Begin(t.Context(), "d-busy", g.now); err != nil || busy || !at.IsZero() {
 		t.Error("remembered one not sent")
 	}
 }

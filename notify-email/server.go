@@ -23,7 +23,9 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -47,7 +49,7 @@ const (
 )
 
 // deliveryIDRE is what the plugin takes as a delivery id: it goes into the
-// Message-ID and the file of what was sent.
+// Message-ID and what is kept as sent.
 var deliveryIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type config struct {
@@ -68,7 +70,8 @@ type server struct {
 	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api        *http.ServeMux
-	sent       *sentLog
+	db         *store.DB
+	sent       *sent.Log
 	now        func() time.Time
 
 	mu     sync.Mutex
@@ -77,12 +80,11 @@ type server struct {
 	filled time.Time
 }
 
-func newServer(token, dataDir string) (*server, error) {
-	sent, err := openSent(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now}
+// migrations are the schema of what the plugin keeps: what it sent.
+var migrations = store.Join(sent.Migrations)
+
+func newServer(token string, db *store.DB) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), db: db, sent: sent.New(db), now: time.Now}
 	// A mail server away is for admins: core keeps the email and tries again.
 	s.health.ReadyWhen(health.Configured)
 	s.health.SetConfigured(false) // first in the list, as in every plugin
@@ -98,7 +100,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -370,18 +372,35 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 	// A delivery sent before, on an earlier try whose answer was lost, is
 	// not sent again.
-	if at, ok := s.sent.get(d.ID); ok {
+	at, busy, err := s.sent.Begin(r.Context(), d.ID, s.now())
+	if err != nil {
+		// Sent now, it could be sent twice; the hub tries again.
+		slog.ErrorContext(r.Context(), "cannot tell whether an email was sent before; it will be tried again", "delivery", d.ID, "err", err)
+		notifychannel.Delivered(notifychannel.Retry)
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the plugin's database can't be reached right now; try again")
+		return
+	}
+	if !at.IsZero() {
 		notifychannel.Delivered(notifychannel.Duplicate)
 		writeJSON(w, http.StatusAccepted, map[string]string{"message": "sent before, at " + at.UTC().Format(time.RFC3339)})
 		return
 	}
-	if !s.sent.begin(d.ID) {
+	if busy {
 		notifychannel.Delivered(notifychannel.Retry)
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "this delivery is being sent now")
 		return
 	}
-	defer s.sent.done(d.ID)
+	done := false
+	defer func() {
+		if done {
+			return
+		}
+		if err := s.sent.Failed(r.Context(), d.ID); err != nil {
+			slog.ErrorContext(r.Context(), "cannot let an email be tried again at once", "delivery", d.ID, "after", sent.Sending.String(), "err", err)
+		}
+	}()
 	if ok, wait := s.take(c); !ok {
 		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
@@ -412,7 +431,8 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 	s.health.Set("MailServerReachable", true, "Sent", "")
 	notifychannel.SendingContext(r.Context(), start, notifychannel.Sent)
-	if err := s.sent.add(d.ID, s.now()); err != nil {
+	done = true
+	if err := s.sent.Add(r.Context(), d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent email; a retry may send it twice", "delivery", d.ID, "err", err)
 	}
 	slog.InfoContext(r.Context(), "email sent", "delivery", d.ID, "to", d.To.Ref, "topic", d.Notification.Plugin+"/"+d.Notification.Topic, "reply", reply)
@@ -421,6 +441,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -432,6 +453,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,

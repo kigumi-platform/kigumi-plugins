@@ -77,6 +77,15 @@ go db.Lead(ctx, "send-reminders", func(ctx context.Context) { sendReminders(ctx)
 
 When that copy stops, another starts the work. After a crash this takes up to 30 seconds. The function's context ends when the copy loses its turn, so return soon after. What it was doing then can happen twice.
 
+Keep what such work remembers in a table. `Mirror` does it for state you hold in memory: `Load` it when the work starts, and `Save` it whole after a change. Only what changed is written.
+
+If the work reports entity status, call the reporter's `Reset` at its end. Otherwise the old copy keeps sending its last status over the new one's.
+
+### Keys and commands
+
+- **`Keys`** keeps a key all copies share, such as the one you sign cookies with. It makes the key on first use, and `Replace` makes another. A key that protects records in the same database belongs in a file instead.
+- **`Use`** opens the store for a command of your plugin, such as one that adds a user. It works while the plugin runs. People run it with `kigumi plugins exec <plugin> <command>`.
+
 ### SQL for both
 
 Use `?` for values, `BIGINT` for whole numbers and times (`store.Nanos`), `TEXT` for JSON and `BYTEA` for bytes. If one step must differ, add `0002-search.postgres.sql` next to `0002-search.sql`.

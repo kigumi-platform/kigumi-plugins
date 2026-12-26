@@ -56,7 +56,7 @@ Discovery and keys are fetched when first needed, not at start. So the plugin st
 
 kigumi keeps the session and its cookie, so its `auth.sessions` rules apply: idle timeout, maximum age and sessions per user.
 
-Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. If you delete `signins.json`, everyone who signed in here is signed out within a minute. That works while kigumi runs too.
+Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. `kigumi plugins exec auth-oidc sign-out` ends every sign-in, so everyone who signed in here is signed out within a minute.
 
 **The plugin accepts no bearer tokens.** API clients need another plugin, such as auth-token or auth-basic.
 
@@ -79,22 +79,25 @@ Each `jti` is accepted once. A token without `exp` works for 10 minutes after it
 
 The plugin then ends the matching sign-ins, and asks kigumi to end their sessions. If kigumi can't be told, a session ends at its next check, within a minute.
 
-## Files
+## Records
 
-All are in the data directory. Protect it.
+The plugin keeps its records in `store.db` in the data directory, or in [PostgreSQL](../../../kigumi/docs/configuration/database.md). Protect them.
 
-| File | Holds |
+| Record | Holds |
 |---|---|
-| `signins.json` | Each sign-in's user, profile, `sub`, `sid` and ID token. |
-| `subjects.json` | Which account at the provider each user name belongs to. |
-| `grants.json` | With `lookup`, each user's refresh token, encrypted with AES-256-GCM. |
-| `grants.key` | The key for `grants.json`. |
+| Sign-ins | Each sign-in's user, profile, `sub`, `sid` and ID token. Expired ones are deleted within a minute. |
+| User names | Which account at the provider each user name belongs to. |
+| Refresh tokens | With `lookup`, one per user, encrypted with AES-256-GCM. Each is bound to its user. |
 
-All have mode `0600`. Expired sign-ins are dropped from `signins.json` at the next write. A `sessions.json` from an older version is deleted at start.
+The key for refresh tokens is never in the database. It is `keyFile`, or `grants.key` in the data directory. So a copy of the database alone gives nobody the tokens.
 
-- A corrupt `signins.json` is logged and replaced. The people in it sign in again.
-- A corrupt `grants.json` is logged and replaced too. Sessions stay, but the plugin can't follow those people at the provider until they next sign in. If they don't, their API tokens stop after `auth.credentials.ownerMaxIdle`.
-- A corrupt `subjects.json` stops the plugin. Starting without it would let any account take any name.
+A refresh token is used by one copy of the plugin at a time. Many providers replace it on each use, and take a second use for theft.
+
+### When the database is away
+
+- **Nobody can sign in here.** The plugin can't tell whose user name it is.
+- **Open sessions go on for a while.** The plugin answers `503`, and kigumi keeps what it knew for up to two checks, then refuses the requests.
+- **A logout from the provider** is answered with `503`, so the provider can send it again.
 
 ## Logs
 

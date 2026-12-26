@@ -21,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -51,6 +52,7 @@ type server struct {
 	health health.Conditions // its answer to GET /_kigumi/health
 	name   string            // the configured plugin name
 	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	db     *records.DB       // nil: nothing outlasts the process
 	signer *signer
 	mux    *http.ServeMux
 
@@ -58,13 +60,9 @@ type server struct {
 	cfg *config // nil until configured
 }
 
-// newServer loads or creates the cookie key; dataDir may be empty.
-func newServer(token, dataDir string) (*server, error) {
-	key, err := loadOrCreateKey(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), signer: &signer{key: key, now: time.Now}}
+// newServer keeps the session key in db, which may be nil.
+func newServer(token string, db *records.DB) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), db: db, signer: newSigner(db)}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -72,7 +70,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("/", s.serveUI)
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -187,6 +185,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.config() != nil)
+	if s.db != nil {
+		s.db.SetCondition(&s.health)
+	}
 	s.health.Write(w)
 }
 
@@ -204,6 +205,7 @@ func (s *server) manifest() map[string]any {
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -260,7 +262,16 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			authz = authz || len(v) > 0
 		}
 	}
-	if s.signer.fromCookies(cookies, cfg.SessionTTL) || (cfg.Mode == modeAuto && !authz) {
+	guest := cfg.Mode == modeAuto && !authz
+	if !guest {
+		if guest, err = s.signer.fromCookies(r.Context(), cookies, cfg.SessionTTL); err != nil {
+			slog.WarnContext(r.Context(), "the guest session key can't be read", "err", err)
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "store_unavailable", "message": "guest sessions can't be checked now; try again shortly"}})
+			return
+		}
+	}
+	if guest {
 		writeJSON(w, http.StatusOK, map[string]bool{"guest": true})
 		return
 	}
@@ -332,7 +343,14 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cfg.Mode == modeOptional {
-		http.SetCookie(w, guestCookie(s.signer.sign(cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
+		v, err := s.signer.sign(r.Context(), cfg.SessionTTL)
+		if err != nil {
+			slog.WarnContext(r.Context(), "the guest session key can't be read", "err", err)
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "Guest access is unavailable right now. Try again shortly.", http.StatusServiceUnavailable)
+			return
+		}
+		http.SetCookie(w, guestCookie(v, cfg.SessionTTL, cfg.SecureCookie))
 		slog.InfoContext(r.Context(), "guest signed in")
 	}
 	w.Header().Set("Cache-Control", "no-store")

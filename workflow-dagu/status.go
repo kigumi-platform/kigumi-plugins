@@ -199,7 +199,6 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 func (s *server) startStatus(ctx context.Context, w *catalog.Watcher) {
 	w.On([]string{"workflow"}, func(c catalog.Change) { s.kickStatus(c.Context(ctx)) })
 	go s.status.Run(ctx)
-	go s.reconcileStatus(ctx, s.statusKick)
 	slog.Debug("reporting the status of Workflows")
 }
 

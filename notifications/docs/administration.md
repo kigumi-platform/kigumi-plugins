@@ -172,16 +172,6 @@ These log lines have `audit=true`, for your log pipeline or SIEM:
 
 ## Storage
 
-The plugin keeps these files in its data directory, all with mode 0600:
+Inboxes, people's choices, silences, the delivery record and what platform health has told are in `store.db` in the plugin's data directory, or in [PostgreSQL](../../../kigumi/docs/configuration/database.md).
 
-| File | Holds |
-|---|---|
-| `inboxes.json` | Inboxes |
-| `preferences.json` | People's choices |
-| `silences.json` | Silences |
-| `deliveries.json` | The delivery record |
-| `platform-health.json` | What platform health has told |
-
-An `inboxes.json` that can't be read is moved to `inboxes.json.corrupt`, and everyone starts with an empty inbox.
-
-Run one kigumi replica. Several would need a shared store, which doesn't exist yet.
+When the database is away, `kigumi plugins status notifications` shows `StoreReady` as false. A plugin that sends a notification then gets `503`, and should try again.

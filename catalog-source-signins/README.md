@@ -58,7 +58,7 @@ Core tells it of each sign-in, and of each check that confirms a session ([`sign
 
 ## What it stores
 
-`signins.json` in its data directory, with mode 0600. You can lose it: people come back as they sign in again. A file that can't be read is moved to `signins.json.corrupt`, and the plugin starts empty.
+Its [database](../../kigumi/docs/configuration/database.md). You can lose it: people come back as they sign in again. While it's down, the catalog keeps the people it has.
 
 ## Configuration
 

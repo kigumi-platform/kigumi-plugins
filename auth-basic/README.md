@@ -17,10 +17,10 @@ plugins:
     trustRoot: true
 ```
 
-Create a user, in the plugin's directory under kigumi's `dataDir`:
+Create a user, where your `kigumi.yml` is:
 
 ```sh
-auth-basic users add alice --groups admins --data-dir data/auth-basic
+kigumi plugins exec auth-basic users add alice --groups admins
 ```
 
 Alice can now sign in from kigumi's sign-in page. Scripts send the password directly:
@@ -32,16 +32,18 @@ curl -u alice:secret https://kigumi.example.com/api/...
 ## Managing users
 
 ```sh
-auth-basic users add alice --groups dev,ops
-auth-basic users passwd alice
-auth-basic users groups alice dev          # replaces groups; "" clears them
-auth-basic users remove alice
-auth-basic users list
+kigumi plugins exec auth-basic users add alice --groups dev,ops
+kigumi plugins exec auth-basic users passwd alice
+kigumi plugins exec auth-basic users groups alice dev     # replaces groups; "" clears them
+kigumi plugins exec auth-basic users remove alice
+kigumi plugins exec auth-basic users list
+kigumi plugins exec auth-basic users sign-out             # signs everyone out
 ```
 
-- The command asks for a password twice, without showing it. In scripts, pipe it: `printf 'pw\npw\n' | auth-basic users add alice`.
+- The command asks for a password twice, without showing it. In scripts, pipe it: `printf 'pw\npw\n' | kigumi plugins exec auth-basic users add alice`.
 - Passwords need at least 8 characters. User names are lowercase.
-- `--data-dir` defaults to `$KIGUMI_DATA_DIR`.
+- The commands work while kigumi runs.
+- `kigumi plugins exec` finds the users from `kigumi.yml`. Where the plugin runs on its own, run `auth-basic users` with its `KIGUMI_DATA_DIR` or `KIGUMI_DATABASE_URL`.
 
 ### When a change takes effect
 
@@ -51,7 +53,7 @@ auth-basic users list
 | Password | Signed out within 15 seconds. | Keep working. |
 | User removed | Signed out within 15 seconds. | Stop within the hour. |
 
-New sign-ins and HTTP Basic follow a change within a second. The hour for API tokens is kigumi's `auth.credentials.ownerRefresh`.
+New sign-ins and HTTP Basic follow a change at once. The hour for API tokens is kigumi's `auth.credentials.ownerRefresh`.
 
 With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog `User` entities instead. Passwords always stay with this plugin.
 
@@ -68,9 +70,9 @@ kigumi keeps the sessions, so its own `auth.sessions` limits (idle timeout, maxi
 
 ## Security
 
-- **Protect the data directory.** `users.json` holds the password hashes (bcrypt). `session.key` ties each session to the password it signed in with.
-- **Change users with the command, not a text editor.** It writes safely while kigumi runs.
-- **To sign everyone out,** delete `session.key` and restart the plugin. Sessions end within 15 seconds.
+- **Protect the database.** It holds the password hashes (bcrypt), and the key that ties each session to the password it signed in with. It is `store.db` in the data directory, or [PostgreSQL](../../kigumi/docs/configuration/database.md).
+- **To sign everyone out,** run `users sign-out`. Sessions end within 15 seconds.
+- **While the database is away,** nobody can sign in with a password. Sessions go on for a short time, then kigumi answers 503 until it is back.
 
 Before something sensitive, such as making an API token, kigumi asks people to confirm it's them. The plugin then shows its form as **Confirm it's you** and asks for the password again.
 
@@ -98,7 +100,7 @@ kigumi adds these to `/_kigumi/metrics` with `plugin="auth-basic"`, along with [
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `auth_basic_password_checks_total` | counter | `result` (`success`, `wrong_password`, `unknown_user`, `locked`) | Passwords checked, on the sign-in page and over HTTP Basic. |
+| `auth_basic_password_checks_total` | counter | `result` (`success`, `wrong_password`, `unknown_user`, `locked`, `unavailable`) | Passwords checked, on the sign-in page and over HTTP Basic. |
 | `auth_basic_lockouts_total` | counter | `by` (`user`, `address`) | Lockouts after too many failed sign-ins. |
 
 What a rise in a `result` means:
@@ -106,6 +108,7 @@ What a rise in a `result` means:
 - **`unknown_user`:** someone is guessing names.
 - **`wrong_password`, across many users:** someone is trying common passwords.
 - **`locked`:** refused without checking the password, because the user or address is locked out.
+- **`unavailable`:** not checked, because the database is away.
 
 ## Development
 

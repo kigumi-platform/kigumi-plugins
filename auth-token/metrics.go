@@ -1,20 +1,25 @@
 package main
 
 import (
+	"context"
+	"log/slog"
+	"net/http"
 	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // The results of an authentication: what core asked of a request's
 // Authorization headers.
 const (
 	authSuccess = "success"
-	authEnded   = "ended"   // a token of this plugin's, ended
-	authUnknown = "unknown" // well formed, but no token of this plugin's
-	authNone    = "none"    // no Bearer token of this plugin's form
+	authEnded   = "ended"       // a token of this plugin's, ended
+	authUnknown = "unknown"     // well formed, but no token of this plugin's
+	authNone    = "none"        // no Bearer token of this plugin's form
+	authFailed  = "unavailable" // the tokens could not be read
 )
 
 // countedEnds are the reasons a token is ended by something that happened,
@@ -35,8 +40,8 @@ type storeMetrics struct {
 }
 
 // ownerKind is the owner label of a token: user or service_account.
-func ownerKind(r *record) string {
-	if isAccount(r.Owner.Sub) {
+func ownerKind(sub string) string {
+	if isAccount(sub) {
 		return "service_account"
 	}
 	return "user"
@@ -47,8 +52,8 @@ func ownerKind(r *record) string {
 func (s *server) initMetrics() {
 	s.metrics = metrics.New(defaultPluginName)
 	s.auths = s.metrics.Counter("authentications_total",
-		"Requests core asked about, by result: success, ended (an ended token of this plugin's), unknown (of its form, but none of its tokens) or none (no Bearer token of its form).", "result")
-	for _, r := range []string{authSuccess, authEnded, authUnknown, authNone} {
+		"Requests core asked about, by result: success, ended (an ended token of this plugin's), unknown (of its form, but none of its tokens), unavailable (its tokens could not be read) or none (no Bearer token of its form).", "result")
+	for _, r := range []string{authSuccess, authEnded, authUnknown, authNone, authFailed} {
 		s.auths.WithLabelValues(r)
 	}
 	s.exchanges = s.metrics.Counter("exchanges_total",
@@ -67,38 +72,48 @@ func (s *server) initMetrics() {
 	for _, r := range countedEnds {
 		m.ended.WithLabelValues(r)
 	}
-	s.store.setMetrics(m)
-	s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
+	s.store.metrics = m
+	h := s.metrics.Handler()
+	s.mux.HandleFunc("GET /_kigumi/metrics", func(w http.ResponseWriter, r *http.Request) {
+		// Counted as they are asked for, so each replica answers the same.
+		if err := s.store.countActive(r.Context()); err != nil {
+			slog.WarnContext(r.Context(), "cannot count the tokens in force; the last count stands", "err", err)
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
-// setMetrics has s count into m, starting with the tokens in force now.
-func (s *store) setMetrics(m *storeMetrics) {
+// countActive sets the active gauges from the tokens.
+func (s *store) countActive(ctx context.Context) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.metrics = m
-	s.countActive()
-}
-
-// countActive sets the active gauges from the tokens; s.mu is held.
-func (s *store) countActive() {
-	if s.metrics == nil {
-		return
-	}
+	maxIdle, issuers := s.maxIdle, s.issuers
+	s.mu.Unlock()
 	now := s.now()
+	q, args := `SELECT owner, issuer, count(*) FROM tokens WHERE ended = 0 AND expires > ?`, []any{records.Nanos(now)}
+	if maxIdle > 0 {
+		cut := records.Nanos(now.Add(-maxIdle))
+		q, args = q+` AND (used > ? OR created > ?)`, append(args, cut, cut)
+	}
 	n := map[string]int{"user": 0, "service_account": 0}
 	fed := map[string]int{}
-	for _, iss := range s.issuers {
+	for _, iss := range issuers {
 		fed[iss] = 0
 	}
-	for _, r := range s.byID {
-		if _, ended := r.end(now, s.maxIdle); ended {
-			continue
+	err := s.db.Each(ctx, q+` GROUP BY owner, issuer`, args, func(scan func(...any) error) error {
+		var owner, issuer string
+		var c int
+		if err := scan(&owner, &issuer, &c); err != nil {
+			return err
 		}
-		if r.Federated != nil {
-			fed[r.Federated.Issuer]++
+		if issuer != "" {
+			fed[issuer] += c
 		} else {
-			n[ownerKind(r)]++
+			n[ownerKind(owner)] += c
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	for o, c := range n {
 		s.metrics.active.WithLabelValues(o).Set(float64(c))
@@ -108,9 +123,10 @@ func (s *store) countActive() {
 	for iss, c := range fed {
 		s.metrics.exchanged.WithLabelValues(iss).Set(float64(c))
 	}
+	return nil
 }
 
-// countEnded counts rs ended for reason; s.mu is held.
+// countEnded counts rs ended for reason.
 func (s *store) countEnded(reason string, n int) {
 	if s.metrics != nil && n > 0 {
 		s.metrics.ended.WithLabelValues(reason).Add(float64(n))

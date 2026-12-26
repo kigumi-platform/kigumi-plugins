@@ -15,7 +15,7 @@ func TestMetricsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := newServer(testToken).metrics
+	reg := newServer(testToken, testDB(t, t.TempDir())).metrics
 	missing, extra := metrics.Undocumented(reg, string(readme))
 	if len(missing)+len(extra) > 0 {
 		t.Errorf("README.md: no row for %v; a row but no metric for %v", missing, extra)

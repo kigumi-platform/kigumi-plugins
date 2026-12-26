@@ -220,8 +220,6 @@ spec:
 
 What the plugin can't read is hidden from it. The Workflow then has the condition `TriggersReady` at false, with the reason.
 
-Triggers need a data directory, which core gives every plugin it runs. Without one they start nothing.
-
 ### Argo Events and other forwarders
 
 The scm plugin takes a git host's webhooks directly, or from Argo Events, Tekton Triggers or any other forwarder. The same holds for the registry plugin.

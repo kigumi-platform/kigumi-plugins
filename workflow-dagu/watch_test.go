@@ -4,29 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 var watchNow = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 
-// watching makes wd's server watch from a new data directory, as if first
+// watching makes wd's server watch, as if first
 // started an hour before watchNow.
-func watching(t *testing.T, wd *world) string {
+func watching(t *testing.T, wd *world) {
 	t.Helper()
-	dir := t.TempDir()
-	w, err := openWatcher(dir, watchNow.Add(-time.Hour))
+	wd.s.watcher = openWatcher(t, wd.s.db, watchNow.Add(-time.Hour))
+	wd.s.now = func() time.Time { return watchNow }
+	wd.s.started = watchNow
+}
+
+func openWatcher(t *testing.T, db *store.DB, now time.Time) *watcher {
+	t.Helper()
+	w := &watcher{kept: store.NewMirror(db, "watched")}
+	if err := w.load(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func testDB(t testing.TB, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wd.s.watcher = w
-	wd.s.now = func() time.Time { return watchNow }
-	wd.s.started = watchNow
-	return dir
+	t.Cleanup(func() { db.Close() })
+	return db
 }
 
 // run is a finished run of dag as Dagu lists it, finished at watchNow plus
@@ -134,7 +147,7 @@ func TestWatchOutcomes(t *testing.T) {
 
 func TestWatchPassesOver(t *testing.T) {
 	wd := newWorld(t)
-	dir := watching(t, wd)
+	watching(t, wd)
 	wd.workflows = watchedWorkflows
 	// Finished before watching began: only remembered, so its success
 	// after is a recovery.
@@ -156,15 +169,9 @@ func TestWatchPassesOver(t *testing.T) {
 	}
 
 	// Kept across restarts.
-	w, err := openWatcher(dir, watchNow)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := openWatcher(t, wd.s.db, watchNow)
 	if !w.state.Since.Equal(watchNow.Add(-time.Hour)) || len(w.state.Seen) != 3 || w.state.Last["create-service"] != outcomeFailed {
 		t.Errorf("state = %+v", w.state)
-	}
-	if st, err := os.Stat(filepath.Join(dir, watchFileName)); err != nil || st.Mode().Perm() != 0o600 {
-		t.Errorf("state file: %v %v", st, err)
 	}
 }
 
@@ -281,7 +288,7 @@ func TestWatchWaitsForTheCatalog(t *testing.T) {
 // TestWatchCatalogWait: runs wait for the catalog only catalogWait after
 // the plugin starts, then are told with the Workflows it has.
 func TestWatchCatalogWait(t *testing.T) {
-	if st := newServer(testToken).started; time.Since(st) > time.Minute {
+	if st := newServer(testToken, testDB(t, t.TempDir())).started; time.Since(st) > time.Minute {
 		t.Fatalf("started = %v", st)
 	}
 	wd := newWorld(t)

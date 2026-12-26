@@ -132,6 +132,22 @@ When a delivery ends without sending, use `Delivered`:
 notifychannel.Delivered(notifychannel.Duplicate) // or RateLimited, or Retry when it is being sent already
 ```
 
+### Send each delivery once
+
+A retry can come after the first try was sent, when its answer was lost. `notifychannel/sent` remembers what was sent for a week, in your [store](running.md#store):
+
+```go
+var migrations = store.Join(own, sent.Migrations)
+
+at, busy, err := log.Begin(ctx, d.ID, time.Now()) // log := sent.New(db)
+switch {
+case err != nil, busy: // answer 503 with Retry-After
+case !at.IsZero():     // it was sent before: answer 202
+}
+```
+
+After sending, call `Add`. If you didn't send it, call `Failed`, so that it can be tried again at once.
+
 You then have `notify_channel_*` among [the SDK's metrics](../README.md#the-sdks-metrics), the same for every channel.
 
 ## `auditsink`

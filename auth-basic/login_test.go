@@ -171,9 +171,8 @@ func TestLoginSuccessHandsOverToCore(t *testing.T) {
 		t.Errorf("the plugin set cookies: %v", r.Result().Cookies())
 	}
 	b := fc.last()
-	u, _ := env.s.store.lookup("alice")
 	id, _ := b["identity"].(map[string]any)
-	if b["login"] != "L1" || id["sub"] != "alice" || id["groups"].([]any)[0] != "dev" || b["externalId"] != fingerprint(env.s.key, u.PasswordHash) {
+	if b["login"] != "L1" || id["sub"] != "alice" || id["groups"].([]any)[0] != "dev" || b["externalId"] != env.aliceFingerprint() {
 		t.Errorf("ticket request %v", b)
 	}
 	if na, err := time.Parse(time.RFC3339, b["notAfter"].(string)); err != nil || na.Sub(time.Now()) > 30*time.Minute || na.Sub(time.Now()) < 29*time.Minute {
@@ -248,7 +247,7 @@ func TestLoginRunsBcryptForUnknownUser(t *testing.T) {
 		t.Fatalf("dummy hash cost %d, %v", c, err)
 	}
 	// An unknown user must hit the dummy hash: the comparison helper returns false and no user.
-	if u, ok := env.s.checkPassword("nobody", "whatever1", ""); ok || u != nil {
+	if u, err := env.s.checkPassword(t.Context(), "nobody", "whatever1", ""); err != nil || u != nil {
 		t.Fatal("unknown user authenticated")
 	}
 }

@@ -220,10 +220,7 @@ func newRig(t *testing.T) *rig {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	core := newFakeCore(t, pub)
 	dir := t.TempDir()
-	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, dir), dir, core.srv.URL)
 	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	core.sign = func(w who) string { w.stale = true; return g.identity(w) }
 	clock := func() time.Time { return g.now }

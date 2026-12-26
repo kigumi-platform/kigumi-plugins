@@ -336,9 +336,6 @@ func (s *server) tellWaits(ctx context.Context, c *config, now time.Time, w *wat
 				slog.Warn("cannot tell of a waiting workflow run", "dag", r.Name, "run", r.ID, "err", err)
 				continue // told at the next check
 			}
-			if w.state.Waits == nil {
-				w.state.Waits = map[string]bool{}
-			}
 			w.state.Waits[key] = true
 		}
 	}

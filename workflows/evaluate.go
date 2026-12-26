@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -13,12 +12,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
@@ -27,12 +25,13 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // The evaluator reads what the scm plugin heard of, in order, from its
-// event log (scm.v1 listEvents) at a cursor kept in the data directory:
+// event log (scm.v1 listEvents) at a cursor kept in the database:
 // core's events only wake it, so an event missed while the plugin was down,
 // or between core's events, is read all the same. For each change it asks
 // each Workflow trigger (match), then, for one that matches, starts the run
@@ -42,9 +41,7 @@ import (
 
 const (
 	scmEventsPath      = "/_kigumi/cap/scm.v1/events"
-	cursorFile         = "scm-cursor"
 	registryEventsPath = "/_kigumi/cap/registry.v1/events"
-	registryCursorFile = "registry-cursor"
 	// eventsPage is how many events one read of the scm log takes.
 	eventsPage = 100
 	// pollEvery is how often the log is read without a wake-up, for an
@@ -63,7 +60,7 @@ const (
 
 // startRetries are the waits between tries when the engine, core or the
 // catalog cannot be reached: about two minutes, after which the decision
-// is StartFailed. The event or run waits on disk meanwhile (retry.go), and
+// is StartFailed. The event or run waits in the database meanwhile (retry.go), and
 // the other triggers go on.
 var startRetries = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
@@ -95,7 +92,6 @@ const (
 type feed struct {
 	name     string // its capability's, without the version
 	path     string // its listEvents
-	file     string // where its cursor is kept
 	cond     string // the plugin's condition about it
 	what     string // what its events are, for people
 	types    []string
@@ -104,20 +100,23 @@ type feed struct {
 	// since is when triggers came on for the feed: the plugin's first
 	// start, or when the log lost what it had not read. Its events from
 	// before start nothing, also when the first read is cut short and goes
-	// on after a restart: it is kept beside the cursor. Under evaluator.mu.
+	// on after a restart: it is kept with the cursor. Under evaluator.mu.
 	since time.Time
 }
 
 func newFeeds() (scm, registry, deliveries *feed) {
-	return &feed{name: "scm", path: scmEventsPath, file: cursorFile, cond: condTriggers, what: "repository changes", types: scmEvents},
-		&feed{name: "registry", path: registryEventsPath, file: registryCursorFile, cond: condImages, what: "image pushes", types: registryEvents, optional: true},
-		&feed{name: "cdevents", path: deliveryEventsPath, file: deliveryCursorFile, cond: condDeliveries, what: "delivery events", types: deliveryEvents, optional: true}
+	return &feed{name: "scm", path: scmEventsPath, cond: condTriggers, what: "repository changes", types: scmEvents},
+		&feed{name: "registry", path: registryEventsPath, cond: condImages, what: "image pushes", types: registryEvents, optional: true},
+		&feed{name: "cdevents", path: deliveryEventsPath, cond: condDeliveries, what: "delivery events", types: deliveryEvents, optional: true}
 }
 
 // evaluator starts the runs of Workflows' repository triggers.
 type evaluator struct {
-	s   *server
-	dir string
+	s *server
+	// kept is the state in the database, which one replica at a time holds
+	// in memory (lead).
+	kept    *store.Mirror
+	leading atomic.Bool
 	// bg is the work started for a request or a decision that outlives
 	// it: approving and notifying. Tests wait for it.
 	bg      sync.WaitGroup
@@ -126,6 +125,8 @@ type evaluator struct {
 	retries []time.Duration
 	poke    chan struct{}
 	runPoke chan struct{}
+	// approvedPoke has the runs of approved pull requests start at once.
+	approvedPoke chan struct{}
 	// chains are runs' changes, for workflowRun triggers; chainRelist
 	// asks to catch up on them.
 	chains      chan runChange
@@ -142,47 +143,57 @@ type evaluator struct {
 	rates    map[string][]time.Time       // workflow#trigger → its runs' starts in the last minute
 }
 
-func newEvaluator(s *server, dir string) (*evaluator, error) {
-	log, err := openDecisionLog(dir, s.now)
-	if err != nil {
-		return nil, err
-	}
-	e := &evaluator{s: s, dir: dir, assume: serviceaccount.NewAssumer(s.core, s.coreToken, s.client), log: log,
-		retries: startRetries, poke: make(chan struct{}, 1), runPoke: make(chan struct{}, 1), chains: make(chan runChange, chainQueue), chainRelist: make(chan struct{}, 1), problems: map[string]map[string]string{}}
-	if err := e.loadState(); err != nil {
-		return nil, err
-	}
+func newEvaluator(s *server) *evaluator {
+	e := &evaluator{s: s, kept: store.NewMirror(s.db, "trigger_state"), assume: serviceaccount.NewAssumer(s.core, s.coreToken, s.client), log: &decisionLog{db: s.db, now: func() time.Time { return s.now() }},
+		retries: startRetries, poke: make(chan struct{}, 1), runPoke: make(chan struct{}, 1), approvedPoke: make(chan struct{}, 1), chains: make(chan runChange, chainQueue), chainRelist: make(chan struct{}, 1), problems: map[string]map[string]string{}}
 	e.workflows = catalog.Cache[[]triggerWorkflow]{What: "Workflows with triggers", TTL: workflowsTTL, Fetch: e.fetchWorkflows, Now: func() time.Time { return s.now() }}
 	e.scm, e.registry, e.deliveries = newFeeds()
-	for _, f := range e.feeds() {
-		if b, err := os.ReadFile(filepath.Join(dir, f.file)); err == nil {
-			f.cursor = strings.TrimSpace(string(b))
-		}
-		b, err := os.ReadFile(filepath.Join(dir, f.file+sinceSuffix))
-		if err == nil {
-			f.since, err = time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
-		}
-		if err != nil && f.cursor == "" {
-			e.setSince(f, s.now())
-		}
-	}
-	return e, nil
+	return e
 }
-
-// sinceSuffix is what a feed's since is kept as, after its cursor's file.
-const sinceSuffix = "-since"
 
 func (e *evaluator) setSince(f *feed, t time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f.since = t.Truncate(time.Second) // as coarse as event times may be
-	if err := writeFileAtomic(filepath.Join(e.dir, f.file+sinceSuffix), []byte(f.since.UTC().Format(time.RFC3339Nano))); err != nil {
-		slog.Warn("cannot keep since when the "+f.name+" events count", "err", err)
+	e.saveState()
+}
+
+// lead runs the triggers while this replica is the one to, going on from
+// what the one before kept.
+func (e *evaluator) lead(ctx context.Context) {
+	e.must(ctx, "read what the triggers were at", func() error { return e.loadState(ctx) })
+	if ctx.Err() != nil {
+		return
+	}
+	e.leading.Store(true)
+	e.run(ctx)
+	e.leading.Store(false)
+	e.s.status.Reset() // the next one's to report
+	for _, f := range e.feeds() {
+		e.s.health.Set(f.cond, true, "Standby", "")
+	}
+}
+
+// must does what an event can't be passed over without, again until it is
+// done or ctx ends.
+func (e *evaluator) must(ctx context.Context, what string, do func() error) {
+	for ctx.Err() == nil {
+		err := do()
+		if err == nil {
+			return
+		}
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "cannot "+what+"; trying again", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
 	}
 }
 
 // run reads the scm log whenever woken and every pollEvery, until ctx ends,
-// and then waits for what it started, so the state on disk is written last.
+// and then waits for what it started, so the state is kept last.
 func (e *evaluator) run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -209,6 +220,19 @@ func (e *evaluator) run(ctx context.Context) {
 	wg.Go(func() { e.runChains(ctx) })
 	wg.Go(func() { runs.Run(ctx) })
 	wg.Go(func() { e.log.run(ctx) })
+	wg.Go(func() {
+		t := time.NewTicker(approvedEvery)
+		defer t.Stop()
+		for {
+			e.startApproved(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.approvedPoke:
+			case <-t.C:
+			}
+		}
+	})
 	wg.Go(func() {
 		t := time.NewTicker(sweepEvery)
 		defer t.Stop()
@@ -339,9 +363,7 @@ func (e *evaluator) setCursor(f *feed, c string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f.cursor = c
-	if err := writeFileAtomic(filepath.Join(e.dir, f.file), []byte(c)); err != nil {
-		slog.Warn("cannot keep where the "+f.name+" events were read to", "err", err)
-	}
+	e.saveState()
 }
 
 // readEvents reads a page of a feed's log after cursor, as the plugin.
@@ -490,7 +512,7 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 	}
 	repos := lowerAll(c.Repositories)
 	if pr := c.PullRequest; pr != nil && (pr.Action == "closed" || pr.Action == "merged") {
-		e.closePullRequest(ev, &c)
+		e.closePullRequest(ctx, ev, &c)
 	}
 	for _, w := range wfs {
 		for _, t := range w.triggers {
@@ -500,7 +522,7 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 			d := changeDecision(e.s.now(), ev, &c, w, t)
 			reason, files, known := match(&t, ev.Type, &c)
 			if reason == reasonForkApproval {
-				e.awaitApproval(w, t, forkApproval(ev, &c), d)
+				e.awaitApproval(ctx, w, t, forkApproval(ev, &c), d)
 				continue
 			}
 			if reason != reasonStarted {
@@ -558,7 +580,7 @@ func (e *evaluator) recordRef(workflow, trigger string, d decision) {
 	}
 	after := maps2str(probs)
 	e.mu.Unlock()
-	if before != after || d.Reason == reasonStarted {
+	if e.leading.Load() && (before != after || d.Reason == reasonStarted) {
 		e.s.status.Report(ref, triggersCondition(after))
 	}
 }
@@ -1016,53 +1038,16 @@ func typed(v, typ string) any {
 	return v
 }
 
-// writeFileAtomic writes b to path through a temporary file, so a crash
-// leaves the old or the new.
-func writeFileAtomic(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, bytes.NewReader(b)); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// startTriggers starts the evaluator, which needs a data directory: without
-// one, repository triggers start nothing, and the plugin's condition says so.
-func (s *server) startTriggers(ctx context.Context, dataDir string) error {
+// startTriggers has the evaluator run on one replica at a time.
+func (s *server) startTriggers(ctx context.Context) {
 	s.health.SetSeverity(condTriggers, health.SeverityWarning)
 	s.health.SetSeverity(condImages, health.SeverityWarning)
 	s.health.SetSeverity(condDeliveries, health.SeverityWarning)
-	if dataDir == "" {
-		slog.Warn("no data directory (KIGUMI_DATA_DIR): Workflows' repository triggers start nothing")
-		s.health.Set(condTriggers, false, "NoDataDirectory", "Repository triggers are off: the plugin has no data directory")
-		s.health.Set(condImages, false, "NoDataDirectory", "Image triggers are off: the plugin has no data directory")
-		s.health.Set(condDeliveries, false, "NoDataDirectory", "Event triggers are off: the plugin has no data directory")
-		return nil
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
-	e, err := newEvaluator(s, dataDir)
-	if err != nil {
-		return err
-	}
+	e := newEvaluator(s)
 	s.evaluator = e
 	go func() {
 		defer close(s.triggersDone)
-		e.run(ctx)
+		s.db.Lead(ctx, "triggers", e.lead)
 		e.bg.Wait()
 	}()
-	return nil
 }

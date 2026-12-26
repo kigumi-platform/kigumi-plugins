@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // A silence holds back the deliveries it matches while it is in force,
@@ -25,11 +24,10 @@ const (
 	scopeGroup  = "group"
 	scopeGlobal = "global"
 
-	silencesFileName = "silences.json"
-	maxSilenceFor    = 90 * day
-	maxMatchers      = 10
-	maxMatcherValue  = 200
-	maxComment       = 500
+	maxSilenceFor   = 90 * day
+	maxMatchers     = 10
+	maxMatcherValue = 200
+	maxComment      = 500
 )
 
 // Matcher fields a silence can test, besides label.<key>.
@@ -193,81 +191,92 @@ func (s *silence) covers(d *subject, now time.Time) bool {
 	return true
 }
 
-// silences keeps them in silences.json in the data directory.
-type silences struct {
-	path string
+// silences keeps them in the database.
+type silences struct{ db *records.DB }
 
-	mu   sync.RWMutex
-	list []*silence
+// all answers every silence, oldest first, ready to match.
+func (ss *silences) all(ctx context.Context) ([]*silence, error) {
+	var out []*silence
+	err := ss.db.Each(ctx, `SELECT silence FROM silences ORDER BY created, id`, nil, func(scan func(...any) error) error {
+		s, err := scanSilence(scan)
+		if err == nil {
+			out = append(out, s)
+		}
+		return err
+	})
+	return out, err
 }
 
-func openSilences(dir string) (*silences, error) {
-	ss := &silences{path: filepath.Join(dir, silencesFileName)}
-	b, err := os.ReadFile(ss.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return ss, nil
-	case err != nil:
+func scanSilence(scan func(...any) error) (*silence, error) {
+	var (
+		b string
+		s silence
+	)
+	if err := scan(&b); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &ss.list); err != nil {
-		return nil, fmt.Errorf("%s: %v", ss.path, err)
+	if err := json.Unmarshal([]byte(b), &s); err != nil {
+		return nil, err
 	}
-	for _, s := range ss.list {
-		for i := range s.Matchers {
-			if m := &s.Matchers[i]; m.Op == "=~" || m.Op == "!~" {
-				m.re, err = regexp.Compile("^(?:" + m.Value + ")$")
-				if err != nil {
-					return nil, fmt.Errorf("%s: silence %s: %v", ss.path, s.ID, err)
-				}
+	for i := range s.Matchers {
+		if m := &s.Matchers[i]; m.Op == "=~" || m.Op == "!~" {
+			var err error
+			if m.re, err = regexp.Compile("^(?:" + m.Value + ")$"); err != nil {
+				return nil, fmt.Errorf("silence %s: %w", s.ID, err)
 			}
 		}
 	}
-	return ss, nil
+	return &s, nil
 }
 
-func (ss *silences) saveLocked() error {
-	b, err := json.MarshalIndent(ss.list, "", "  ")
+func (ss *silences) add(ctx context.Context, s *silence) error {
+	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return writePrivate(ss.path, b)
-}
-
-func (ss *silences) add(s *silence) error {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	ss.list = append(ss.list, s)
-	if err := ss.saveLocked(); err != nil {
-		ss.list = ss.list[:len(ss.list)-1]
-		return err
-	}
-	return nil
+	_, err = ss.db.Exec(ctx, `INSERT INTO silences (id, created, ends, silence) VALUES (?, ?, ?, ?)`, s.ID, records.Nanos(s.Created), records.Nanos(s.Ends), string(b))
+	return err
 }
 
 // end ends silence id at now, by user, when may allows it.
-func (ss *silences) end(id, by string, now time.Time, may func(*silence) bool) (silence, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	for _, s := range ss.list {
-		if s.ID != id || !may(s) {
-			continue
+func (ss *silences) end(ctx context.Context, id, by string, now time.Time, may func(*silence) bool) (silence, error) {
+	var ended silence
+	err := ss.db.Tx(ctx, func(tx *records.Tx) error {
+		// The update keeps others from ending it at the same time.
+		n, err := tx.Exec(`UPDATE silences SET ends = ends WHERE id = ?`, records.Text(id))
+		if err != nil {
+			return err
 		}
-		if s.state(now) == "expired" {
-			return *s, errEnded
+		if n == 0 {
+			return errNotFound
 		}
-		was := *s
+		var s *silence
+		err = tx.Each(`SELECT silence FROM silences WHERE id = ?`, []any{id}, func(scan func(...any) error) (err error) {
+			s, err = scanSilence(scan)
+			return err
+		})
+		switch {
+		case err != nil:
+			return err
+		case s == nil || !may(s):
+			return errNotFound
+		case s.state(now) == "expired":
+			ended = *s
+			return errEnded
+		}
 		s.Ends, s.EndedBy = now, by
 		if s.Starts.After(now) {
 			s.Starts = now
 		}
-		if err := ss.saveLocked(); err != nil {
-			*s = was
-			return was, err
+		b, err := json.Marshal(s)
+		if err != nil {
+			return err
 		}
-		return *s, nil
-	}
-	return silence{}, errNotFound
+		ended = *s
+		_, err = tx.Exec(`UPDATE silences SET ends = ?, silence = ? WHERE id = ?`, records.Nanos(s.Ends), string(b), id)
+		return err
+	})
+	return ended, err
 }
 
 var (
@@ -275,12 +284,10 @@ var (
 	errEnded    = errors.New("ended already")
 )
 
-// matching answers the id of a silence that holds back d at now, "" for
-// none.
-func (ss *silences) matching(d *subject, now time.Time) string {
-	ss.mu.RLock()
-	defer ss.mu.RUnlock()
-	for _, s := range ss.list {
+// silencedBy answers the id of the silence among all that holds back d at
+// now, "" for none.
+func silencedBy(all []*silence, d *subject, now time.Time) string {
+	for _, s := range all {
 		if s.covers(d, now) {
 			if d.Required {
 				slog.Warn("a global silence held back a required notification", "audit", true, "silence", s.ID, "plugin", d.Plugin, "topic", d.Topic, "recipient", d.Recipient)
@@ -292,29 +299,24 @@ func (ss *silences) matching(d *subject, now time.Time) string {
 }
 
 // visible answers the silences may lets someone see, newest first.
-func (ss *silences) visible(may func(*silence) bool) []silence {
-	ss.mu.RLock()
-	defer ss.mu.RUnlock()
+func (ss *silences) visible(ctx context.Context, may func(*silence) bool) ([]silence, error) {
+	all, err := ss.all(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []silence
-	for _, s := range ss.list {
+	for _, s := range slices.Backward(all) {
 		if may(s) {
 			out = append(out, *s)
 		}
 	}
-	slices.SortFunc(out, func(a, b silence) int { return b.Created.Compare(a.Created) })
-	return out
+	return out, nil
 }
 
 // prune forgets silences that ended before cut.
-func (ss *silences) prune(cut time.Time) error {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	n := len(ss.list)
-	ss.list = slices.DeleteFunc(ss.list, func(s *silence) bool { return s.Ends.Before(cut) })
-	if len(ss.list) == n {
-		return nil
-	}
-	return ss.saveLocked()
+func (ss *silences) prune(ctx context.Context, cut time.Time) error {
+	_, err := ss.db.Exec(ctx, `DELETE FROM silences WHERE ends < ?`, records.Nanos(cut))
+	return err
 }
 
 // topicSilenceMade is the hub's own topic: a silence someone made for you

@@ -1,24 +1,29 @@
 package main
 
 import (
+	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	tokensFileName = "tokens.json"
-	tokensVersion  = 1
-	// usedEvery is how precisely last use is kept: a token's last use is
-	// written down at most this often, so busy tokens cost no writes.
+	// usedEvery is how precisely last use is kept, and how often it is
+	// written down, so busy tokens cost few writes.
 	usedEvery = time.Minute
+	// usedAtOnce is how far the last use written may be behind: a use after
+	// longer is written before the token is answered.
+	usedAtOnce = time.Hour
 )
 
 var (
@@ -59,8 +64,8 @@ type owner struct {
 // record is one token as kept: never the token itself, only its HMAC.
 type record struct {
 	ID   string `json:"id"`
-	Hash string `json:"hash"` // the token's HMAC-SHA256 under Key
-	Key  string `json:"key"`  // the id of the key Hash is under
+	Hash string `json:"-"`    // the token's HMAC-SHA256 under Key
+	Key  string `json:"-"`    // the id of the key Hash is under
 	Hint string `json:"hint"` // the token's first characters, to tell it apart
 	Name string `json:"name,omitempty"`
 	// Scopes are the plugins the token may read or write, Permissions the
@@ -73,8 +78,8 @@ type record struct {
 	CreatedBy owner     `json:"createdBy,omitzero"`
 	Created   time.Time `json:"created"`
 	Expires   time.Time `json:"expires"`
-	LastUsed  time.Time `json:"lastUsed,omitzero"`
-	LastFrom  client    `json:"lastFrom,omitzero"` // where it was last used from
+	LastUsed  time.Time `json:"-"`
+	LastFrom  client    `json:"-"` // where it was last used from
 	// Ended is when the token was ended, why (EndReason) and by whom
 	// (EndedBy, a user ref, when a user did). An expired token, or one
 	// unused until a sweep notes it, has no Ended: end says.
@@ -150,18 +155,19 @@ func (r *record) idleAt(maxIdle time.Duration) time.Time {
 	return last.Add(maxIdle)
 }
 
-type tokenFile struct {
-	Version int       `json:"version"`
-	Tokens  []*record `json:"tokens"`
-}
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
-// store keeps the tokens in tokens.json in the data directory. Creating
-// and revoking write the file before they answer; last use is written by
-// sweep.
+var migrations = records.MustLoad(migrationFiles, "migrations")
+
+// store keeps the tokens, for every replica. Creating and ending one is
+// written before it is answered; last use is kept here and written by flush.
 type store struct {
-	path string
-	now  func() time.Time
+	db  *records.DB
+	now func() time.Time
 
+	mu   sync.Mutex
+	keys []hmacKey // the current key, then previous ones
 	// maxIdle is how long a token may go unused (0: for ever), history how
 	// long an ended token is kept, from when it ended.
 	maxIdle time.Duration
@@ -169,79 +175,20 @@ type store struct {
 	// fedHistory is history for exchanged tokens, which come by the
 	// hundred and matter for less long.
 	fedHistory time.Duration
-	issuers    []string // federation.issuers' names, for exchanged_tokens_active
-
-	mu     sync.Mutex
-	keys   []hmacKey // the current key, then previous ones
-	byID   map[string]*record
-	byHash map[string]*record
-	dirty  bool // last use changed since the file was written
+	issuers    []string           // federation.issuers' names, for exchanged_tokens_active
+	uses       map[string]lastUse // by token id, not written yet
 
 	metrics *storeMetrics // see metrics.go
 }
 
-// openStore loads dir's tokens.json, if there is one.
-func openStore(dir string) (*store, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	s := &store{path: filepath.Join(dir, tokensFileName), now: time.Now, byID: map[string]*record{}, byHash: map[string]*record{},
-		history: defaultHistoryDays * day, fedHistory: defaultFederationHistory * day}
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var f tokenFile
-	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.path, err)
-	}
-	if f.Version != tokensVersion {
-		return nil, fmt.Errorf("%s: version %d, want %d", s.path, f.Version, tokensVersion)
-	}
-	for _, r := range f.Tokens {
-		if r == nil || r.ID == "" || r.Hash == "" || r.Key == "" || r.Owner.Sub == "" {
-			return nil, fmt.Errorf("%s: a token without id, hash, key or owner", s.path)
-		}
-		s.byID[r.ID], s.byHash[r.Hash] = r, r
-	}
-	return s, nil
+// lastUse is when a token was last used, and from where when known.
+type lastUse struct {
+	at   time.Time
+	from client
 }
 
-// save writes the file atomically; the caller holds mu.
-func (s *store) save() error {
-	f := tokenFile{Version: tokensVersion, Tokens: make([]*record, 0, len(s.byID))}
-	for _, r := range s.byID {
-		f.Tokens = append(f.Tokens, r)
-	}
-	slices.SortFunc(f.Tokens, func(a, b *record) int { return strings.Compare(a.ID, b.ID) })
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".tokens-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(b, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
-		return err
-	}
-	s.dirty = false
-	return nil
+func newStore(db *records.DB) *store {
+	return &store{db: db, now: time.Now, uses: map[string]lastUse{}, history: defaultHistoryDays * day, fedHistory: defaultFederationHistory * day}
 }
 
 // setKeys makes keys[0] the key new tokens are hashed with, and the rest
@@ -250,15 +197,12 @@ func (s *store) setKeys(keys []hmacKey) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.keys = keys
-	lost := 0
-	for _, r := range s.byID {
-		if !slices.ContainsFunc(keys, func(k hmacKey) bool { return k.id == r.Key }) {
-			lost++
-		}
-	}
-	if lost > 0 {
-		slog.Warn("tokens are under a key that is no longer configured and cannot be used; add it to previousKeyFiles to keep them", "tokens", lost)
-	}
+}
+
+func (s *store) hmacKeys() []hmacKey {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys
 }
 
 // setLimits sets how long a token may go unused and how long one is kept
@@ -275,58 +219,225 @@ func (s *store) setFederatedHistory(d time.Duration, issuers []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fedHistory, s.issuers = d, issuers
-	s.countActive()
 }
 
-// ended answers how r ended, when it has; the caller holds mu.
-func (s *store) ended(r *record) (ending, bool) { return r.end(s.now(), s.maxIdle) }
-
-// use answers the token tok, when it is one in force, and notes its use,
-// from where when known. A token under a previous key is hashed again under
-// the current one.
-func (s *store) use(tok string, from client) (record, bool) {
+func (s *store) idleLimit() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	for i, k := range s.keys {
-		h := k.sum(tok)
-		r, ok := s.byHash[h]
-		if !ok || r.Key != k.id {
-			continue
-		}
-		if _, ended := s.ended(r); ended {
-			return record{}, false
-		}
-		if i > 0 {
-			delete(s.byHash, h)
-			r.Hash, r.Key = s.keys[0].sum(tok), s.keys[0].id
-			s.byHash[r.Hash] = r
-			s.dirty = true
-		}
-		if at := now.UTC().Truncate(usedEvery); at.After(r.LastUsed) {
-			r.LastUsed = at
-			s.dirty = true
-		}
-		if from.IP != "" && from != r.LastFrom {
-			r.LastFrom = from
-			s.dirty = true
-		}
-		return *r, true
+	return s.maxIdle
+}
+
+// ended answers how r ended, when it has.
+func (s *store) ended(r *record) (ending, bool) { return r.end(s.now(), s.idleLimit()) }
+
+// selection is which tokens a call is about: those of owner, those with one
+// of ids (nil is no limit for either) and those match selects, called
+// without the store's locks; inForce leaves out the ended ones.
+type selection struct {
+	owner   string
+	ids     []string
+	inForce bool
+	match   func(*record) bool
+}
+
+const recordColumns = `id, hash, key_id, used, used_from, record`
+
+// scanRecord reads a row of recordColumns, with a later use this replica
+// has not written yet.
+func (s *store) scanRecord(scan func(...any) error) (*record, error) {
+	var r record
+	var id, hash, key, from, rec string
+	var used int64
+	if err := scan(&id, &hash, &key, &used, &from, &rec); err != nil {
+		return nil, err
 	}
-	return record{}, false
+	if err := json.Unmarshal([]byte(rec), &r); err != nil {
+		return nil, fmt.Errorf("token %s: %w", id, err)
+	}
+	if from != "" {
+		if err := json.Unmarshal([]byte(from), &r.LastFrom); err != nil {
+			return nil, fmt.Errorf("token %s: %w", id, err)
+		}
+	}
+	r.ID, r.Hash, r.Key, r.LastUsed = id, hash, key, records.Time(used)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u, ok := s.uses[id]; ok && r.Ended.IsZero() && !u.at.Before(r.LastUsed) {
+		r.LastUsed = u.at
+		if u.from != (client{}) {
+			r.LastFrom = u.from
+		}
+	}
+	return &r, nil
+}
+
+type eacher func(q string, args []any, row func(scan func(...any) error) error) error
+
+func (s *store) read(ctx context.Context) eacher {
+	return func(q string, args []any, row func(func(...any) error) error) error {
+		return s.db.Each(ctx, q, args, row)
+	}
+}
+
+// query answers the tokens sel selects, in no order.
+func (s *store) query(each eacher, sel selection) ([]*record, error) {
+	q, args := `SELECT `+recordColumns+` FROM tokens WHERE 1 = 1`, []any{}
+	if sel.owner != "" {
+		q, args = q+` AND owner = ?`, append(args, sel.owner)
+	}
+	if sel.ids != nil {
+		if len(sel.ids) == 0 {
+			return nil, nil
+		}
+		q += ` AND id IN (?` + strings.Repeat(`, ?`, len(sel.ids)-1) + `)`
+		for _, id := range sel.ids {
+			args = append(args, records.Text(id))
+		}
+	}
+	if sel.inForce {
+		q, args = q+` AND ended = 0 AND expires > ?`, append(args, records.Nanos(s.now()))
+	}
+	var out []*record
+	err := each(q, args, func(scan func(...any) error) error {
+		r, err := s.scanRecord(scan)
+		if err != nil {
+			return err
+		}
+		if _, ended := s.ended(r); sel.inForce && ended || sel.match != nil && !sel.match(r) {
+			return nil
+		}
+		out = append(out, r)
+		return nil
+	})
+	return out, err
+}
+
+// change runs do alone among the changes to tokens, of every replica.
+func (s *store) change(ctx context.Context, do func(*records.Tx) error) error {
+	return s.db.Tx(ctx, func(tx *records.Tx) error {
+		if _, err := tx.Exec(`UPDATE locks SET n = n + 1 WHERE name = 'tokens'`); err != nil {
+			return err
+		}
+		return do(tx)
+	})
+}
+
+// put writes what changes of a token after it was made: not its last use,
+// which goes when the token ends.
+func put(tx *records.Tx, r *record) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	q := `UPDATE tokens SET maker = ?, ended = ?, record = ?`
+	if !r.Ended.IsZero() {
+		q += `, used_from = ''`
+	}
+	_, err = tx.Exec(q+` WHERE id = ?`, r.CreatedBy.Sub, records.Nanos(r.Ended), string(b), r.ID)
+	return err
+}
+
+// lookup answers the token tok, ended or not, and which key it is under;
+// errNotFound when there is none.
+func (s *store) lookup(ctx context.Context, tok string) (*record, int, error) {
+	for i, k := range s.hmacKeys() {
+		var r *record
+		err := s.db.Each(ctx, `SELECT `+recordColumns+` FROM tokens WHERE hash = ? AND key_id = ?`, []any{k.sum(tok), k.id}, func(scan func(...any) error) (err error) {
+			r, err = s.scanRecord(scan)
+			return err
+		})
+		if err != nil || r != nil {
+			return r, i, err
+		}
+	}
+	return nil, 0, errNotFound
+}
+
+// use answers the token tok when it is one in force, and notes its use,
+// from where when known; else errNotFound or errEnded. A token under a
+// previous key is hashed again under the current one.
+func (s *store) use(ctx context.Context, tok string, from client) (record, error) {
+	r, key, err := s.lookup(ctx, tok)
+	if err != nil {
+		return record{}, err
+	}
+	if _, ended := s.ended(r); ended {
+		return record{}, errEnded
+	}
+	if key > 0 {
+		cur := s.hmacKeys()[0]
+		if _, err := s.db.Exec(ctx, `UPDATE tokens SET hash = ?, key_id = ? WHERE id = ? AND key_id = ?`, cur.sum(tok), cur.id, r.ID, r.Key); err != nil {
+			slog.WarnContext(ctx, "cannot move a token to the current key; its next use tries again", "token", r.ID, "err", err)
+		}
+	}
+	s.mu.Lock()
+	u, pending := s.uses[r.ID]
+	written := r.LastUsed
+	if pending {
+		written = time.Time{} // it is in uses, so written or tried already
+	}
+	at := s.now().UTC().Truncate(usedEvery)
+	if at.Before(r.LastUsed) {
+		at = r.LastUsed
+	}
+	if from.IP == "" {
+		from = r.LastFrom
+	}
+	if at != r.LastUsed || from != r.LastFrom {
+		u = lastUse{at, from}
+		s.uses[r.ID] = u
+	}
+	s.mu.Unlock()
+	r.LastUsed, r.LastFrom = at, from
+	if !pending && at.Sub(written) >= usedAtOnce {
+		if err := s.writeUse(ctx, r.ID, u); err != nil {
+			slog.WarnContext(ctx, "cannot save when a token was last used; trying again within a minute", "token", r.ID, "err", err)
+		}
+	}
+	return *r, nil
+}
+
+func (s *store) writeUse(ctx context.Context, id string, u lastUse) error {
+	from := ""
+	if u.from != (client{}) {
+		b, err := json.Marshal(u.from)
+		if err != nil {
+			return err
+		}
+		from = string(b)
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE tokens SET used = ?, used_from = ? WHERE id = ? AND ended = 0 AND used <= ?`, records.Nanos(u.at), from, id, records.Nanos(u.at)); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.uses[id] == u {
+		delete(s.uses, id)
+	}
+	return nil
+}
+
+// flush writes the last uses this replica saw.
+func (s *store) flush(ctx context.Context) error {
+	s.mu.Lock()
+	uses := maps.Clone(s.uses)
+	s.mu.Unlock()
+	for id, u := range uses {
+		if err := s.writeUse(ctx, id, u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // find answers the record of the token tok, ended or not, without noting
-// a use.
-func (s *store) find(tok string) (record, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, k := range s.keys {
-		if r, ok := s.byHash[k.sum(tok)]; ok && r.Key == k.id {
-			return *r, true
-		}
+// a use; errNotFound when there is none.
+func (s *store) find(ctx context.Context, tok string) (record, error) {
+	r, _, err := s.lookup(ctx, tok)
+	if err != nil {
+		return record{}, err
 	}
-	return record{}, false
+	return *r, nil
 }
 
 // create adds r for the token tok, hashed under the current key, unless
@@ -335,170 +446,151 @@ func (s *store) find(tok string) (record, bool) {
 // does not stop its team making tokens. The owner's tokens in force
 // that replace selects (nil for none) end as replaced, by the owner, in the
 // same write, and do not count; create answers them as they were.
-func (s *store) create(r *record, tok string, max int, replace func(*record) bool) ([]record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.keys) == 0 {
+func (s *store) create(ctx context.Context, r *record, tok string, max int, replace func(*record) bool) ([]record, error) {
+	keys := s.hmacKeys()
+	if len(keys) == 0 {
 		return nil, errNoKey
 	}
-	r.Hash, r.Key = s.keys[0].sum(tok), s.keys[0].id
-	now := s.now()
-	n := 0
-	var old []*record
-	for _, o := range s.byID {
-		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub != r.Owner.Sub || ended || (o.Federated == nil) != (r.Federated == nil) {
-			continue
-		}
-		if replace != nil && replace(o) {
-			old = append(old, o)
-			continue
-		}
-		n++
+	r.Hash, r.Key = keys[0].sum(tok), keys[0].id
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
 	}
-	if n >= max {
-		return nil, errTooMany
+	issuer := ""
+	if r.Federated != nil {
+		issuer = r.Federated.Issuer
 	}
-	was := make([]record, len(old))
-	at := now.UTC().Truncate(time.Second)
-	for i, o := range old {
-		was[i] = *o
-		o.Ended, o.EndReason, o.EndedBy, o.LastFrom = at, endReplaced, r.Owner.Sub, client{}
-	}
-	s.byID[r.ID], s.byHash[r.Hash] = r, r
-	if err := s.save(); err != nil {
-		delete(s.byID, r.ID)
-		delete(s.byHash, r.Hash)
-		for i, o := range old {
-			*o = was[i]
+	var was []record
+	err = s.change(ctx, func(tx *records.Tx) error {
+		was = nil
+		have, err := s.query(tx.Each, selection{owner: r.Owner.Sub, inForce: true, match: func(o *record) bool { return (o.Federated == nil) == (r.Federated == nil) }})
+		if err != nil {
+			return err
 		}
+		n, at := 0, s.now().UTC().Truncate(time.Second)
+		for _, o := range have {
+			if replace == nil || !replace(o) {
+				n++
+				continue
+			}
+			was = append(was, *o)
+			o.Ended, o.EndReason, o.EndedBy = at, endReplaced, r.Owner.Sub
+			if err := put(tx, o); err != nil {
+				return err
+			}
+		}
+		if n >= max {
+			return errTooMany
+		}
+		_, err = tx.Exec(`INSERT INTO tokens (id, owner, maker, hash, key_id, issuer, created, expires, ended, used, used_from, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?)`,
+			r.ID, r.Owner.Sub, r.CreatedBy.Sub, r.Hash, r.Key, issuer, records.Nanos(r.Created), records.Nanos(r.Expires), string(b))
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	if s.metrics != nil && r.Federated == nil { // exchanges_total counts the others
-		s.metrics.created.WithLabelValues(ownerKind(r)).Inc()
+		s.metrics.created.WithLabelValues(ownerKind(r.Owner.Sub)).Inc()
 	}
-	s.countEnded(endReplaced, len(old))
-	s.countActive()
+	s.countEnded(endReplaced, len(was))
 	return was, nil
 }
 
-// inForce counts the tokens in force that match selects.
-func (s *store) inForce(match func(*record) bool) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for _, r := range s.byID {
-		if _, ended := s.ended(r); !ended && match(r) {
-			n++
-		}
+// get answers the token id; errNotFound when there is none.
+func (s *store) get(ctx context.Context, id string) (record, error) {
+	rs, err := s.query(s.read(ctx), selection{ids: []string{id}})
+	if err != nil {
+		return record{}, err
 	}
-	return n
-}
-
-// get answers the token id.
-func (s *store) get(id string) (record, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.byID[id]
-	if !ok {
-		return record{}, false
+	if len(rs) == 0 {
+		return record{}, errNotFound
 	}
-	return *r, true
+	return *rs[0], nil
 }
 
 // rename sets the name of token id, when owner owns it and it has not
 // ended, and answers the name it had and the token.
-func (s *store) rename(id, owner, name string) (string, record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.byID[id]
-	if !ok || r.Owner.Sub != owner {
-		return "", record{}, errNotFound
-	}
-	if _, ended := s.ended(r); ended {
-		return "", record{}, errEnded
-	}
-	old := r.Name
-	if old == name {
-		return old, *r, nil
-	}
-	r.Name = name
-	if err := s.save(); err != nil {
-		r.Name = old
-		return "", record{}, err
-	}
-	return old, *r, nil
+func (s *store) rename(ctx context.Context, id, owner, name string) (old string, r record, err error) {
+	err = s.change(ctx, func(tx *records.Tx) error {
+		rs, err := s.query(tx.Each, selection{owner: owner, ids: []string{id}})
+		if err != nil {
+			return err
+		}
+		if len(rs) == 0 {
+			return errNotFound
+		}
+		if _, ended := s.ended(rs[0]); ended {
+			return errEnded
+		}
+		old = rs[0].Name
+		rs[0].Name = name
+		r = *rs[0]
+		return put(tx, rs[0])
+	})
+	return old, r, err
 }
 
-// endTokens ends the tokens in force that match selects, for reason, by
-// user by ("" for none), and answers them as they were.
-func (s *store) endTokens(match func(*record) bool, reason, by string) ([]record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now().UTC().Truncate(time.Second)
-	var ended []*record
+// endTokens ends the tokens in force that sel selects, for reason, by user
+// by ("" for none), and answers them as they were.
+func (s *store) endTokens(ctx context.Context, sel selection, reason, by string) ([]record, error) {
+	sel.inForce = true
 	var was []record
-	for _, r := range s.byID {
-		if _, gone := s.ended(r); !gone && match(r) {
+	err := s.change(ctx, func(tx *records.Tx) error {
+		was = nil
+		rs, err := s.query(tx.Each, sel)
+		if err != nil {
+			return err
+		}
+		at := s.now().UTC().Truncate(time.Second)
+		for _, r := range rs {
 			was = append(was, *r)
-			ended = append(ended, r)
-			r.Ended, r.EndReason, r.EndedBy, r.LastFrom = now, reason, by, client{}
+			r.Ended, r.EndReason, r.EndedBy = at, reason, by
+			if err := put(tx, r); err != nil {
+				return err
+			}
 		}
-	}
-	if len(ended) == 0 {
-		return nil, nil
-	}
-	if err := s.save(); err != nil {
-		for i, r := range ended {
-			*r = was[i]
-		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	s.countEnded(reason, len(ended))
-	s.countActive()
+	s.countEnded(reason, len(was))
 	return was, nil
 }
 
 // stops answers when r, in force, stops unless revoked: when it expires,
 // or sooner when it goes unused for maxIdle (idle).
 func (s *store) stops(r *record) (at time.Time, idle bool) {
-	s.mu.Lock()
-	maxIdle := s.maxIdle
-	s.mu.Unlock()
-	if maxIdle > 0 && r.idleAt(maxIdle).Before(r.Expires) {
+	if maxIdle := s.idleLimit(); maxIdle > 0 && r.idleAt(maxIdle).Before(r.Expires) {
 		return r.idleAt(maxIdle), true
 	}
 	return r.Expires, false
 }
 
 // setWarned notes the warning day the owner of token id was told of.
-func (s *store) setWarned(id string, days int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.byID[id]
-	if !ok {
-		return errNotFound
-	}
-	if r.Warned == days {
-		return nil
-	}
-	was := r.Warned
-	r.Warned = days
-	if err := s.save(); err != nil {
-		r.Warned = was
-		return err
-	}
-	return nil
+func (s *store) setWarned(ctx context.Context, id string, days int) error {
+	return s.change(ctx, func(tx *records.Tx) error {
+		rs, err := s.query(tx.Each, selection{ids: []string{id}})
+		if err != nil {
+			return err
+		}
+		if len(rs) == 0 {
+			return errNotFound
+		}
+		rs[0].Warned = days
+		return put(tx, rs[0])
+	})
 }
 
-// list answers the tokens match selects, newest first.
-func (s *store) list(match func(*record) bool) []record {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := []record{}
-	for _, r := range s.byID {
-		if match(r) {
-			out = append(out, *r)
-		}
+// list answers the tokens sel selects, newest first.
+func (s *store) list(ctx context.Context, sel selection) ([]record, error) {
+	rs, err := s.query(s.read(ctx), sel)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]record, len(rs))
+	for i, r := range rs {
+		out[i] = *r
 	}
 	slices.SortFunc(out, func(a, b record) int {
 		if c := b.Created.Compare(a.Created); c != 0 {
@@ -506,62 +598,120 @@ func (s *store) list(match func(*record) bool) []record {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return out
+	return out, nil
 }
 
 // refresh updates the name and email of o.Sub's tokens, and of the tokens
 // o.Sub made, to o's.
-func (s *store) refresh(o owner) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	changed := false
-	for _, r := range s.byID {
-		if r.Owner.Sub == o.Sub && r.Owner != o {
-			r.Owner = o
-			changed = true
-		}
-		if r.CreatedBy.Sub == o.Sub && r.CreatedBy != o {
-			r.CreatedBy = o
-			changed = true
-		}
+func (s *store) refresh(ctx context.Context, o owner) error {
+	stale := func(each eacher) (out []*record, err error) {
+		err = each(`SELECT `+recordColumns+` FROM tokens WHERE owner = ? OR maker = ?`, []any{o.Sub, o.Sub}, func(scan func(...any) error) error {
+			r, err := s.scanRecord(scan)
+			if err != nil {
+				return err
+			}
+			if r.Owner.Sub == o.Sub && r.Owner != o || r.CreatedBy.Sub == o.Sub && r.CreatedBy != o {
+				out = append(out, r)
+			}
+			return nil
+		})
+		return out, err
 	}
-	if !changed {
+	// Called for each look at a list, and seldom with something new.
+	if rs, err := stale(s.read(ctx)); err != nil || len(rs) == 0 {
+		return err
+	}
+	return s.change(ctx, func(tx *records.Tx) error {
+		rs, err := stale(tx.Each)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if r.Owner.Sub == o.Sub {
+				r.Owner = o
+			}
+			if r.CreatedBy.Sub == o.Sub {
+				r.CreatedBy = o
+			}
+			if err := put(tx, r); err != nil {
+				return err
+			}
+		}
 		return nil
-	}
-	return s.save()
+	})
 }
 
 // sweep ends tokens that went unused, so a later maxIdleDays does not
-// bring them back, forgets where ended tokens were last used from, deletes
-// those that ended more than history ago and writes last use down. It
-// answers the tokens it found unused, for the audit log.
-func (s *store) sweep() ([]record, error) {
+// bring them back, forgets where ended tokens were last used from and
+// deletes those that ended more than history ago. It answers the tokens it
+// found unused, for the audit log. One replica does it.
+func (s *store) sweep(ctx context.Context) ([]record, error) {
+	if err := s.flush(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	maxIdle, history, fedHistory := s.maxIdle, s.history, s.fedHistory
+	s.mu.Unlock()
 	now := s.now()
 	var unused []record
-	// Each sweep, so tokens that expired or went unused are not counted.
-	defer s.countActive()
-	for id, r := range s.byID {
-		e, ended := s.ended(r)
-		switch {
-		case !ended:
-			continue
-		case now.Sub(e.At) > s.history || r.Federated != nil && now.Sub(e.At) > s.fedHistory:
-			delete(s.byID, id)
-			delete(s.byHash, r.Hash)
-		case r.Ended.IsZero() && e.Reason == endUnused:
-			r.Ended, r.EndReason, r.LastFrom = e.At, endUnused, client{}
-			unused = append(unused, *r)
-		case r.LastFrom != client{}:
-			r.LastFrom = client{}
-		default:
-			continue
+	err := s.change(ctx, func(tx *records.Tx) error {
+		unused = nil
+		if maxIdle > 0 {
+			var idle []*record
+			cut := records.Nanos(now.Add(-maxIdle))
+			// Those that went unused before they expired, whenever that was.
+			err := tx.Each(`SELECT `+recordColumns+` FROM tokens WHERE ended = 0 AND used <= ? AND created <= ? AND used < expires - ? AND created < expires - ?`,
+				[]any{cut, cut, int64(maxIdle), int64(maxIdle)}, func(scan func(...any) error) error {
+					r, err := s.scanRecord(scan)
+					if err == nil {
+						idle = append(idle, r)
+					}
+					return err
+				})
+			if err != nil {
+				return err
+			}
+			for _, r := range idle {
+				e, ended := r.end(now, maxIdle)
+				if !ended || e.Reason != endUnused {
+					continue // used since, here
+				}
+				r.Ended, r.EndReason, r.LastFrom = e.At, endUnused, client{}
+				if err := put(tx, r); err != nil {
+					return err
+				}
+				unused = append(unused, *r)
+			}
 		}
-		s.dirty = true
+		if _, err := tx.Exec(`UPDATE tokens SET used_from = '' WHERE used_from <> '' AND (ended > 0 OR expires <= ?)`, records.Nanos(now)); err != nil {
+			return err
+		}
+		all, fed := records.Nanos(now.Add(-history)), records.Nanos(now.Add(-min(history, fedHistory)))
+		const at = `CASE WHEN ended > 0 THEN ended ELSE expires END`
+		_, err := tx.Exec(`DELETE FROM tokens WHERE issuer = '' AND `+at+` < ? OR issuer <> '' AND `+at+` < ?`, all, fed)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if !s.dirty {
-		return unused, nil
+	s.countEnded(endUnused, len(unused))
+	return unused, nil
+}
+
+// lost counts the tokens in force under a key that is not configured, which
+// cannot be used.
+func (s *store) lost(ctx context.Context) (n int, err error) {
+	q, args := `SELECT count(*) FROM tokens WHERE ended = 0 AND expires > ?`, []any{records.Nanos(s.now())}
+	for _, k := range s.hmacKeys() {
+		q, args = q+` AND key_id <> ?`, append(args, k.id)
 	}
-	return unused, s.save()
+	return n, s.db.Row(ctx, q, args, &n)
+}
+
+// writeStoreError answers that the tokens can't be read or changed now:
+// core then refuses the request, rather than take its token for no one's.
+func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "the tokens can't be read or changed", "err", err)
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "store_unavailable", "API tokens can't be read or changed now; try again shortly")
 }

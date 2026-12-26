@@ -3,13 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +16,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // Notifications about runs: the watcher asks Dagu, every notify.interval,
@@ -52,10 +50,9 @@ const (
 	// it is not set.
 	annotationNotifyOn = "kigumi/notify-on"
 
-	notifyPath    = "/_kigumi/cap/notify.v1/notifications"
-	watchFileName = "watched-runs.json"
-	firstWatch    = 10 * time.Second
-	workflowsTTL  = time.Minute
+	notifyPath   = "/_kigumi/cap/notify.v1/notifications"
+	firstWatch   = 10 * time.Second
+	workflowsTTL = time.Minute
 	// catalogWait is how long after the plugin starts runs wait for the
 	// catalog to read every source before they are told.
 	catalogWait    = 2 * time.Minute
@@ -112,62 +109,80 @@ func duration(field, s string, dflt, min, max time.Duration) (time.Duration, err
 	return d, nil
 }
 
-// watchState is what the watcher keeps between checks, in
-// watched-runs.json.
+// watchState is what the watcher keeps between checks.
 type watchState struct {
 	// Since is when watching began: runs that finished before are not
 	// told, so a first start does not tell of old runs.
-	Since time.Time `json:"since"`
+	Since time.Time
 	// Seen are the runs ("<dag>/<id>") told or passed over, by when they
 	// finished, kept lookback.
-	Seen map[string]time.Time `json:"seen"`
+	Seen map[string]time.Time
 	// Last is each DAG's latest outcome, to tell when it recovers.
-	Last map[string]string `json:"last"`
+	Last map[string]string
 	// Waits are the waits told ("<dag>/<id>/<step>@<since>"), kept while
 	// they wait: a step pushed back and waiting again is told again.
-	Waits map[string]bool `json:"waits,omitempty"`
+	Waits map[string]bool
 }
 
-// watcher keeps the state.
+// watcher keeps the state, in memory and in the database.
 type watcher struct {
-	path string
+	kept *store.Mirror
 
 	mu    sync.Mutex
 	state watchState
 }
 
-func openWatcher(dir string, now time.Time) (*watcher, error) {
-	w := &watcher{path: filepath.Join(dir, watchFileName)}
-	b, err := os.ReadFile(w.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		w.state = watchState{Since: now.UTC()}
-	case err != nil:
-		return nil, err
-	default:
-		if err := json.Unmarshal(b, &w.state); err != nil {
-			return nil, fmt.Errorf("%s: %w", w.path, err)
-		}
-	}
-	if w.state.Seen == nil {
-		w.state.Seen = map[string]time.Time{}
-	}
-	if w.state.Last == nil {
-		w.state.Last = map[string]string{}
-	}
-	return w, nil
-}
+// How each part of the state is named in the table.
+const (
+	keptSince = "since"
+	keptSeen  = "seen:"
+	keptLast  = "last:"
+	keptWait  = "wait:"
+)
 
-func (w *watcher) save() error {
-	b, err := json.Marshal(w.state)
+// load reads what is kept; the first time, watching begins now.
+func (w *watcher) load(ctx context.Context, now time.Time) error {
+	all, err := w.kept.Load(ctx)
 	if err != nil {
 		return err
 	}
-	tmp := w.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
+	st := watchState{Since: now.UTC(), Seen: map[string]time.Time{}, Last: map[string]string{}, Waits: map[string]bool{}}
+	for k, v := range all {
+		if k == keptSince {
+			if st.Since, err = time.Parse(time.RFC3339Nano, v); err != nil {
+				return fmt.Errorf("since when runs are watched: %w", err)
+			}
+		} else if run, ok := strings.CutPrefix(k, keptSeen); ok {
+			at, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				return fmt.Errorf("when run %s finished: %w", run, err)
+			}
+			st.Seen[run] = at
+		} else if dag, ok := strings.CutPrefix(k, keptLast); ok {
+			st.Last[dag] = v
+		} else if wait, ok := strings.CutPrefix(k, keptWait); ok {
+			st.Waits[wait] = true
+		}
 	}
-	return os.Rename(tmp, w.path)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state = st
+	return w.save(ctx)
+}
+
+// save keeps what changed; w.mu is held.
+func (w *watcher) save(ctx context.Context) error {
+	all := map[string]string{keptSince: w.state.Since.UTC().Format(time.RFC3339Nano)}
+	for run, at := range w.state.Seen {
+		all[keptSeen+run] = at.UTC().Format(time.RFC3339Nano)
+	}
+	for dag, outcome := range w.state.Last {
+		all[keptLast+dag] = outcome
+	}
+	for wait := range w.state.Waits {
+		all[keptWait+wait] = ""
+	}
+	return w.kept.Save(ctx, all)
 }
 
 // daguRun is what the watcher reads of a run Dagu lists.
@@ -304,7 +319,10 @@ func (s *server) watchOnce(ctx context.Context) error {
 	if tell && s.workflowsKnown(ctx) {
 		s.tellWaits(ctx, c, now, w)
 	}
-	return w.save()
+	// What was told is kept though the plugin is stopping.
+	keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return w.save(keep)
 }
 
 // finishedRuns asks Dagu for the runs that started since from and ended,

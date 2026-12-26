@@ -177,11 +177,10 @@ func TestPlatformHealthRestart(t *testing.T) {
 	g.status(sinkDown, `[]`)
 	g.tick(0)
 	g.tick(2 * time.Minute)
-	w, err := openHealthWatch(g.s, g.dir)
-	if err != nil {
+	g.s.healthW = newHealthWatch(g.s)
+	if err := g.s.healthW.load(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	g.s.healthW = w
 	g.tick(time.Minute)
 	if n := g.healthInbox(alice); len(n) != 1 || n[0]["read"] == true {
 		t.Fatalf("%v", n)

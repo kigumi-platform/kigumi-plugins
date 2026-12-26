@@ -1,25 +1,20 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
-	"os"
-	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	signinsFileName = "signins.json"
-	// legacySessionsFileName is where sessions were kept before core kept
-	// them. It holds ID tokens, so it is removed.
-	legacySessionsFileName = "sessions.json"
-
 	// flowTTL is how long a started sign-in may take at the provider.
 	flowTTL = 10 * time.Minute
 	// maxFlows caps sign-ins in progress, so unauthenticated visitors
@@ -56,169 +51,106 @@ type signin struct {
 	Expires   time.Time `json:"expires"`
 }
 
-// signinStore keeps sign-ins in memory and in <data dir>/signins.json
-// (mode 0600), rewritten atomically on every change, so a plugin restart
-// keeps them. Deleting the file drops them all, also while the plugin runs.
+// signinStore keeps the sign-ins, for every replica.
 type signinStore struct {
-	path string
-	now  func() time.Time
-
-	mu sync.Mutex
-	m  map[string]signin // by handle
-}
-
-// openSignins loads the sign-ins file in dir. A missing file is an empty
-// store; a corrupt one is logged and replaced, which signs those users out
-// at their next session check.
-func openSignins(dir string, now func() time.Time) (*signinStore, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Remove(filepath.Join(dir, legacySessionsFileName)); err == nil {
-		slog.Info("removed the sessions file of an older version; core keeps sessions now")
-	}
-	st := &signinStore{path: filepath.Join(dir, signinsFileName), now: now, m: map[string]signin{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.m) != nil:
-		slog.Warn("sign-ins file is corrupt; starting with none", "path", st.path)
-		st.m = map[string]signin{}
-	}
-	return st, nil
-}
-
-// dropDeletedLocked forgets every sign-in when the file is gone: an
-// administrator deleted it to sign everyone out. st.mu must be held.
-func (st *signinStore) dropDeletedLocked() {
-	if len(st.m) == 0 {
-		return
-	}
-	if _, err := os.Stat(st.path); errors.Is(err, fs.ErrNotExist) {
-		slog.Warn("the sign-ins file was deleted; everyone who signed in here is signed out", "path", st.path, "signins", len(st.m))
-		st.m = map[string]signin{}
-	}
+	db  *records.DB
+	now func() time.Time
 }
 
 // create stores s and returns its new handle.
-func (st *signinStore) create(s signin) (string, error) {
+func (st *signinStore) create(ctx context.Context, s signin) (string, error) {
 	handle := randomToken(32)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.dropDeletedLocked()
-	st.m[handle] = s
-	if err := st.saveLocked(); err != nil {
-		delete(st.m, handle)
+	_, err := st.db.Exec(ctx, `INSERT INTO signins (handle, subject, sid, expires, record) VALUES (?, ?, ?, ?, ?)`,
+		handle, records.Text(s.Subject), records.Text(s.SID), records.Nanos(s.Expires), toJSON(s))
+	if err != nil {
 		return "", err
 	}
 	return handle, nil
 }
 
 // get returns the sign-in of handle if it has not expired.
-func (st *signinStore) get(handle string) (signin, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.dropDeletedLocked()
-	s, ok := st.m[handle]
-	if !ok || !st.now().Before(s.Expires) {
-		return signin{}, false
+func (st *signinStore) get(ctx context.Context, handle string) (signin, bool, error) {
+	var rec string
+	err := st.db.Row(ctx, `SELECT record FROM signins WHERE handle = ? AND expires > ?`, []any{records.Text(handle), records.Nanos(st.now())}, &rec)
+	return readSignin(rec, err)
+}
+
+func readSignin(rec string, err error) (signin, bool, error) {
+	var s signin
+	if errors.Is(err, records.ErrNoRows) {
+		return s, false, nil
 	}
-	return s, true
+	if err == nil {
+		err = json.Unmarshal([]byte(rec), &s)
+	}
+	return s, err == nil, err
 }
 
 // update replaces the sign-in of handle with s, while it is there.
-func (st *signinStore) update(handle string, s signin) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.dropDeletedLocked()
-	if _, ok := st.m[handle]; !ok {
-		return
-	}
-	st.m[handle] = s
-	if err := st.saveLocked(); err != nil {
-		slog.Error("cannot save sign-ins", "err", err)
-	}
+func (st *signinStore) update(ctx context.Context, handle string, s signin) error {
+	_, err := st.db.Exec(ctx, `UPDATE signins SET record = ? WHERE handle = ?`, toJSON(s), handle)
+	return err
 }
 
 // remove deletes the sign-in of handle and returns it.
-func (st *signinStore) remove(handle string) (signin, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.dropDeletedLocked()
-	s, ok := st.m[handle]
-	if !ok {
-		return signin{}, false
-	}
-	delete(st.m, handle)
-	if err := st.saveLocked(); err != nil {
-		slog.Error("cannot save sign-ins", "err", err)
-	}
-	return s, true
+func (st *signinStore) remove(ctx context.Context, handle string) (s signin, had bool, err error) {
+	handle = records.Text(handle)
+	err = st.db.Tx(ctx, func(tx *records.Tx) error {
+		var rec string
+		err := tx.Row(`SELECT record FROM signins WHERE handle = ?`, []any{handle}, &rec)
+		if s, had, err = readSignin(rec, err); err != nil || !had {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM signins WHERE handle = ?`, handle)
+		return err
+	})
+	return s, had && err == nil, err
 }
 
 // removeMatching deletes the sign-ins a logout token names, by sid and sub
 // where it has them, and returns their handles.
-func (st *signinStore) removeMatching(sub, sid string) []string {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.dropDeletedLocked()
+func (st *signinStore) removeMatching(ctx context.Context, sub, sid string) ([]string, error) {
+	var where []string
+	var args []any
+	for _, c := range [][2]string{{"subject", sub}, {"sid", sid}} {
+		if c[1] != "" {
+			where, args = append(where, c[0]+" = ?"), append(args, records.Text(c[1]))
+		}
+	}
+	if len(where) == 0 {
+		return nil, nil // names no one
+	}
 	var out []string
-	for h, s := range st.m {
-		if (sid == "" || s.SID == sid) && (sub == "" || s.Subject == sub) {
-			delete(st.m, h)
+	err := st.db.Tx(ctx, func(tx *records.Tx) error {
+		out = nil
+		err := tx.Each(`SELECT handle FROM signins WHERE `+strings.Join(where, " AND "), args, func(scan func(...any) error) error {
+			var h string
+			err := scan(&h)
 			out = append(out, h)
+			return err
+		})
+		if err != nil {
+			return err
 		}
-	}
-	if len(out) > 0 {
-		if err := st.saveLocked(); err != nil {
-			slog.Error("cannot save sign-ins", "err", err)
+		for _, h := range out {
+			if _, err := tx.Exec(`DELETE FROM signins WHERE handle = ?`, h); err != nil {
+				return err
+			}
 		}
-	}
-	return out
+		return nil
+	})
+	return out, err
 }
 
-// saveLocked drops expired sign-ins and writes the file through a temp file
-// and rename. st.mu must be held.
-func (st *signinStore) saveLocked() error {
-	now := st.now()
-	for k, s := range st.m {
-		if !now.Before(s.Expires) {
-			delete(st.m, k)
-		}
-	}
-	b, err := json.Marshal(st.m)
-	if err != nil {
-		return err
-	}
-	return writePrivate(st.path, b)
+// removeAll signs everyone out who signed in here, and says how many
+// sign-ins that were.
+func (st *signinStore) removeAll(ctx context.Context) (int64, error) {
+	return st.db.Exec(ctx, `DELETE FROM signins`)
 }
 
-// writePrivate replaces the file at path with b, readable by this plugin
-// alone, through a temp file and rename.
-func writePrivate(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+func (st *signinStore) expire(ctx context.Context) error {
+	_, err := st.db.Exec(ctx, `DELETE FROM signins WHERE expires <= ?`, records.Nanos(st.now()))
+	return err
 }
 
 // seenLogouts remembers the jti of each logout token until it would be
@@ -251,6 +183,14 @@ func (sl *seenLogouts) first(jti string, until time.Time) bool {
 	}
 	sl.m[jti] = until
 	return true
+}
+
+// forget lets the token of jti be used again: what it asks for could not be
+// done, and the provider may send it once more.
+func (sl *seenLogouts) forget(jti string) {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	delete(sl.m, jti)
 }
 
 // flow is a sign-in in progress, between the redirect to the provider and

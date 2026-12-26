@@ -28,6 +28,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	namedroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -82,6 +83,7 @@ type server struct {
 
 	name  string // the configured plugin name
 	token [sha256.Size]byte
+	db    *records.DB
 	store *store
 	// events tells core's event hub whose inbox changed, so their
 	// browsers ask for it at once.
@@ -101,7 +103,7 @@ type server struct {
 
 	silences   *silences
 	healthW    *healthWatch
-	prefs      *jsonMap[prefs]
+	prefs      *prefStore
 	catalog    *catalog.Client
 	policies   *policyCache
 	schedules  *scheduleCache
@@ -117,31 +119,16 @@ type server struct {
 	cfg *config
 }
 
-// newServer opens the inboxes in dataDir. core is core's local URL, for
-// its identity keys, the topics and the catalog.
-func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
-	st, err := openStore(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	sil, err := openSilences(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	pr, err := openJSONMap[prefs](dataDir, prefsFileName)
-	if err != nil {
-		return nil, err
-	}
-	dl, err := openDeliveries(dataDir)
-	if err != nil {
-		return nil, err
-	}
+// newServer keeps its records in db. core is core's local URL, for its
+// identity keys, the topics and the catalog.
+func newServer(name, token string, db *records.DB, core, baseURL string) *server {
 	core = strings.TrimRight(core, "/")
 	client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)}
 	s := &server{
 		name:     name,
 		token:    sha256.Sum256([]byte(token)),
-		store:    st,
+		db:       db,
+		store:    &store{db: db},
 		events:   events.NewPublisher(core, token),
 		verifier: identity.NewVerifier(core, name, client),
 		core:     core,
@@ -151,9 +138,9 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 		started:  time.Now(),
 		cfg:      defaultConfig(),
 
-		silences:   sil,
-		prefs:      pr,
-		deliveries: dl,
+		silences:   &silences{db},
+		prefs:      &prefStore{db},
+		deliveries: &deliveryLog{db},
 		authz:      &authz.Client{Core: core, Token: token, HTTP: client},
 		baseURL:    strings.TrimRight(baseURL, "/"),
 	}
@@ -167,9 +154,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.topics = &topicCache{s: s}
 	// Telling of others' health is for admins: it gates no traffic.
 	s.health.ReadyWhen(health.Configured)
-	if s.healthW, err = openHealthWatch(s, dataDir); err != nil {
-		return nil, err
-	}
+	s.healthW = newHealthWatch(s)
 	s.limiter = &limiter{buckets: map[string]*bucket{}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -185,8 +170,8 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.mux.HandleFunc("POST "+validatePath+"/validate", s.handleValidate)
 	s.mux.HandleFunc("GET "+calendarEventsPath, s.handleCalendarEvents)
 	s.mux.HandleFunc("/", s.serveUI)
-	st.onChange = s.inboxesChanged
-	return s, nil
+	s.store.onChange = s.inboxesChanged
+	return s
 }
 
 // inboxChanged is the event type that says a user's inbox changed.
@@ -194,7 +179,7 @@ func (s *server) inboxChanged() string { return s.name + ".inbox.changed.v1" }
 
 // inboxesChanged publishes, for each of users, that their inbox changed,
 // addressed to them alone: their browsers ask for the inbox, which says
-// what. It never blocks, as the store calls it holding its lock.
+// what. It never blocks.
 func (s *server) inboxesChanged(users ...string) {
 	evs := make([]events.Event, len(users))
 	for i, u := range users {
@@ -355,6 +340,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -366,6 +352,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -492,8 +479,8 @@ func (s *server) permissionList() []map[string]any {
 }
 
 // pruneSilences forgets silences ended more than silenceHistoryDays ago.
-func (s *server) pruneSilences() error {
-	return s.silences.prune(s.now().Add(-time.Duration(s.config().SilenceHistoryDays) * day))
+func (s *server) pruneSilences(ctx context.Context) error {
+	return s.silences.prune(ctx, s.now().Add(-time.Duration(s.config().SilenceHistoryDays)*day))
 }
 
 // run forgets notifications and deliveries older than retentionDays, and
@@ -503,13 +490,13 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 	defer t.Stop()
 	for {
 		cut := s.now().Add(-time.Duration(s.config().RetentionDays) * day)
-		if err := s.store.expire(cut); err != nil {
+		if err := s.store.expire(ctx, cut); err != nil {
 			slog.Error("cannot save the inboxes after forgetting old notifications", "err", err)
 		}
-		if err := s.deliveries.expire(cut); err != nil {
+		if err := s.deliveries.expire(ctx, cut); err != nil {
 			slog.Error("cannot save the delivery record", "err", err)
 		}
-		if err := s.pruneSilences(); err != nil {
+		if err := s.pruneSilences(ctx); err != nil {
 			slog.Error("cannot save the silences", "err", err)
 		}
 		select {

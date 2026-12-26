@@ -41,7 +41,13 @@ In both modes, API calls with wrong credentials are refused, never treated as gu
 | `sessionTTL` | `12h` | How long a guest session lasts. |
 | `secureCookie` | `false` | Set `true` behind HTTPS. |
 
-To end every guest session, delete `guest.key` in the plugin's data directory and restart the plugin.
+To end every guest session, run this where your `kigumi.yml` is. It works while kigumi runs:
+
+```sh
+kigumi plugins exec auth-guest sign-out
+```
+
+The plugin keeps one thing, the key that guest sessions are signed with. It is in `store.db` in the data directory, or in [PostgreSQL](../../kigumi/docs/configuration/database.md).
 
 ## Development
 

@@ -10,13 +10,7 @@ import (
 // TestRoutesNamed: every operation of the API document reaches core's
 // metrics under its own name, so routing and document cannot drift apart.
 func TestRoutesNamed(t *testing.T) {
-	must := func(s *server, err error) *server {
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	s := must(newServer("auth-token", testToken, t.TempDir(), ""))
+	s := newServer("auth-token", testToken, testDB(t, t.TempDir()), "", "")
 	problems, err := openapiroute.Check(s, openapiDoc, "/api/m", http.Header{"Authorization": {"Bearer " + testToken}, "X-Forwarded-Prefix": {"/m"}})
 	if err != nil {
 		t.Fatal(err)

@@ -31,6 +31,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 )
@@ -102,6 +103,7 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	db        *store.DB
 	// triggersDone is closed once the evaluator stopped.
 	triggersDone chan struct{}
 	// authz asks permission.v1 through core, for the entity fields that say
@@ -127,7 +129,7 @@ type server struct {
 	gateErrors  *prometheus.CounterVec
 
 	// evaluator starts the runs of Workflows' triggers; nil
-	// without a data directory or core.
+	// without core.
 	evaluator        *evaluator
 	triggerDecisions *prometheus.CounterVec
 	triggerMissed    prometheus.Counter
@@ -140,8 +142,8 @@ type server struct {
 	audit *audit.Recorder
 }
 
-func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, triggersDone: make(chan struct{}), client: &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)},
+func newServer(token string, db *store.DB) *server {
+	s := &server{db: db, name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, triggersDone: make(chan struct{}), client: &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)},
 		streamClient: &http.Client{Transport: logs.Transport(nil)}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
 	s.authz.Token = token
 	s.metrics = metrics.New(defaultPluginName)
@@ -350,6 +352,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 

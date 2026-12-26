@@ -156,8 +156,13 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	// Core sets X-Forwarded-For to the client it found, whatever the
 	// browser sent; only core reaches this plugin (its bearer token).
-	u, ok := s.checkPassword(username, password, r.Header.Get("X-Forwarded-For"))
-	if !ok {
+	u, err := s.checkPassword(r.Context(), username, password, r.Header.Get("X-Forwarded-For"))
+	if err != nil {
+		slog.WarnContext(r.Context(), "the users can't be read", "err", err)
+		s.renderLogin(w, r, http.StatusServiceUnavailable, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
+		return
+	}
+	if u == nil {
 		slog.WarnContext(r.Context(), "sign-in failed", "user", logName(username))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Login: login, Reauth: reauth, Username: username, Error: true})
 		return
@@ -201,10 +206,14 @@ func (s *server) handOver(ctx context.Context, login string, u *User, cfg *confi
 	if s.core == "" {
 		return "", errors.New("KIGUMI_CORE is not set")
 	}
+	fp, err := s.store.fingerprintOf(ctx, u)
+	if err != nil {
+		return "", err
+	}
 	ans, err := (&core.Client{URL: s.core, Token: s.coreToken, HTTP: s.client}).Do(ctx, core.Request{Method: http.MethodPost, Path: "/_kigumi/login/tickets", MaxAnswer: maxBodyBytes, Body: map[string]any{
 		"login":      login,
 		"identity":   identity{Sub: u.Username, Groups: u.Groups},
-		"externalId": fingerprint(s.key, u.PasswordHash),
+		"externalId": fp,
 		"notAfter":   time.Now().Add(cfg.SessionTTL).UTC().Format(time.RFC3339),
 	}})
 	if err != nil {

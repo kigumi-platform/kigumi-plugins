@@ -11,13 +11,10 @@ import (
 	"time"
 )
 
-// reopen is the plugin started again on the same data directory.
+// reopen is the plugin started again on the same database.
 func (tw *trigWorld) reopen() {
 	tw.t.Helper()
-	ev, err := newEvaluator(tw.s, tw.ev.dir)
-	if err != nil {
-		tw.t.Fatal(err)
-	}
+	ev := leading(tw.t, tw.s)
 	ev.retries = tw.ev.retries
 	tw.s.evaluator, tw.ev = ev, ev
 	tw.t.Cleanup(ev.bg.Wait)
@@ -33,7 +30,7 @@ func (tw *trigWorld) causes() string {
 
 const everyDeploy = `{"name": "all", "serviceAccount": "ci", "concurrency": {"policy": "allow"}, "event": {"types": ["service.deployed"], "entities": {"kinds": ["component"]}}}`
 
-// While its engine is away a trigger's events wait on disk, others behind
+// While its engine is away a trigger's events wait in the database, others behind
 // the first, and the reading goes on; once it is back they start in order.
 func TestWaitForEngine(t *testing.T) {
 	tw := newDeliveryWorld(t, everyDeploy)

@@ -212,7 +212,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503":
-          description: Triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
+          description: The plugin's database (store_unavailable) or the catalog can't be read, or triggers are off, as the plugin isn't given core's address (triggers_off).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /workflows/{namespace}/{name}/triggers/approvals:
     parameters:

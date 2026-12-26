@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -91,14 +89,6 @@ func TestOneAccountPerUserName(t *testing.T) {
 		t.Fatalf("other after release: %d %s", rec.Code, rec.Body)
 	}
 	failed(t, env.signIn(first, nil), 403, "belongs to another account")
-}
-
-func TestCorruptSubjectsFile(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, subjectsFileName), []byte("{"), 0o600)
-	if _, err := openSubjects(dir, nil); err == nil {
-		t.Fatal("a corrupt subjects file was accepted")
-	}
 }
 
 func TestOpenAPIServed(t *testing.T) {

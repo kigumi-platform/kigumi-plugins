@@ -1,20 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	prefsFileName  = "preferences.json"
 	maxTopicPrefs  = 500
 	maxGroupTopics = 100
 )
@@ -125,52 +122,49 @@ func cmpOr[T comparable](v, dflt T) T {
 	return v
 }
 
-// jsonMap keeps a map of T by key in a file of the data directory.
-type jsonMap[T any] struct {
-	path string
+// prefStore keeps people's choices; who made none has no row.
+type prefStore struct{ db *records.DB }
 
-	mu sync.RWMutex
-	m  map[string]T
+func (p *prefStore) get(ctx context.Context, person string) (prefs, error) {
+	all, err := p.of(ctx, []string{person})
+	return all[person], err
 }
 
-func openJSONMap[T any](dir, name string) (*jsonMap[T], error) {
-	j := &jsonMap[T]{path: filepath.Join(dir, name), m: map[string]T{}}
-	b, err := os.ReadFile(j.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return j, nil
-	case err != nil:
-		return nil, err
+// of answers the choices of those of people who made any.
+func (p *prefStore) of(ctx context.Context, people []string) (map[string]prefs, error) {
+	out := map[string]prefs{}
+	for part := range slices.Chunk(people, atOnce) {
+		err := p.db.Each(ctx, `SELECT person, choices FROM preferences WHERE person IN (`+marks(len(part))+`)`, anys(part), func(scan func(...any) error) error {
+			var (
+				person, b string
+				c         prefs
+			)
+			if err := scan(&person, &b); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(b), &c); err != nil {
+				return err
+			}
+			out[person] = c
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	if err := json.Unmarshal(b, &j.m); err != nil {
-		return nil, fmt.Errorf("%s: %v", j.path, err)
-	}
-	return j, nil
+	return out, nil
 }
 
-func (j *jsonMap[T]) get(k string) (T, bool) {
-	j.mu.RLock()
-	defer j.mu.RUnlock()
-	v, ok := j.m[k]
-	return v, ok
-}
-
-// set stores v under k, or forgets k when drop.
-func (j *jsonMap[T]) set(k string, v T, drop bool) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	old := maps.Clone(j.m)
-	if drop {
-		delete(j.m, k)
-	} else {
-		j.m[k] = v
+// set stores person's choices, or forgets them when there are none.
+func (p *prefStore) set(ctx context.Context, person string, c prefs) error {
+	if c.empty() {
+		_, err := p.db.Exec(ctx, `DELETE FROM preferences WHERE person = ?`, records.Text(person))
+		return err
 	}
-	b, err := json.MarshalIndent(j.m, "", "  ")
-	if err == nil {
-		err = writePrivate(j.path, b)
-	}
+	b, err := json.Marshal(c)
 	if err != nil {
-		j.m = old
+		return err
 	}
+	_, err = p.db.Exec(ctx, `INSERT INTO preferences (person, choices) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET choices = excluded.choices`, records.Text(person), string(b))
 	return err
 }

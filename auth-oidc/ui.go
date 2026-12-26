@@ -318,10 +318,11 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "")
 		return
 	}
-	switch ok, err := s.subjects.bind(user, claims.str("sub")); {
+	switch ok, err := s.subjects.bind(r.Context(), user, claims.str("sub")); {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
-		renderError(w, r, http.StatusInternalServerError, "Couldn't save the sign-in. Try again.", "")
+		result = "store_unavailable"
+		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
 	case !ok:
 		slog.WarnContext(r.Context(), "oidc callback: another account at the provider has this user name; release it if it should have it", "user", user)
@@ -340,10 +341,11 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		Expires:  s.now().Add(cfg.SessionTTL),
 	}
 	si.Groups, si.IdPGroups = cfg.groupsOf(r.Context(), claims)
-	handle, err := s.signins.create(si)
+	handle, err := s.signins.create(r.Context(), si)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save sign-in", "err", err)
-		renderError(w, r, http.StatusInternalServerError, "Couldn't save the sign-in. Try again.", "")
+		result = "store_unavailable"
+		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
 	}
 	if !hasAuthTime {
@@ -351,7 +353,9 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	to, err := s.handOver(r.Context(), f.login, handle, si, authTime)
 	if err != nil {
-		s.signins.remove(handle)
+		if _, _, err := s.signins.remove(context.WithoutCancel(r.Context()), handle); err != nil {
+			slog.WarnContext(r.Context(), "cannot drop a sign-in core did not take; it ends by itself", "err", err)
+		}
 	}
 	switch {
 	case errors.Is(err, errLoginGone):
@@ -502,7 +506,14 @@ func (s *server) handleBackchannelLogout(w http.ResponseWriter, r *http.Request)
 		fail("the logout token was used already", errors.New("replayed jti"))
 		return
 	}
-	handles := s.signins.removeMatching(c.Sub, c.Sid)
+	handles, err := s.signins.removeMatching(r.Context(), c.Sub, c.Sid)
+	if err != nil {
+		s.seen.forget(c.Jti) // the provider may send it again
+		slog.ErrorContext(r.Context(), "back-channel logout: cannot end the sign-ins", "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
+	}
 	ended := 0
 	for _, h := range handles {
 		var out struct {

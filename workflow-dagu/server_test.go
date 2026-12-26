@@ -385,7 +385,7 @@ func newWorld(t *testing.T) *world {
 	key := filepath.Join(t.TempDir(), "key")
 	os.WriteFile(key, []byte("dagu-key\n"), 0o600)
 	wd.daguURL, wd.key = dagu.URL, key
-	wd.s = newServer(testToken)
+	wd.s = newServer(testToken, testDB(t, t.TempDir()))
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL
 	wd.s.catalog.Core = core.URL
@@ -418,7 +418,7 @@ const (
 )
 
 func TestTokenRequired(t *testing.T) {
-	s := newServer(testToken)
+	s := newServer(testToken, testDB(t, t.TempDir()))
 	rec := httptest.NewRecorder()
 	contracts.Handler(s).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
 	if rec.Code != 401 {
@@ -913,7 +913,7 @@ func TestStartNoConfiguredLabels(t *testing.T) {
 }
 
 func TestProtocol(t *testing.T) {
-	fresh := &world{s: newServer(testToken)}
+	fresh := &world{s: newServer(testToken, testDB(t, t.TempDir()))}
 	if rec := fresh.call("GET", "/_kigumi/health", ""); rec.Code != 503 {
 		t.Errorf("health before config: %d", rec.Code)
 	}

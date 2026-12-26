@@ -24,7 +24,11 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	box, unread := s.store.list(user) // unread first, the most severe first
+	box, unread, err := s.store.list(r.Context(), user) // unread first, the most severe first
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	if unread > 0 {
 		tone := "info"
 		switch box[0].Severity {

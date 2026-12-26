@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // Deliveries are the hub's record of what went out on each channel other
@@ -33,8 +33,7 @@ const (
 
 	channelInbox = "inbox"
 
-	deliveriesFileName = "deliveries.json"
-	channelCapability  = "notify-channel.v1"
+	channelCapability = "notify-channel.v1"
 
 	channelsTTL   = time.Minute
 	channelsRetry = 5 * time.Second // when a channel could not say what it is
@@ -102,154 +101,198 @@ type delivery struct {
 	Updated     time.Time `json:"updatedAt"`
 }
 
-// deliveryLog keeps the deliveries in deliveries.json, newest first.
-type deliveryLog struct {
-	path string
+// deliveryLog keeps the deliveries. Every replica tries those that wait:
+// due takes each for one of them.
+type deliveryLog struct{ db *records.DB }
 
-	mu   sync.Mutex
-	list []*delivery
+// scanDelivery reads a row of the columns delivery and next.
+func scanDelivery(scan func(...any) error) (delivery, error) {
+	var (
+		b    string
+		next int64
+		d    delivery
+	)
+	if err := scan(&b, &next); err != nil {
+		return d, err
+	}
+	err := json.Unmarshal([]byte(b), &d)
+	d.Next = records.Time(next)
+	return d, err
 }
 
-func openDeliveries(dir string) (*deliveryLog, error) {
-	l := &deliveryLog{path: filepath.Join(dir, deliveriesFileName)}
-	b, err := os.ReadFile(l.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return l, nil
-	case err != nil:
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &l.list); err != nil {
-		return nil, fmt.Errorf("%s: %v", l.path, err)
-	}
-	return l, nil
-}
-
-func (l *deliveryLog) saveLocked() error {
-	b, err := json.Marshal(l.list)
-	if err != nil {
-		return err
-	}
-	return writePrivate(l.path, b)
-}
-
-// add records ds, keeping at most max (waiting ones are never dropped).
-func (l *deliveryLog) add(ds []*delivery, max int) error {
+// addDeliveries records ds, the first the newest, keeping at most max
+// (waiting ones are never dropped).
+func addDeliveries(tx *records.Tx, ds []*delivery, max int) error {
 	if len(ds) == 0 {
 		return nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	was := l.list
-	l.list = append(slices.Clone(ds), l.list...)
-	l.trimLocked(max)
-	if err := l.saveLocked(); err != nil {
-		l.list = was
+	seq, err := numbered(tx, "deliveries", len(ds))
+	if err != nil {
 		return err
 	}
-	return nil
-}
-
-func (l *deliveryLog) trimLocked(max int) {
-	for i := len(l.list) - 1; i >= 0 && len(l.list) > max; i-- {
-		if l.list[i].Status != statusPending {
-			l.list = slices.Delete(l.list, i, i+1)
-		}
-	}
-}
-
-// due leases up to n waiting deliveries whose time has come, answering
-// copies.
-func (l *deliveryLog) due(now time.Time, n int) []delivery {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var out []delivery
-	for i := len(l.list) - 1; i >= 0 && len(out) < n; i-- {
-		d := l.list[i]
-		if d.Status == statusPending && !now.Before(d.Next) {
-			d.Next = now.Add(leaseFor)
-			out = append(out, *d)
-		}
-	}
-	return out
-}
-
-// update applies f to delivery id and saves.
-// get answers delivery id.
-func (l *deliveryLog) get(id string) (delivery, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, d := range l.list {
-		if d.ID == id {
-			return *d, true
-		}
-	}
-	return delivery{}, false
-}
-
-func (l *deliveryLog) update(id string, f func(*delivery)) (delivery, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, d := range l.list {
-		if d.ID == id {
-			was := *d
-			f(d)
-			if err := l.saveLocked(); err != nil {
-				*d = was
-				return was, err
+	for part := range slices.Chunk(slices.Collect(backward(ds)), atOnce/2) {
+		var rows []any
+		for _, d := range part {
+			b, err := json.Marshal(d)
+			if err != nil {
+				return err
 			}
-			return *d, nil
+			rows = append(rows, d.ID, seq, d.Channel, records.Text(d.To.Ref), d.Payload.ID, d.Status, records.Nanos(d.Created), records.Nanos(d.Updated), records.Nanos(d.Next), string(b))
+			seq++
+		}
+		if _, err := tx.Exec(`INSERT INTO deliveries (id, seq, channel, recipient, notification, status, created, updated, next, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`+
+			strings.Repeat(`, (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(part)-1), rows...); err != nil {
+			return err
 		}
 	}
-	return delivery{}, errNotFound
+	var n int
+	if err := tx.Row(`SELECT count(*) FROM deliveries`, nil, &n); err != nil || n <= max {
+		return err
+	}
+	_, err = tx.Exec(`DELETE FROM deliveries WHERE id IN (SELECT id FROM deliveries WHERE status <> ? ORDER BY seq LIMIT ?)`, statusPending, n-max)
+	return err
+}
+
+func backward(ds []*delivery) iter.Seq[*delivery] {
+	return func(yield func(*delivery) bool) {
+		for _, d := range slices.Backward(ds) {
+			if !yield(d) {
+				return
+			}
+		}
+	}
+}
+
+// due takes up to n waiting deliveries whose time has come, for leaseFor:
+// one whose replica stops before it is recorded is then tried again.
+func (l *deliveryLog) due(ctx context.Context, now time.Time, n int) ([]delivery, error) {
+	var out []delivery
+	err := l.db.Tx(ctx, func(tx *records.Tx) error {
+		out = nil
+		var waiting []delivery
+		err := tx.Each(`SELECT delivery, next FROM deliveries WHERE status = 'pending' AND next <= ? ORDER BY seq LIMIT ?`, []any{records.Nanos(now), n}, func(scan func(...any) error) error {
+			d, err := scanDelivery(scan)
+			waiting = append(waiting, d)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		for _, d := range waiting {
+			// Another replica that took it first has changed next.
+			took, err := tx.Exec(`UPDATE deliveries SET next = ? WHERE id = ? AND status = 'pending' AND next = ?`, records.Nanos(now.Add(leaseFor)), d.ID, records.Nanos(d.Next))
+			if err != nil {
+				return err
+			}
+			if took == 1 {
+				d.Next = now.Add(leaseFor)
+				out = append(out, d)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// get answers delivery id.
+func (l *deliveryLog) get(ctx context.Context, id string) (delivery, bool, error) {
+	var (
+		d  delivery
+		ok bool
+	)
+	err := l.db.Each(ctx, `SELECT delivery, next FROM deliveries WHERE id = ?`, []any{records.Text(id)}, func(scan func(...any) error) (err error) {
+		ok = true
+		d, err = scanDelivery(scan)
+		return err
+	})
+	return d, ok, err
+}
+
+// update applies f to delivery id, keeping what f changed when it answers
+// nil.
+func (l *deliveryLog) update(ctx context.Context, id string, f func(*delivery) error) (delivery, error) {
+	var d delivery
+	err := l.db.Tx(ctx, func(tx *records.Tx) error {
+		// The update keeps other replicas from changing it meanwhile.
+		n, err := tx.Exec(`UPDATE deliveries SET updated = updated WHERE id = ?`, records.Text(id))
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errNotFound
+		}
+		err = tx.Each(`SELECT delivery, next FROM deliveries WHERE id = ?`, []any{records.Text(id)}, func(scan func(...any) error) (err error) {
+			d, err = scanDelivery(scan)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if err := f(&d); err != nil {
+			return err
+		}
+		b, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE deliveries SET status = ?, updated = ?, next = ?, delivery = ? WHERE id = ?`, d.Status, records.Nanos(d.Updated), records.Nanos(d.Next), string(b), id)
+		return err
+	})
+	return d, err
 }
 
 // expire forgets deliveries done before cut.
-func (l *deliveryLog) expire(cut time.Time) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := len(l.list)
-	l.list = slices.DeleteFunc(l.list, func(d *delivery) bool { return d.Status != statusPending && d.Updated.Before(cut) })
-	if len(l.list) == n {
-		return nil
-	}
-	return l.saveLocked()
+func (l *deliveryLog) expire(ctx context.Context, cut time.Time) error {
+	_, err := l.db.Exec(ctx, `DELETE FROM deliveries WHERE status <> 'pending' AND updated < ?`, records.Nanos(cut))
+	return err
 }
 
-// page answers the deliveries match selects, newest first, from after
-// (an id; "" for the start) and past the first skip of them, at most limit;
-// the id to go on from; and how many match in all.
-func (l *deliveryLog) page(match func(*delivery) bool, after string, skip, limit int) ([]delivery, string, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var out []delivery
-	next, total := "", 0
-	started := after == ""
-	for _, d := range l.list {
-		m := match(d)
-		if m {
-			total++
+// deliveryFilter is which deliveries a page has: every one of a field
+// left empty.
+type deliveryFilter struct {
+	Recipients                        []string // nil is everyone
+	Status, Channel, To, Notification string
+}
+
+func (f deliveryFilter) where() (string, []any) {
+	q, args := `1 = 1`, []any{}
+	if f.Recipients != nil {
+		q, args = q+` AND recipient IN (`+marks(max(len(f.Recipients), 1))+`)`, anys(f.Recipients)
+		if len(args) == 0 {
+			args = []any{""} // no one's
 		}
-		if !started {
-			started = d.ID == after // which need not match: filters may have changed
-			continue
-		}
-		if !m {
-			continue
-		}
-		if skip > 0 {
-			skip--
-			continue
-		}
-		if len(out) == limit {
-			if next == "" {
-				next = out[len(out)-1].ID
-			}
-			continue
-		}
-		out = append(out, *d)
 	}
-	return out, next, total
+	for _, c := range [][2]string{{"status", f.Status}, {"channel", f.Channel}, {"recipient", f.To}, {"notification", f.Notification}} {
+		if c[1] != "" {
+			q, args = q+` AND `+c[0]+` = ?`, append(args, records.Text(c[1]))
+		}
+	}
+	return q, args
+}
+
+// page answers the deliveries f selects, newest first, from after (an id,
+// which f need not select; "" for the start) and past the first skip of
+// them, at most limit; the id to go on from; and how many f selects in all.
+func (l *deliveryLog) page(ctx context.Context, f deliveryFilter, after string, skip, limit int) (out []delivery, next string, total int, err error) {
+	where, args := f.where()
+	if err := l.db.Row(ctx, `SELECT count(*) FROM deliveries WHERE `+where, args, &total); err != nil {
+		return nil, "", 0, err
+	}
+	if after != "" {
+		where, args = where+` AND seq < (SELECT seq FROM deliveries WHERE id = ?)`, append(args, records.Text(after))
+	}
+	err = l.db.Each(ctx, `SELECT delivery, next FROM deliveries WHERE `+where+` ORDER BY seq DESC LIMIT ? OFFSET ?`, append(args, limit+1, skip), func(scan func(...any) error) error {
+		d, err := scanDelivery(scan)
+		out = append(out, d)
+		return err
+	})
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if len(out) > limit {
+		out, next = out[:limit], out[limit-1].ID
+	}
+	return out, next, total, nil
 }
 
 // backoff is how long to wait before try attempts+1: doubling from
@@ -410,8 +453,11 @@ func (s *server) work(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		s.countQueue(s.now())
-		for _, d := range s.deliveries.due(s.now(), 50) {
+		due, err := s.deliveries.due(ctx, s.now(), 50)
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("cannot read the deliveries that wait; trying again", "err", err)
+		}
+		for _, d := range due {
 			sem <- struct{}{}
 			wg.Add(1)
 			go func() {
@@ -424,6 +470,7 @@ func (s *server) work(ctx context.Context) {
 
 // attempt tries delivery d once and records how it went.
 func (s *server) attempt(ctx context.Context, d delivery) {
+	kept := context.WithoutCancel(ctx) // how it went is recorded though the plugin stops
 	ctx, cancel := context.WithTimeout(ctx, deliverWithin)
 	defer cancel()
 	// A span of its own when the plugin traces, in the send's trace, so
@@ -434,7 +481,9 @@ func (s *server) attempt(ctx context.Context, d delivery) {
 	end(err)
 	tries := s.config().DeliveryAttempts
 	now := s.now()
-	updated, uerr := s.deliveries.update(d.ID, func(x *delivery) {
+	kept, done := context.WithTimeout(kept, 5*time.Second)
+	defer done()
+	updated, uerr := s.deliveries.update(kept, d.ID, func(x *delivery) error {
 		x.Attempts++
 		x.Updated = now
 		x.Message = msg
@@ -448,6 +497,7 @@ func (s *server) attempt(ctx context.Context, d delivery) {
 			x.Error = err.Error()
 			x.Next = now.Add(max(backoff(x.Attempts), retryAfter))
 		}
+		return nil
 	})
 	if uerr != nil {
 		slog.Error("cannot save the deliveries", "err", uerr)

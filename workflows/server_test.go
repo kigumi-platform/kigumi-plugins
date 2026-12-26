@@ -184,7 +184,7 @@ func newWorld(t *testing.T) *world {
 		}
 	}))
 	t.Cleanup(core.Close)
-	wd.s = newServer(testToken)
+	wd.s = newServer(testToken, testDB(t, t.TempDir()))
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL
 	return wd
@@ -207,7 +207,7 @@ const apiPath = "/api/workflows/workflows"
 
 func TestTokenRequired(t *testing.T) {
 	rec := httptest.NewRecorder()
-	contracts.Handler(newServer(testToken)).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
+	contracts.Handler(newServer(testToken, testDB(t, t.TempDir()))).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
 	if rec.Code != 401 {
 		t.Errorf("%d", rec.Code)
 	}
@@ -549,7 +549,7 @@ func TestTargetsNot(t *testing.T) {
 }
 
 func TestProtocol(t *testing.T) {
-	wd := &world{s: newServer(testToken)}
+	wd := &world{s: newServer(testToken, testDB(t, t.TempDir()))}
 	for _, c := range []struct {
 		method, path, body string
 		want               int

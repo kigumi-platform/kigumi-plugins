@@ -34,6 +34,7 @@ make bundle    # core and every plugin in one image; examples/compose runs it
 
 - Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.
 - When a change also touches `../kigumi/spec`, test plugins against it with a `go.work` that uses every plugin module and replaces `kigumi.sadman.xyz/kigumi/spec` with your core checkout's `spec`.
+- Plugins keep records with `sdk/go/store`, in SQLite or PostgreSQL, never in files of their own. Tests that use `storetest.Run` cover PostgreSQL only when `KIGUMI_TEST_POSTGRES_URL` names a server (15 or later) they may make schemas in: set it when you change SQL.
 - Judge test results by exit code, not by grepping output.
 - Generated docs (such as `ui-shell/docs/plugin-pages.md` icons) are rebuilt with the test's `-update` flag; never hand-edit them. Each plugin's README must document every config option, and every metric it serves: its tests fail otherwise.
 

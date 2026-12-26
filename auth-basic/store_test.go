@@ -1,13 +1,13 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 func TestNormalizeUsername(t *testing.T) {
@@ -40,168 +40,67 @@ func TestParseGroups(t *testing.T) {
 	}
 }
 
-func TestEnsureDataDirMode(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "a", "data")
-	if err := ensureDataDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(dir)
-	if err != nil || st.Mode().Perm() != 0o700 {
-		t.Fatalf("stat %v mode %v", err, st.Mode())
-	}
-}
-
-func addUser(t *testing.T, dir, name string, groups ...string) {
-	t.Helper()
-	err := updateUsers(dir, func(f *userFile) error {
-		f.Users = append(f.Users, User{Username: name, PasswordHash: "h-" + name, Groups: groups, CreatedAt: time.Unix(1700000000, 0).UTC()})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestStoreRoundTripAndMode(t *testing.T) {
-	dir := t.TempDir()
-	addUser(t, dir, "alice", "dev")
-	f, err := readUsers(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.Version != 1 || len(f.Users) != 1 || f.Users[0].Username != "alice" || f.Users[0].Groups[0] != "dev" || f.Users[0].PasswordHash != "h-alice" {
-		t.Fatalf("unexpected %+v", f)
-	}
-	st, err := os.Stat(filepath.Join(dir, "users.json"))
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("users.json mode: %v %v", err, st.Mode())
-	}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if strings.Contains(e.Name(), "tmp") {
-			t.Errorf("leftover temp file %s", e.Name())
+func TestStore(t *testing.T) {
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		ctx := t.Context()
+		s := &store{e.Open(t)}
+		at := time.Unix(1700000000, 0).UTC()
+		if n, err := s.count(ctx); err != nil || n != 0 {
+			t.Errorf("empty: %d %v", n, err)
 		}
-	}
-}
+		for _, n := range []string{"bob", "alice"} {
+			if err := s.add(ctx, User{Username: n, PasswordHash: "h-" + n, Groups: []string{"dev"}, CreatedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.add(ctx, User{Username: "bob"}); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("twice: %v", err)
+		}
+		if us, err := s.list(ctx); err != nil || len(us) != 2 || us[0].Username != "alice" || us[0].PasswordHash != "h-alice" || us[0].Groups[0] != "dev" || !us[0].CreatedAt.Equal(at) {
+			t.Errorf("%+v %v", us, err)
+		}
+		if err := s.setGroups(ctx, "alice", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.setPassword(ctx, "alice", "new"); err != nil {
+			t.Fatal(err)
+		}
+		if u, ok, err := s.lookup(ctx, "Alice"); err != nil || !ok || len(u.Groups) != 0 || u.PasswordHash != "new" {
+			t.Errorf("%+v %v %v", u, ok, err)
+		}
+		if err := s.remove(ctx, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		for what, err := range map[string]error{"groups": s.setGroups(ctx, "alice", nil), "password": s.setPassword(ctx, "alice", "x"), "remove": s.remove(ctx, "alice")} {
+			if err == nil || !strings.Contains(err.Error(), "not found") {
+				t.Errorf("%s of nobody: %v", what, err)
+			}
+		}
+		if _, ok, err := s.lookup(ctx, "alice\x00"); ok || err != nil {
+			t.Errorf("odd name: %v %v", ok, err)
+		}
 
-func TestReadUsersMissingIsEmpty(t *testing.T) {
-	f, err := readUsers(t.TempDir())
-	if err != nil || len(f.Users) != 0 {
-		t.Fatalf("%+v %v", f, err)
-	}
-}
-
-func TestUpdateUsersErrorLeavesFileUntouched(t *testing.T) {
-	dir := t.TempDir()
-	addUser(t, dir, "alice")
-	err := updateUsers(dir, func(f *userFile) error {
-		f.Users = nil
-		return os.ErrInvalid
+		// Replicas that start at once share one key.
+		keys := make([]string, 5)
+		var wg sync.WaitGroup
+		for i := range keys {
+			wg.Go(func() {
+				k, err := s.sessionKey(ctx)
+				if err != nil || len(k) != keyLen {
+					t.Errorf("key: %d %v", len(k), err)
+				}
+				keys[i] = string(k)
+			})
+		}
+		wg.Wait()
+		if len(slices.Compact(keys)) != 1 {
+			t.Error("more than one key")
+		}
+		if err := s.signOut(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if k, err := s.sessionKey(ctx); err != nil || string(k) == keys[0] {
+			t.Errorf("the key stayed: %v", err)
+		}
 	})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	f, _ := readUsers(dir)
-	if len(f.Users) != 1 {
-		t.Fatalf("file changed: %+v", f)
-	}
-}
-
-func TestLockPreventsConcurrentWriters(t *testing.T) {
-	dir := t.TempDir()
-	lock, err := os.OpenFile(filepath.Join(dir, "users.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		addUser(t, dir, "bob")
-		close(done)
-	}()
-	select {
-	case <-done:
-		t.Fatal("writer did not wait for the lock")
-	case <-time.After(150 * time.Millisecond):
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("writer never acquired the lock")
-	}
-}
-
-func TestConcurrentWritersLoseNothing(t *testing.T) {
-	dir := t.TempDir()
-	var wg sync.WaitGroup
-	for _, n := range []string{"a", "b", "c", "d", "e"} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			addUser(t, dir, n)
-		}()
-	}
-	wg.Wait()
-	f, _ := readUsers(dir)
-	if len(f.Users) != 5 {
-		t.Fatalf("got %d users", len(f.Users))
-	}
-}
-
-func TestStoreReloadsOnChange(t *testing.T) {
-	dir := t.TempDir()
-	clock := time.Unix(1000, 0)
-	s := newStore(dir)
-	s.now = func() time.Time { return clock }
-
-	if _, ok := s.lookup("alice"); ok {
-		t.Fatal("user found in empty store")
-	}
-	if s.count() != 0 {
-		t.Fatal("expected no users")
-	}
-	addUser(t, dir, "alice", "dev")
-
-	// Within the check interval the change is not noticed.
-	if _, ok := s.lookup("alice"); ok {
-		t.Fatal("reloaded before the interval elapsed")
-	}
-	clock = clock.Add(1100 * time.Millisecond)
-	u, ok := s.lookup("alice")
-	if !ok || u.Groups[0] != "dev" {
-		t.Fatalf("not reloaded: %+v %v", u, ok)
-	}
-
-	// Remove the user: size changes, picked up after the interval.
-	if err := updateUsers(dir, func(f *userFile) error { f.Users = nil; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	clock = clock.Add(1100 * time.Millisecond)
-	if _, ok := s.lookup("alice"); ok {
-		t.Fatal("removed user still present")
-	}
-}
-
-func TestStoreKeepsOldDataOnCorruptFile(t *testing.T) {
-	dir := t.TempDir()
-	addUser(t, dir, "alice")
-	clock := time.Unix(1000, 0)
-	s := newStore(dir)
-	s.now = func() time.Time { return clock }
-	if _, ok := s.lookup("alice"); !ok {
-		t.Fatal("alice missing")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "users.json"), []byte("{not json, longer than before"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	clock = clock.Add(2 * time.Second)
-	if _, ok := s.lookup("alice"); !ok {
-		t.Fatal("corrupt file dropped existing users")
-	}
 }

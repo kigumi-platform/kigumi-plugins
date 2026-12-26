@@ -15,7 +15,7 @@ import (
 )
 
 // An event whose trigger can't decide now, as something it asks can't be
-// reached, waits in the trigger's own queue, in the state on disk: the
+// reached, waits in the trigger's own queue, in the kept state: the
 // other triggers go on, and a restart forgets none. The trigger's later
 // events wait behind it, so they are decided in the order they came. One
 // that still can't be decided after the evaluator's retries is StartFailed.
@@ -29,6 +29,7 @@ const (
 
 // waitingEvent is an event a trigger has yet to decide about.
 type waitingEvent struct {
+	Seq      int64     `json:"seq"` // its place in the queue
 	Event    scmEvent  `json:"event"`
 	Workflow string    `json:"workflow"`
 	Trigger  string    `json:"trigger"`
@@ -106,8 +107,7 @@ func (e *evaluator) decide(ctx context.Context, ev scmEvent, w triggerWorkflow, 
 		known = false
 	}
 	if n > 0 && n < maxWaiting && !known {
-		e.state.Waiting[k] = append(e.state.Waiting[k], wait)
-		e.saveState()
+		e.wait(k, wait)
 	}
 	e.mu.Unlock()
 	switch {
@@ -126,10 +126,19 @@ func (e *evaluator) decide(ctx context.Context, ev scmEvent, w triggerWorkflow, 
 	}
 	wait.Attempt, wait.Next = 1, e.retryAfter(0)
 	e.mu.Lock()
-	e.state.Waiting[k] = append(e.state.Waiting[k], wait)
-	e.saveState()
+	e.wait(k, wait)
 	e.mu.Unlock()
 	e.wakeAt(wait.Next)
+}
+
+// wait puts x last in a trigger's queue; e.mu is held.
+func (e *evaluator) wait(k string, x waitingEvent) {
+	x.Seq = 1
+	if xs := e.state.Waiting[k]; len(xs) > 0 {
+		x.Seq = xs[len(xs)-1].Seq + 1
+	}
+	e.state.Waiting[k] = append(e.state.Waiting[k], x)
+	e.saveState()
 }
 
 // waitingDecision is a decision about an event that waited, of which its

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 func TestMain(m *testing.M) {
@@ -18,8 +20,22 @@ func TestMain(m *testing.M) {
 func runCLI(t *testing.T, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code = runUsers(args, strings.NewReader(stdin), &out, &errb)
+	code = runUsers(args, os.Getenv, strings.NewReader(stdin), &out, &errb)
 	return code, out.String(), errb.String()
+}
+
+// readUsers reads the users beside whatever has the store open.
+func readUsers(t *testing.T, dir string) []User {
+	t.Helper()
+	var out []User
+	err := records.Use(t.Context(), records.Options{DataDir: dir, Migrations: migrations}, func(db *records.DB) (err error) {
+		out, err = (&store{db}).list(t.Context())
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestDefaultBcryptCostIs12(t *testing.T) {
@@ -37,14 +53,14 @@ func TestUsersAddAndList(t *testing.T) {
 	if !strings.Contains(out, "alice") {
 		t.Errorf("stdout %q", out)
 	}
-	f, _ := readUsers(dir)
-	if len(f.Users) != 1 || f.Users[0].Username != "alice" || strings.Join(f.Users[0].Groups, ",") != "dev,ops" {
-		t.Fatalf("%+v", f.Users)
+	f := readUsers(t, dir)
+	if len(f) != 1 || f[0].Username != "alice" || strings.Join(f[0].Groups, ",") != "dev,ops" {
+		t.Fatalf("%+v", f)
 	}
-	if bcrypt.CompareHashAndPassword([]byte(f.Users[0].PasswordHash), []byte("secret123")) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(f[0].PasswordHash), []byte("secret123")) != nil {
 		t.Error("hash does not match password")
 	}
-	if f.Users[0].CreatedAt.IsZero() {
+	if f[0].CreatedAt.IsZero() {
 		t.Error("createdAt not set")
 	}
 
@@ -55,7 +71,7 @@ func TestUsersAddAndList(t *testing.T) {
 	if !strings.Contains(out, "alice") || !strings.Contains(out, "dev,ops") {
 		t.Errorf("list output %q", out)
 	}
-	if strings.Contains(out, "$2a$") || strings.Contains(out, f.Users[0].PasswordHash) {
+	if strings.Contains(out, "$2a$") || strings.Contains(out, f[0].PasswordHash) {
 		t.Error("list printed a hash")
 	}
 }
@@ -95,25 +111,25 @@ func TestUsersAddErrors(t *testing.T) {
 			}
 		})
 	}
-	f, _ := readUsers(dir)
-	if len(f.Users) != 1 {
-		t.Fatalf("failed adds changed users: %+v", f.Users)
+	f := readUsers(t, dir)
+	if len(f) != 1 {
+		t.Fatalf("failed adds changed users: %+v", f)
 	}
 }
 
 func TestUsersPasswd(t *testing.T) {
 	dir := t.TempDir()
 	runCLI(t, "secret123\nsecret123\n", "add", "alice", "--data-dir", dir)
-	before, _ := readUsers(dir)
+	before := readUsers(t, dir)
 	code, _, errs := runCLI(t, "newsecret99\nnewsecret99\n", "passwd", "alice", "--data-dir", dir)
 	if code != 0 {
 		t.Fatalf("%d %q", code, errs)
 	}
-	after, _ := readUsers(dir)
-	if bcrypt.CompareHashAndPassword([]byte(after.Users[0].PasswordHash), []byte("newsecret99")) != nil {
+	after := readUsers(t, dir)
+	if bcrypt.CompareHashAndPassword([]byte(after[0].PasswordHash), []byte("newsecret99")) != nil {
 		t.Error("new password not set")
 	}
-	if !after.Users[0].CreatedAt.Equal(before.Users[0].CreatedAt) {
+	if !after[0].CreatedAt.Equal(before[0].CreatedAt) {
 		t.Error("createdAt changed")
 	}
 	code, _, errs = runCLI(t, "newsecret99\nnewsecret99\n", "passwd", "ghost", "--data-dir", dir)
@@ -128,16 +144,16 @@ func TestUsersGroups(t *testing.T) {
 	if code, _, errs := runCLI(t, "", "groups", "alice", "ops,admin", "--data-dir", dir); code != 0 {
 		t.Fatalf("%d %q", code, errs)
 	}
-	f, _ := readUsers(dir)
-	if strings.Join(f.Users[0].Groups, ",") != "ops,admin" {
-		t.Fatalf("%v", f.Users[0].Groups)
+	f := readUsers(t, dir)
+	if strings.Join(f[0].Groups, ",") != "ops,admin" {
+		t.Fatalf("%v", f[0].Groups)
 	}
 	if code, _, errs := runCLI(t, "", "groups", "alice", "", "--data-dir", dir); code != 0 {
 		t.Fatalf("%d %q", code, errs)
 	}
-	f, _ = readUsers(dir)
-	if len(f.Users[0].Groups) != 0 {
-		t.Fatalf("not cleared: %v", f.Users[0].Groups)
+	f = readUsers(t, dir)
+	if len(f[0].Groups) != 0 {
+		t.Fatalf("not cleared: %v", f[0].Groups)
 	}
 	if code, _, errs := runCLI(t, "", "groups", "ghost", "a", "--data-dir", dir); code != 1 || !strings.Contains(errs, "not found") {
 		t.Fatalf("%d %q", code, errs)
@@ -156,9 +172,9 @@ func TestUsersRemove(t *testing.T) {
 	if code, _, errs := runCLI(t, "", "remove", "alice", "--data-dir", dir); code != 0 {
 		t.Fatalf("%d %q", code, errs)
 	}
-	f, _ := readUsers(dir)
-	if len(f.Users) != 0 {
-		t.Fatalf("%+v", f.Users)
+	f := readUsers(t, dir)
+	if len(f) != 0 {
+		t.Fatalf("%+v", f)
 	}
 	if code, _, errs := runCLI(t, "", "remove", "alice", "--data-dir", dir); code != 1 || !strings.Contains(errs, "not found") {
 		t.Fatalf("%d %q", code, errs)
@@ -193,5 +209,25 @@ func TestUsersUsage(t *testing.T) {
 	}
 	if code, _, errs := runCLI(t, ""); code != 1 || !strings.Contains(errs, "usage") {
 		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+// The commands work beside the plugin, which has the file for itself, and
+// it follows them at once.
+func TestUsersBesidePlugin(t *testing.T) {
+	dir := t.TempDir()
+	s := &store{testDB(t, dir)}
+	if code, _, errs := runCLI(t, "secret123\nsecret123\n", "add", "alice", "--data-dir", dir); code != 0 {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if _, ok, err := s.lookup(t.Context(), "alice"); err != nil || !ok {
+		t.Errorf("the plugin does not see alice: %v", err)
+	}
+	was, _ := s.sessionKey(t.Context())
+	if code, out, errs := runCLI(t, "", "sign-out", "--data-dir", dir); code != 0 || !strings.Contains(out, "signed everyone out") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if now, _ := s.sessionKey(t.Context()); bytes.Equal(was, now) {
+		t.Error("the plugin keeps the old key")
 	}
 }

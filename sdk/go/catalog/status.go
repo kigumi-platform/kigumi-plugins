@@ -197,6 +197,17 @@ func (r *StatusReporter) ResendAll() {
 	}
 }
 
+// Reset forgets every status without clearing it at the catalog, as when
+// another replica reports them from now on (store.DB.Lead).
+func (r *StatusReporter) Reset() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.want, r.sent, r.dirty, r.pending = map[string][]Condition{}, map[string][]Condition{}, map[string]bool{}, nil
+}
+
 // Run sends until ctx ends.
 func (r *StatusReporter) Run(ctx context.Context) {
 	var resend <-chan time.Time
@@ -262,6 +273,9 @@ func (r *StatusReporter) take() (string, []Condition, bool) {
 func (r *StatusReporter) requeue(ref string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.want[ref] == nil && r.sent[ref] == nil {
+		return // forgotten meanwhile (Reset)
+	}
 	r.mark(ref)
 }
 

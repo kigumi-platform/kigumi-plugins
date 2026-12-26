@@ -30,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
@@ -83,7 +84,7 @@ type server struct {
 	catalog    *catalog.Client   // to read outgoing webhook entities; Core is set from KIGUMI_CORE
 	api        *http.ServeMux
 	db         *store.DB
-	sent       *sentLog
+	sent       *sent.Log
 	now        func() time.Time
 	client     *http.Client // to the endpoints
 	transport  *http.Transport
@@ -123,11 +124,11 @@ type budget struct {
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = store.MustLoad(migrationFiles, "migrations")
+var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), sent.Migrations)
 
 func newServer(token string, db *store.DB) *server {
 	coreHTTP := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: &sentLog{db}, db: db, now: time.Now, budgets: map[string]*budget{},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent.New(db), db: db, now: time.Now, budgets: map[string]*budget{},
 		catalog: &catalog.Client{Token: token, HTTP: coreHTTP}, coreToken: token, coreHTTP: coreHTTP}
 	s.client, s.transport = newClient(s.config)
 	s.hooks = newWebhookCache(s)
@@ -458,7 +459,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 	// A delivery sent before, on an earlier try whose answer was lost, is
 	// not sent again.
-	at, busy, err := s.sent.begin(r.Context(), d.ID, s.now())
+	at, busy, err := s.sent.Begin(r.Context(), d.ID, s.now())
 	if err != nil {
 		// Sent now, it could be sent twice; the hub tries again.
 		slog.ErrorContext(r.Context(), "cannot tell whether a webhook was sent before; it will be tried again", "delivery", d.ID, "err", err)
@@ -478,13 +479,13 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "this delivery is being sent now")
 		return
 	}
-	sent := false
+	done := false
 	defer func() {
-		if sent {
+		if done {
 			return
 		}
-		if err := s.sent.failed(context.WithoutCancel(r.Context()), d.ID); err != nil {
-			slog.ErrorContext(r.Context(), "cannot let a webhook be tried again at once", "delivery", d.ID, "after", sendingFor.String(), "err", err)
+		if err := s.sent.Failed(r.Context(), d.ID); err != nil {
+			slog.ErrorContext(r.Context(), "cannot let a webhook be tried again at once", "delivery", d.ID, "after", sent.Sending.String(), "err", err)
 		}
 	}()
 	if ok, wait := s.take(c, h.Name); !ok {
@@ -523,8 +524,8 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "rejected", res.message)
 		return
 	}
-	sent = true
-	if err := s.sent.add(context.WithoutCancel(r.Context()), d.ID, s.now()); err != nil {
+	done = true
+	if err := s.sent.Add(r.Context(), d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent webhook; a retry may send it twice", "delivery", d.ID, "err", err)
 	}
 	slog.InfoContext(r.Context(), "webhook sent", append(log, "topic", d.Notification.Plugin+"/"+d.Notification.Topic, "answer", res.message)...)

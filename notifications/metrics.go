@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // The results of a delivery attempt.
@@ -47,11 +50,16 @@ func (s *server) initMetrics() {
 	s.mux.Handle("GET /_kigumi/metrics", r.Handler())
 }
 
-// countQueue sets the waiting deliveries' gauges, each time the worker
-// looks for those due.
-func (s *server) countQueue(now time.Time) {
+// countQueue sets the waiting deliveries' gauges.
+func (s *server) countQueue(ctx context.Context, now time.Time) {
 	m := s.metrics
-	n, oldest := s.deliveries.pending()
+	n, oldest, err := s.deliveries.pending(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("cannot count the deliveries that wait", "err", err)
+		}
+		return
+	}
 	m.pending.Reset()
 	m.oldest.Reset()
 	for ch, c := range n {
@@ -67,19 +75,22 @@ func (s *server) countQueue(now time.Time) {
 // pending answers how many deliveries wait on each channel the record has
 // deliveries of, 0 for one with none waiting, and since when the oldest of
 // each channel with some has.
-func (l *deliveryLog) pending() (map[string]int, map[string]time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *deliveryLog) pending(ctx context.Context) (map[string]int, map[string]time.Time, error) {
 	n, oldest := map[string]int{}, map[string]time.Time{}
-	for _, d := range l.list {
-		if d.Status != statusPending {
-			n[d.Channel] += 0
-			continue
+	err := l.db.Each(ctx, `SELECT channel, sum(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), coalesce(min(CASE WHEN status = 'pending' THEN created END), 0)
+		FROM deliveries GROUP BY channel`, nil, func(scan func(...any) error) error {
+		var (
+			ch    string
+			c     int
+			since int64
+		)
+		if err := scan(&ch, &c, &since); err != nil {
+			return err
 		}
-		n[d.Channel]++
-		if o, ok := oldest[d.Channel]; !ok || d.Created.Before(o) {
-			oldest[d.Channel] = d.Created
+		if n[ch] = c; c > 0 {
+			oldest[ch] = records.Time(since)
 		}
-	}
-	return n, oldest
+		return nil
+	})
+	return n, oldest, err
 }

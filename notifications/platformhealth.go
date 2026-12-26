@@ -4,18 +4,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // Platform health: the hub reads core's status, every plugin's and core's
@@ -47,7 +45,6 @@ const (
 	// healthUnreadable is how many reads in a row may fail before the
 	// hub says it cannot tell.
 	healthUnreadable = 3
-	healthStateFile  = "platform-health.json"
 )
 
 var topicPlatformHealth = topic{ID: healthTopicID, Title: "Platform health",
@@ -214,14 +211,14 @@ type healthEntry struct {
 // healthState is the hub's record of problems, and when each subject was
 // last told of, for reminders.
 type healthState struct {
-	Entries map[string]*healthEntry `json:"entries"`
-	Told    map[string]time.Time    `json:"told"`
+	Entries map[string]*healthEntry
+	Told    map[string]time.Time
 }
 
 // healthWatch tells of problems; see the top of this file.
 type healthWatch struct {
 	s    *server
-	path string
+	kept *records.Mirror
 
 	mu       sync.Mutex
 	st       healthState
@@ -229,30 +226,61 @@ type healthWatch struct {
 	link     string // the Status page, "" when no plugin serves ui.v1
 }
 
-func openHealthWatch(s *server, dir string) (*healthWatch, error) {
-	w := &healthWatch{s: s, path: filepath.Join(dir, healthStateFile),
+func newHealthWatch(s *server) *healthWatch {
+	return &healthWatch{s: s, kept: records.NewMirror(s.db, "platform_health"),
 		st: healthState{Entries: map[string]*healthEntry{}, Told: map[string]time.Time{}}}
-	b, err := os.ReadFile(w.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return w, nil
-	case err != nil:
-		return nil, err
+}
+
+// How each part of the state is named in the table.
+const (
+	keptProblem = "problem:"
+	keptTold    = "told:"
+)
+
+// load reads what the replica that watched before kept.
+func (w *healthWatch) load(ctx context.Context) error {
+	all, err := w.kept.Load(ctx)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal(b, &w.st); err != nil {
-		return nil, fmt.Errorf("%s: %v", w.path, err)
+	st := healthState{Entries: map[string]*healthEntry{}, Told: map[string]time.Time{}}
+	for k, v := range all {
+		if key, ok := strings.CutPrefix(k, keptProblem); ok {
+			e := &healthEntry{}
+			if err := json.Unmarshal([]byte(v), e); err != nil {
+				return fmt.Errorf("platform health, %s: %w", k, err)
+			}
+			st.Entries[key] = e
+		} else if subject, ok := strings.CutPrefix(k, keptTold); ok {
+			if st.Told[subject], err = time.Parse(time.RFC3339Nano, v); err != nil {
+				return fmt.Errorf("platform health, %s: %w", k, err)
+			}
+		}
 	}
-	if w.st.Entries == nil {
-		w.st.Entries = map[string]*healthEntry{}
-	}
-	if w.st.Told == nil {
-		w.st.Told = map[string]time.Time{}
-	}
-	return w, nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.st, w.failures = st, 0
+	return nil
 }
 
 // run reads core's status every healthEvery until ctx ends.
 func (w *healthWatch) run(ctx context.Context) {
+	for {
+		err := w.load(ctx)
+		if err == nil {
+			break
+		}
+		if ctx.Err() == nil {
+			slog.Warn("cannot read what platform health told; trying again", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+	// Another replica's to say, once this one no longer watches.
+	defer w.s.health.SetStatus(condPlatformHealth, health.True, "Standby", "")
 	t := time.NewTicker(healthEvery)
 	defer t.Stop()
 	for {
@@ -502,15 +530,21 @@ func mergeProblems(a, b []healthProblem) []healthProblem {
 	return a
 }
 
-// save writes the state; a failure is logged, and the state kept in
-// memory, so at worst a restart tells a problem again.
+// save keeps the state; a failure is logged, and the state kept in
+// memory, so at worst a restart tells a problem again. w.mu held.
 func (w *healthWatch) save() {
-	b, err := json.MarshalIndent(w.st, "", "  ")
-	if err == nil {
-		err = writePrivate(w.path, b)
+	all := map[string]string{}
+	for k, e := range w.st.Entries {
+		b, _ := json.Marshal(e)
+		all[keptProblem+k] = string(b)
 	}
-	if err != nil {
-		slog.Error("cannot save the platform health state", "err", err)
+	for subject, at := range w.st.Told {
+		all[keptTold+subject] = at.UTC().Format(time.RFC3339Nano)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.kept.Save(ctx, all); err != nil {
+		slog.Warn("cannot keep what platform health told; trying again at the next look", "err", err)
 	}
 }
 

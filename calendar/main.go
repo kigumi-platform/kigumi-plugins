@@ -21,16 +21,18 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
-  calendar [--listen ADDR]   run the plugin server
-  calendar --manifest        print the manifest as JSON (for kigumi validate)
-  calendar --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  calendar -h                show this help
+  calendar [--listen ADDR]           run the plugin server
+  calendar --manifest                print the manifest as JSON (for kigumi validate)
+  calendar --probe                   exit 0 if the plugin serving on its address is ready (container health checks)
+  calendar db status|migrate|check   look at or change its database (kigumi db runs it)
+  calendar -h                        show this help
 
-Server environment: KIGUMI_TOKEN (or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE and KIGUMI_DATA_DIR (required),
+Server environment: KIGUMI_TOKEN (or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (required), KIGUMI_DATA_DIR (required without a KIGUMI_DATABASE_URL),
 KIGUMI_LISTEN (unix:<path>, overrides --listen), KIGUMI_CONFIG.
 `
 
@@ -39,6 +41,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("calendar", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -81,29 +86,35 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "calendar: %v\n", err)
+		return 2
+	}
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "calendar: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig, core string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
 	case core == "":
 		return errors.New("KIGUMI_CORE is required")
-	case dataDir == "":
-		return errors.New("KIGUMI_DATA_DIR is required")
 	}
 	if name == "" {
 		name = defaultPluginName
 	}
-	s, err := newServer(name, token, dataDir, strings.TrimRight(core, "/"))
+	records.Migrations = migrations
+	db, err := store.Open(context.Background(), records)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(name, token, db, strings.TrimRight(core, "/"))
 	if raw := strings.TrimSpace(rawConfig); raw != "" {
 		if err := s.applyConfig([]byte(raw)); err != nil {
 			if raw == "{}" { // what core sends until it has the manifest

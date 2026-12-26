@@ -252,7 +252,7 @@ func TestCLIDeny(t *testing.T) {
 	if code, e, _ := g.tokenFor(st.LoginID, p, ""); e != "invalid_grant" {
 		t.Errorf("token again: %d %s", code, e)
 	}
-	if len(g.s.store.list(func(*record) bool { return true })) != 0 {
+	if all, err := g.s.store.list(t.Context(), selection{}); err != nil || len(all) != 0 {
 		t.Error("a denied login made a token")
 	}
 }
@@ -320,7 +320,7 @@ func TestCLIWrongProof(t *testing.T) {
 	if rec := g.do("POST", "/_kigumi/cap/cli-login.v1/token", `{"loginId":"x","codeVerifier":"short"}`, nil, nil); rec.Code != 400 || errCode(t, rec) != "bad_request" {
 		t.Errorf("short verifier: %d %s", rec.Code, rec.Body)
 	}
-	if len(g.s.store.list(func(*record) bool { return true })) != 0 {
+	if all, err := g.s.store.list(t.Context(), selection{}); err != nil || len(all) != 0 {
 		t.Error("a wrong proof got a token")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,17 +23,19 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
-  notifications [--listen ADDR]   run the plugin server
-  notifications --manifest        print the manifest as JSON (for kigumi validate)
-  notifications --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  notifications -h                show this help
+  notifications [--listen ADDR]           run the plugin server
+  notifications --manifest                print the manifest as JSON (for kigumi validate)
+  notifications --probe                   exit 0 if the plugin serving on its address is ready (container health checks)
+  notifications db status|migrate|check   look at or change its database (kigumi db runs it)
+  notifications -h                        show this help
 
 Environment: KIGUMI_TOKEN (or KIGUMI_TOKEN_FILE, a file holding it) and KIGUMI_CORE (required), KIGUMI_DATA_DIR
-(required: the inboxes), KIGUMI_LISTEN (unix:<path>, overrides --listen),
+(required without a KIGUMI_DATABASE_URL), KIGUMI_LISTEN (unix:<path>, overrides --listen),
 KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
 `
 
@@ -41,6 +44,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return records.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("notifications", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -83,29 +89,35 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
+	kept, err := records.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "notifications: %v\n", err)
+		return 2
+	}
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), kept, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
 		fmt.Fprintf(stderr, "notifications: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) error {
+func runServer(addr, name, token string, kept records.Options, rawConfig, core, baseURL string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
 	case core == "":
 		return errors.New("KIGUMI_CORE is required")
-	case dataDir == "":
-		return errors.New("KIGUMI_DATA_DIR is required")
 	}
 	if name == "" {
 		name = defaultPluginName
 	}
-	s, err := newServer(name, token, dataDir, core, baseURL)
+	kept.Migrations = migrations
+	db, err := records.Open(context.Background(), kept)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(name, token, db, core, baseURL)
 	if raw := strings.TrimSpace(rawConfig); raw != "" {
 		if err := s.applyConfig([]byte(raw)); err != nil {
 			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
@@ -122,6 +134,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	go s.events.Run(ctx)
+	changed := make(chan struct{}, 1)
 	if core != "" {
 		// A NotificationPolicy or Schedule that changed is read again at
 		// once, not when its cache expires.
@@ -131,22 +144,18 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 		// How each policy routes, and whether it or a schedule holds
 		// anything back now, shows on their pages.
 		s.status = catalog.NewStatusReporter(strings.TrimRight(core, "/"), token)
-		kick := make(chan struct{}, 1)
 		w.On([]string{policyKind, scheduleKind}, func(catalog.Change) {
 			select {
-			case kick <- struct{}{}:
+			case changed <- struct{}{}:
 			default:
 			}
 		})
 		go w.Run(ctx)
 		go s.status.Run(ctx)
-		go s.reconcileStatus(ctx, kick)
 	}
-	go s.run(ctx, expireEvery)
-	if core != "" {
-		go s.healthW.run(ctx)
-	}
-	go s.work(ctx)
+	var tending sync.WaitGroup
+	tending.Go(func() { db.Lead(ctx, "tend", func(ctx context.Context) { s.tend(ctx, changed) }) })
+	tending.Go(func() { s.work(ctx) })
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String())
@@ -158,5 +167,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return hs.Shutdown(shutdown)
+	err = hs.Shutdown(shutdown)
+	tending.Wait() // what is being sent is recorded before the database closes
+	return err
 }

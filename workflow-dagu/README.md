@@ -105,7 +105,7 @@ These conditions show on a Workflow's catalog page:
 | `Suspend` | `Enforced` or `NotGated`: whether [`spec.suspend`](docs/runs.md#suspended-workflows) has an effect |
 | `LastRun` | `Succeeded`, `Failed`, `Cancelled` or `Skipped`, with the run and when |
 
-They are read at each change and every minute. `LastRun` needs a data directory, which core gives every plugin it runs.
+They are read at each change and every minute.
 
 On the Status page, the plugin's own condition `DaguReachable` tells whether Dagu answers.
 
@@ -152,7 +152,7 @@ The message has the Workflow's title, the outcome, who started it, how long it t
 
 ### Each run once
 
-The plugin remembers which runs it told of, in `watched-runs.json` in its data directory. A restart neither repeats nor misses one. Without a data directory it tells of none.
+The plugin remembers which runs it told of in its database. A restart neither repeats nor misses one.
 
 - **When notifications are down,** it tries again at the next check. Runs are told in the order they finished, so later ones wait. One that is refused for good is logged and skipped.
 - **After a restart,** runs wait up to two minutes for the catalog to read all its sources, so the right team is told.

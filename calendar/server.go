@@ -26,6 +26,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -82,16 +83,13 @@ type server struct {
 	client    *http.Client
 	catalog   *catalog.Client
 	verifier  *identity.Verifier
+	db        *store.DB
 	prefs     *prefStore
 	cache     *answerCache
 	now       func() time.Time
 }
 
-func newServer(name, token, dataDir, core string) (*server, error) {
-	prefs, err := openPrefs(dataDir)
-	if err != nil {
-		return nil, err
-	}
+func newServer(name, token string, db *store.DB, core string) *server {
 	client := &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)}
 	s := &server{
 		name:      name,
@@ -101,7 +99,8 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		client:    client,
 		catalog:   &catalog.Client{Core: core, Token: token, HTTP: client},
 		verifier:  identity.NewVerifier(core, name, client),
-		prefs:     prefs,
+		db:        db,
+		prefs:     &prefStore{db},
 		now:       time.Now,
 	}
 	s.cache = newAnswerCache(func() time.Time { return s.now() })
@@ -118,7 +117,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	})
 	s.mux.HandleFunc("/api/", s.serveAPI)
 	s.mux.HandleFunc("/", s.serveUI)
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -228,6 +227,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.settings.Load() != nil)
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -239,6 +239,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,

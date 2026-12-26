@@ -33,7 +33,7 @@ func TestHubMetrics(t *testing.T) {
 	g.core.channelStatus = http.StatusServiceUnavailable
 	g.send("auth-token", expiringTo(`"user:default/alice"`))
 	g.now = g.now.Add(time.Minute)
-	g.s.countQueue(g.now)
+	g.s.countQueue(t.Context(), g.now)
 	scrape := func() string { return g.do("GET", "/_kigumi/metrics", "", nil, nil).Body.String() }
 	has := func(text string, want ...string) {
 		t.Helper()
@@ -53,7 +53,7 @@ func TestHubMetrics(t *testing.T) {
 	g.core.channelStatus = 0
 	g.now = g.now.Add(time.Hour)
 	g.work()
-	g.s.countQueue(g.now)
+	g.s.countQueue(t.Context(), g.now)
 	text := scrape()
 	has(text,
 		`notifications_delivery_attempts_total{channel="email",result="retry"} 1`,

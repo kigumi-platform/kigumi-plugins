@@ -1,21 +1,18 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // The decision log keeps what each repository trigger decided about each
@@ -24,17 +21,28 @@ import (
 // personal data, so nothing is kept longer.
 
 const (
-	decisionsFile = "trigger-decisions.jsonl"
 	// keepDecisions is how long a decision is kept.
 	keepDecisions = 7 * 24 * time.Hour
 	// maxDecisions bounds the decisions kept, the oldest going first.
 	maxDecisions = 50000
-	// compactEvery is how often the file is written again without what
-	// is no longer kept.
-	compactEvery          = time.Hour
+	// pruneEvery is how often what is no longer kept goes.
+	pruneEvery            = time.Hour
 	defaultDecisionsLimit = 50
 	maxDecisionsLimit     = 200
 )
+
+// triggersOff says why no trigger runs: the plugin runs without core.
+const triggersOff = "triggers are off: the plugin isn't given core's address"
+
+// storeTimeout bounds one write of what the triggers keep.
+const storeTimeout = 5 * time.Second
+
+// writeStoreError answers that the plugin's database can't be used now.
+func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.WarnContext(r.Context(), "the plugin's records can't be used", "err", err)
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "store_unavailable", "Couldn't use the plugin's records. Try again in a moment.")
+}
 
 // The results of a decision.
 const (
@@ -93,132 +101,100 @@ func resultOf(reason string) string {
 	return resultSkipped
 }
 
-// decisionLog is the decisions, in memory and appended to a file.
+// decisionLog is the decisions, which every replica adds to and reads.
 type decisionLog struct {
-	path string
-	now  func() time.Time
-
-	mu   sync.Mutex
-	all  []decision // oldest first
-	seq  int64
-	file *os.File
+	db  *store.DB
+	now func() time.Time
 }
 
-func openDecisionLog(dir string, now func() time.Time) (*decisionLog, error) {
-	l := &decisionLog{path: filepath.Join(dir, decisionsFile), now: now}
-	f, err := os.Open(l.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		for sc.Scan() {
-			var d decision
-			if json.Unmarshal(sc.Bytes(), &d) == nil {
-				l.all = append(l.all, d)
-				l.seq = max(l.seq, d.Seq)
-			}
-		}
-		f.Close()
-	}
-	if err := l.compact(); err != nil {
-		return nil, err
-	}
-	return l, nil
+// prune drops what is no longer kept.
+func (l *decisionLog) prune(ctx context.Context) error {
+	_, err := l.db.Exec(ctx, `DELETE FROM decisions WHERE at < ? OR seq <= (SELECT last FROM numbers WHERE name = 'decisions') - ?`,
+		store.Nanos(l.now().Add(-keepDecisions)), maxDecisions)
+	return err
 }
 
-// compact drops what is no longer kept and writes the file again.
-func (l *decisionLog) compact() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.prune()
-	var b []byte
-	for _, d := range l.all {
-		line, _ := json.Marshal(d)
-		b = append(append(b, line...), '\n')
-	}
-	if err := writeFileAtomic(l.path, b); err != nil {
-		return err
-	}
-	if l.file != nil {
-		l.file.Close()
-	}
-	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
-	l.file = f
-	return nil
-}
-
-func (l *decisionLog) prune() {
-	cut := l.now().Add(-keepDecisions)
-	i := 0
-	for i < len(l.all) && (l.all[i].Time.Before(cut) || len(l.all)-i > maxDecisions) {
-		i++
-	}
-	l.all = slices.Delete(l.all, 0, i)
-}
-
-// add keeps d.
+// add keeps d. Without it a decision is still made: only its line in the
+// activity is missing.
 func (l *decisionLog) add(d decision) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.seq++
-	d.Seq = l.seq
-	l.all = append(l.all, d)
-	if len(l.all) > maxDecisions {
-		l.prune()
+	d.Seq = 0
+	if d.Time.IsZero() {
+		d.Time = l.now().UTC()
 	}
-	line, _ := json.Marshal(d)
-	if l.file != nil {
-		if _, err := l.file.Write(append(line, '\n')); err != nil {
-			slog.Warn("cannot keep a trigger's decision", "err", err)
+	b, _ := json.Marshal(d)
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	err := l.db.Tx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE numbers SET last = last + 1 WHERE name = 'decisions'`); err != nil {
+			return err
 		}
+		_, err := tx.Exec(`INSERT INTO decisions (seq, at, workflow, trigger_name, result, decision)
+			SELECT last, ?, ?, ?, ?, ? FROM numbers WHERE name = 'decisions'`,
+			store.Nanos(d.Time), d.Workflow, d.Trigger, d.Result, string(b))
+		return err
+	})
+	if err != nil {
+		slog.Warn("cannot keep a trigger's decision", "err", err)
 	}
 }
 
-// run compacts the file every compactEvery until ctx ends.
+// run prunes every pruneEvery until ctx ends.
 func (l *decisionLog) run(ctx context.Context) {
-	t := time.NewTicker(compactEvery)
+	t := time.NewTicker(pruneEvery)
 	defer t.Stop()
 	for {
+		if err := l.prune(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("cannot drop old trigger decisions", "err", err)
+		}
 		select {
 		case <-ctx.Done():
-			l.mu.Lock()
-			if l.file != nil {
-				l.file.Close()
-				l.file = nil
-			}
-			l.mu.Unlock()
 			return
 		case <-t.C:
-			if err := l.compact(); err != nil {
-				slog.Warn("cannot write the trigger decisions again", "err", err)
-			}
 		}
 	}
 }
 
 // list answers a Workflow's decisions, newest first, those before seq when
-// it is not 0, at most limit, and the seq to read on from, 0 at the end.
-func (l *decisionLog) list(workflow string, before int64, limit int, keep ...func(decision) bool) ([]decision, int64) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := []decision{}
-	for i := len(l.all) - 1; i >= 0; i-- {
-		d := l.all[i]
-		if d.Workflow != workflow || before != 0 && d.Seq >= before || len(keep) > 0 && !keep[0](d) {
-			continue
-		}
-		if len(out) == limit {
-			return out, out[len(out)-1].Seq
-		}
-		out = append(out, d)
+// it is not 0, of the results and the trigger asked for when any, at most
+// limit, and the seq to read on from, 0 at the end.
+func (l *decisionLog) list(ctx context.Context, workflow string, before int64, limit int, results []string, trigger string) ([]decision, int64, error) {
+	q, args := `SELECT seq, decision FROM decisions WHERE workflow = ? AND at >= ?`, []any{workflow, store.Nanos(l.now().Add(-keepDecisions))}
+	if before != 0 {
+		q, args = q+` AND seq < ?`, append(args, before)
 	}
-	return out, 0
+	if trigger != "" {
+		q, args = q+` AND trigger_name = ?`, append(args, trigger)
+	}
+	if len(results) > 0 {
+		q += ` AND result IN (?` + strings.Repeat(`, ?`, len(results)-1) + `)`
+		for _, r := range results {
+			args = append(args, r)
+		}
+	}
+	out := []decision{}
+	err := l.db.Each(ctx, q+` ORDER BY seq DESC LIMIT ?`, append(args, limit+1), func(scan func(...any) error) error {
+		var (
+			seq int64
+			b   string
+			d   decision
+		)
+		if err := scan(&seq, &b); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(b), &d); err != nil {
+			return err
+		}
+		d.Seq = seq
+		out = append(out, d)
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(out) > limit {
+		return out[:limit], out[limit-1].Seq, nil
+	}
+	return out, 0, nil
 }
 
 // handleTriggerActivity answers a Workflow's trigger decisions to a user who
@@ -265,12 +241,14 @@ func (s *server) handleTriggerActivity(w http.ResponseWriter, r *http.Request, i
 	}
 	ev := s.evaluator
 	if ev == nil {
-		writeError(w, http.StatusServiceUnavailable, "triggers_off", "repository triggers are off: the plugin has no data directory")
+		writeError(w, http.StatusServiceUnavailable, "triggers_off", triggersOff)
 		return
 	}
-	items, next := ev.log.list(strings.ToLower(ref), before, limit, func(d decision) bool {
-		return (len(want) == 0 || slices.Contains(want, d.Result)) && (trigger == "" || d.Trigger == trigger)
-	})
+	items, next, err := ev.log.list(r.Context(), strings.ToLower(ref), before, limit, want, trigger)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	refs := make([]string, 0, len(items))
 	for _, d := range items {
 		for _, ref := range []string{d.Entity, d.Subject} {

@@ -147,7 +147,11 @@ type topicChoice struct {
 }
 
 func (s *server) getPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
-	p, _ := s.prefs.get(v.Sub)
+	p, err := s.prefs.get(r.Context(), v.Sub)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	cfg := s.config()
 	all, err := s.topics.all(r.Context())
 	if err != nil {
@@ -179,9 +183,8 @@ func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if err := s.prefs.set(v.Sub, p, p.empty()); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save preferences", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save your choices now")
+	if err := s.prefs.set(r.Context(), v.Sub, p); err != nil {
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
@@ -330,7 +333,12 @@ func (s *server) listSilences(w http.ResponseWriter, r *http.Request, v viewer) 
 	}
 	now := s.now()
 	items := []silenceItem{}
-	for _, x := range s.silences.visible(func(x *silence) bool { return all || v.sees(x) }) {
+	visible, err := s.silences.visible(r.Context(), func(x *silence) bool { return all || v.sees(x) })
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	for _, x := range visible {
 		items = append(items, silenceItem{x, x.state(now), v.canEnd(&x) && x.state(now) != "expired"})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -387,9 +395,8 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if err := s.silences.add(x); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save silences", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the silence now")
+	if err := s.silences.add(r.Context(), x); err != nil {
+		writeStoreError(w, r, err)
 		return
 	}
 	slog.InfoContext(r.Context(), "silence created", "audit", true, "silence", x.ID, "scope", x.Scope, "owner", x.Owner, "by", v.Sub,
@@ -400,7 +407,7 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 
 func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id string) {
 	now := s.now().UTC().Truncate(time.Second)
-	x, err := s.silences.end(id, v.Sub, now, v.canEnd)
+	x, err := s.silences.end(r.Context(), id, v.Sub, now, v.canEnd)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such silence")
@@ -409,8 +416,7 @@ func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id
 		writeError(w, http.StatusConflict, "ended", "the silence has ended already")
 		return
 	case err != nil:
-		slog.ErrorContext(r.Context(), "cannot save silences", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot end the silence now")
+		writeStoreError(w, r, err)
 		return
 	}
 	slog.InfoContext(r.Context(), "silence ended", "audit", true, "silence", id, "by", v.Sub)
@@ -449,6 +455,19 @@ func (v viewer) own(d *delivery) bool {
 		return v.groups
 	}
 	return false
+}
+
+// ownRecipients are those whose deliveries own says are v's.
+func (v viewer) ownRecipients() []string {
+	out := []string{v.Sub}
+	if v.groups {
+		for _, g := range v.Groups {
+			if isGroupRef(g) {
+				out = append(out, g)
+			}
+		}
+	}
+	return out
 }
 
 func (v viewer) seesDelivery(d *delivery) bool { return v.all.Deliveries.Read || v.own(d) }
@@ -496,10 +515,15 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 		}
 		skip = n
 	}
-	status, ch, to, note := q.Get("status"), q.Get("channel"), q.Get("to"), q.Get("notification")
-	items, next, total := s.deliveries.page(func(d *delivery) bool {
-		return (all || v.own(d)) && (status == "" || d.Status == status) && (ch == "" || d.Channel == ch) && (to == "" || d.To.Ref == to) && (note == "" || d.Payload.ID == note)
-	}, q.Get("after"), skip, limit)
+	f := deliveryFilter{Status: q.Get("status"), Channel: q.Get("channel"), To: q.Get("to"), Notification: q.Get("notification")}
+	if !all {
+		f.Recipients = v.ownRecipients()
+	}
+	items, next, total, err := s.deliveries.page(r.Context(), f, q.Get("after"), skip, limit)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	out := make([]deliveryItem, len(items))
 	for i, d := range items {
 		out[i] = v.item(d)
@@ -509,7 +533,11 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 
 // previewDelivery answers the message a delivery's channel sends for it.
 func (s *server) previewDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {
-	d, ok := s.deliveries.get(id)
+	d, ok, err := s.deliveries.get(r.Context(), id)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	if !ok || !v.seesDelivery(&d) {
 		writeError(w, http.StatusNotFound, "not_found", "no such delivery")
 		return
@@ -531,33 +559,34 @@ func (s *server) previewDelivery(w http.ResponseWriter, r *http.Request, v viewe
 	}
 }
 
+var (
+	errRefused   = errors.New("refused")
+	errNotFailed = errors.New("it did not fail")
+)
+
 func (s *server) retryDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {
 	now := s.now()
-	var wrong, hidden, refused bool
-	d, err := s.deliveries.update(id, func(d *delivery) {
+	d, err := s.deliveries.update(r.Context(), id, func(d *delivery) error {
 		switch {
 		case !v.seesDelivery(d):
-			hidden = true
-			return
+			return errNotFound
 		case !v.mayRetry(d):
-			refused = true
-			return
-		}
-		if d.Status != statusFailed || d.Provider == "" {
-			wrong = true
-			return
+			return errRefused
+		case d.Status != statusFailed || d.Provider == "":
+			return errNotFailed
 		}
 		d.Status, d.Attempts, d.Next, d.Updated = statusPending, 0, now, now
+		return nil
 	})
 	switch {
-	case errors.Is(err, errNotFound), hidden:
+	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such delivery")
-	case err != nil:
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the delivery record now")
-	case refused:
+	case errors.Is(err, errRefused):
 		writeError(w, http.StatusForbidden, "forbidden", "only administrators retry other people's deliveries")
-	case wrong:
+	case errors.Is(err, errNotFailed):
 		writeError(w, http.StatusConflict, "not_failed", "only a failed delivery to a channel can be tried again")
+	case err != nil:
+		writeStoreError(w, r, err)
 	default:
 		slog.InfoContext(r.Context(), "delivery retried", "audit", true, "delivery", id, "by", v.Sub)
 		writeJSON(w, http.StatusOK, v.item(d))

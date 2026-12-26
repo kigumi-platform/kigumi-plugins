@@ -133,7 +133,7 @@ Releasing needs the permission `auth-oidc.usernames.manage`. It starts with the 
 
 From a browser session it also needs a [recent sign-in](../../kigumi/docs/configuration/sign-in.md#asking-for-a-recent-sign-in). An API token doesn't, because making the token already did.
 
-**Back up `subjects.json`** in the data directory. It holds which account has which name. If it is lost, each name goes to the next account that signs in with it.
+**Back up the plugin's records.** They say which account has which name. If they are lost, each name goes to the next account that signs in with it.
 
 The plugin also gives the `sub` to kigumi, as a copy. [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi/idp-subject.<plugin name>`.
 
@@ -194,7 +194,23 @@ So someone removed from a group at the provider loses it in kigumi within `ident
 
 **Without `lookup`,** or for a user with no refresh token, API tokens stop 30 days after the user was last seen signed in (`auth.credentials.ownerMaxIdle`).
 
-The refresh token goes only to the provider's token endpoint. It is stored encrypted, with the key `grants.key` in the data directory.
+The refresh token goes only to the provider's token endpoint. The plugin stores it encrypted.
+
+### The key for refresh tokens
+
+With no `keyFile`, the plugin makes the key `grants.key` in its data directory. For production, and when several copies of the plugin run, give it a file:
+
+```yaml
+config:
+  lookup: true
+  keyFile: /run/secrets/kigumi-oidc-key
+```
+
+The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. Every copy needs the same one.
+
+To change the key, name the new file in `keyFile` and list the old one under `previousKeyFiles`. Each refresh token moves to the new key when it is next used. Remove the old key when everyone has signed in again since.
+
+If a key is missing, `kigumi plugins status auth-oidc` shows it as `GrantsReadable`. Those people stay signed in, but kigumi can't follow them at the provider until they next sign in.
 
 ## Configuration
 
@@ -214,6 +230,8 @@ The refresh token goes only to the provider's token endpoint. It is stored encry
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` can end it sooner. |
 | `lookup` | `false` | [Follow the provider](#when-people-change-or-leave) while people are signed in. Adds the `offline_access` scope. |
 | `identityRefresh` | `1h` | With `lookup`, how old what kigumi knows of a signed-in user can get. At least `1m`, or `0` for never. |
+| `keyFile` | none | With `lookup`, file with [the key](#the-key-for-refresh-tokens) that encrypts refresh tokens. |
+| `previousKeyFiles` | `[]` | Keys used before `keyFile`, while you change it. |
 | `redirectURL` | `<baseUrl>/oidc/callback` | Callback URL, if it must differ. |
 | `postLogoutRedirectURL` | `<baseUrl>/` | Where the provider sends people after sign-out. |
 
@@ -225,7 +243,8 @@ With [catalog-source-signins](../catalog-source-signins/README.md) it becomes `s
 
 ## Security
 
-- **Protect the data directory.** `signins.json` holds ID tokens, which the plugin needs to sign people out at the provider. To sign everyone out, delete the file. It works while kigumi runs, within a minute.
+- **Protect the plugin's records.** They hold ID tokens, which the plugin needs to sign people out at the provider. The records are in `store.db` in the data directory, or in [PostgreSQL](../../kigumi/docs/configuration/database.md).
+- **To sign everyone out,** run `kigumi plugins exec auth-oidc sign-out`. It works while kigumi runs, within a minute.
 - **ID tokens are fully checked:** signature, issuer, audience, expiry and nonce. `none` and HMAC algorithms are refused.
 - **A sign-in finishes only in the browser that started it,** and only once.
 - **Tokens, codes, cookies and the client secret are never logged.**

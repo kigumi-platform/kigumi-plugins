@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const testToken = "test-token"
@@ -139,6 +142,17 @@ type rig struct {
 	now  time.Time
 }
 
+// testDB opens the plugin's store in dir, until the test ends.
+func testDB(t testing.TB, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	g := &rig{t: t, dir: t.TempDir(), mail: newSMTP(t), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
@@ -150,10 +164,10 @@ func newRig(t *testing.T) *rig {
 // open starts the server again on the same data directory.
 func (g *rig) open() {
 	g.t.Helper()
-	s, err := newServer(testToken, g.dir)
-	if err != nil {
-		g.t.Fatal(err)
+	if g.s != nil {
+		g.s.db.Close()
 	}
+	s := newServer(testToken, testDB(g.t, g.dir))
 	s.now = func() time.Time { return g.now }
 	g.s = s
 }
@@ -411,4 +425,19 @@ func served(t *testing.T, series string) float64 {
 		}
 	}
 	return 0
+}
+
+// TestStoreDown checks that an email is not sent while the plugin can't
+// tell whether it was, and that the hub is asked to try again.
+func TestStoreDown(t *testing.T) {
+	g := newRig(t)
+	db, err := store.Open(t.Context(), store.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	g.s.db, g.s.sent = db, sent.New(db)
+	if rec := g.deliver("d1", "alice@example.com", ""); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || len(g.mail.got) != 0 {
+		t.Errorf("%d %s, %d sent", rec.Code, rec.Body, len(g.mail.got))
+	}
 }

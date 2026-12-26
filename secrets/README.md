@@ -168,7 +168,7 @@ Secrets are checked when the catalog changes, and every `checkInterval`.
 | `expiryWarningDays` | `14` | How many days before it expires a secret shows as expiring and its owner is told. |
 | `checkInterval` | `10m` | How often the named secrets are checked, `1m` to `24h`. |
 
-The plugin keeps `seen.json` in its data directory: what owners were told, by the names of the secrets.
+In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps what owners were told, by the names of the secrets. Of several replicas, one checks the secrets and tells the owners.
 
 ## Metrics
 

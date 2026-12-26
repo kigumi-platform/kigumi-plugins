@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -22,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -69,7 +71,7 @@ type config struct {
 type answer struct {
 	body    []byte
 	etag    string
-	version uint64
+	version int64
 	cfg     *config
 }
 
@@ -79,7 +81,8 @@ type server struct {
 	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api        *http.ServeMux
-	store      *store
+	db         *store.DB
+	signins    *signins
 	now        func() time.Time
 
 	mu   sync.Mutex
@@ -87,12 +90,8 @@ type server struct {
 	last *answer
 }
 
-func newServer(token, dataDir string, now func() time.Time) (*server, error) {
-	st, err := openStore(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), store: st, now: now,
+func newServer(token string, db *store.DB, now func() time.Time) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), db: db, signins: &signins{db}, now: now,
 		cfg: &config{ExpireAfter: defaultExpireAfter}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -104,7 +103,7 @@ func newServer(token, dataDir string, now func() time.Time) (*server, error) {
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -278,9 +277,11 @@ func (s *server) handleSignin(w http.ResponseWriter, r *http.Request) {
 		IdPSubject: clip(in.IdPSubject), Groups: slices.Compact(groups),
 		Name: clip(in.Name), Email: clip(in.Email), Timezone: zone(in.Timezone), At: in.At.UTC().Truncate(time.Second),
 	}
-	changed, err := s.store.note(user, in.Provider, sn)
+	changed, err := s.signins.note(r.Context(), user, in.Provider, sn)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save who signed in", "err", err)
+		if !errors.Is(err, store.ErrUnavailable) {
+			slog.ErrorContext(r.Context(), "cannot save who signed in", "err", err)
+		}
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the sign-in")
 		return
 	}
@@ -312,16 +313,20 @@ type document struct {
 
 // documents answers the users who signed in, and their groups, forgetting
 // first what is older than expireAfter.
-func (s *server) documents() (*answer, error) {
+func (s *server) documents(ctx context.Context) (*answer, error) {
 	cfg := s.config()
-	if err := s.store.expire(s.now(), cfg.ExpireAfter); err != nil {
-		slog.Warn("cannot save the list of users who signed in after forgetting the oldest", "err", err)
+	version, err := s.signins.expire(ctx, s.now(), cfg.ExpireAfter)
+	if err != nil {
+		return nil, err
 	}
-	users, version := s.store.snapshot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.last != nil && s.last.version == version && s.last.cfg == cfg {
 		return s.last, nil
+	}
+	users, version, err := s.signins.all(ctx)
+	if err != nil {
+		return nil, err
 	}
 	docs := buildDocuments(users, cfg)
 	body, err := json.Marshal(map[string]any{"items": docs, "problems": []any{}})
@@ -402,9 +407,10 @@ func buildDocuments(users map[string]map[string]seen, cfg *config) []document {
 }
 
 func (s *server) handleDocuments(w http.ResponseWriter, r *http.Request) {
-	a, err := s.documents()
+	a, err := s.documents(r.Context())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "source_unavailable", err.Error())
+		slog.ErrorContext(r.Context(), "cannot read who signed in", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "source_unavailable", "who signed in can't be read right now")
 		return
 	}
 	w.Header().Set("ETag", a.etag)
@@ -428,6 +434,7 @@ func etagMatches(header, etag string) bool {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -439,6 +446,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,

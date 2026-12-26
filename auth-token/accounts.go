@@ -171,14 +171,18 @@ func (s *server) listAccountTokens(w http.ResponseWriter, r *http.Request, c cal
 		writeAccountError(w, r, err)
 		return
 	}
-	if err := s.store.refresh(owner{Sub: a.Sub, Name: a.Name}); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+	if err := s.store.refresh(r.Context(), owner{Sub: a.Sub, Name: a.Name}); err != nil {
+		slog.WarnContext(r.Context(), "cannot save a token owner's name", "err", err)
 	}
 	origin, ok := readOrigin(w, r.URL.Query())
 	if !ok {
 		return
 	}
-	all := s.store.list(func(r *record) bool { return r.Owner.Sub == a.Sub })
+	all, err := s.store.list(r.Context(), selection{owner: a.Sub})
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	items := []item{}
 	for _, rec := range all {
 		if origin.match(&rec) {
@@ -298,7 +302,12 @@ const (
 // up now is neither.
 func (s *server) checkAccounts(ctx context.Context, missing map[string]time.Time) {
 	subs := map[string]bool{}
-	for _, rec := range s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && isAccount(r.Owner.Sub) }) {
+	recs, err := s.store.list(ctx, selection{inForce: true, match: func(r *record) bool { return isAccount(r.Owner.Sub) }})
+	if err != nil {
+		slog.WarnContext(ctx, "cannot check the service accounts with tokens", "err", err)
+		return
+	}
+	for _, rec := range recs {
 		subs[rec.Owner.Sub] = true
 	}
 	for sub := range missing {
@@ -323,7 +332,7 @@ func (s *server) checkAccounts(ctx context.Context, missing map[string]time.Time
 		if now.Sub(missing[sub]) < accountGrace {
 			continue
 		}
-		gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == sub }, endRemoved, "")
+		gone, err := s.store.endTokens(ctx, selection{owner: sub}, endRemoved, "")
 		if err != nil {
 			slog.Error("cannot save tokens", "err", err)
 			continue

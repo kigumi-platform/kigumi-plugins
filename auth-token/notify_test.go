@@ -147,12 +147,8 @@ func TestNotifyExpiring(t *testing.T) {
 	if n := g.sent(); len(n) != 1 || n[0]["dedupeKey"] != "expiring-"+id || !strings.HasSuffix(n[0]["title"].(string), "expires within a day") {
 		t.Errorf("1-day warning: %v", n)
 	}
-	// It survives a restart: told once per warning day.
-	st, err := openStore(g.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r, ok := st.byID[id]; !ok || r.Warned != 1 {
+	// A restart or another replica knows: told once per warning day.
+	if r, err := newStore(g.s.db).get(ctx, id); err != nil || r.Warned != 1 {
 		t.Errorf("warned not kept: %+v", r)
 	}
 }
@@ -173,7 +169,7 @@ func TestNotifyWithoutProvider(t *testing.T) {
 	g.core.noNotify = true
 	_, id := g.create(alice, `{"expiresInDays":3}`)
 	g.s.warnExpiring(context.Background())
-	if r, _ := g.s.store.get(id); r.Warned != 7 {
+	if r, _ := g.s.store.get(t.Context(), id); r.Warned != 7 {
 		t.Errorf("not marked without a provider: %d", r.Warned)
 	}
 	if n := g.sent(); len(n) != 0 {

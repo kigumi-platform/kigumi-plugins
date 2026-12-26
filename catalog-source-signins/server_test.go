@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const testToken = "test-token"
@@ -27,14 +30,21 @@ func (c *clock) now() time.Time { return c.t }
 
 var t0 = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 
-func newTestServer(t *testing.T, dir string) (*server, *clock) {
+// testDB opens the plugin's store in dir, until the test ends.
+func testDB(t testing.TB, dir string) *store.DB {
 	t.Helper()
-	c := &clock{t0}
-	s, err := newServer(testToken, dir, c.now)
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, c
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func newTestServer(t *testing.T, dir string) (*server, *clock) {
+	t.Helper()
+	c := &clock{t0}
+	return newServer(testToken, testDB(t, dir), c.now), c
 }
 
 func call(s http.Handler, method, path, body string, hdr ...string) *httptest.ResponseRecorder {
@@ -191,14 +201,12 @@ func TestExpiryAndRestart(t *testing.T) {
 	tell(t, s, signinBody("auth-basic", "carol", t0.Add(-24*time.Hour), ""))
 	tell(t, s, signinBody("auth-basic", "bob", t0.Add(-24*time.Hour), `,"groups":["group:default/ops"]`))
 
-	if fi, err := os.Stat(filepath.Join(dir, storeFileName)); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("%v %v", fi, err)
-	}
-	s2, _ := newTestServer(t, dir)
-	if err := s2.applyConfig([]byte(`{"expireAfter":"48h"}`)); err != nil {
+	s.db.Close()
+	s, c = newTestServer(t, dir)
+	if err := s.applyConfig([]byte(`{"expireAfter":"48h"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if d := docs(t, s2); len(d) != 3 {
+	if d := docs(t, s); len(d) != 3 {
 		t.Fatalf("after restart: %s", asJSON(d))
 	}
 
@@ -230,19 +238,44 @@ func TestProviders(t *testing.T) {
 	}
 }
 
-// A corrupt file is set aside and the plugin starts empty.
-func TestCorruptStore(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, storeFileName), []byte("{nope"), 0o600); err != nil {
+// While the store is away the source is unavailable, not empty: the catalog
+// would drop everyone who signed in.
+func TestStoreDown(t *testing.T) {
+	db, err := store.Open(t.Context(), store.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
 		t.Fatal(err)
 	}
-	s, _ := newTestServer(t, dir)
-	if d := docs(t, s); len(d) != 0 {
-		t.Errorf("%s", asJSON(d))
+	defer db.Close()
+	s := newServer(testToken, db, func() time.Time { return t0 })
+	if rec := call(s, "GET", documentsPath, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("documents: %d %s", rec.Code, rec.Body)
 	}
-	if _, err := os.Stat(filepath.Join(dir, storeFileName+".corrupt")); err != nil {
-		t.Error(err)
+	if rec := call(s, "POST", signinsPath, signinBody("auth-oidc", "carol", t0, ""), "X-Kigumi-Caller", "kigumi", "Content-Type", "application/json"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("sign-in: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// Two replicas serve the same list, whichever core told.
+func TestReplicas(t *testing.T) {
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		now := func() time.Time { return t0 }
+		one := newServer(testToken, e.Open(t), now)
+		two := one
+		if e.Engine == store.Postgres {
+			two = newServer(testToken, e.Open(t), now)
+		}
+		for i, name := range []string{"a", "b", "c"} {
+			tell(t, []*server{one, two}[i%2], signinBody("auth-oidc", name, t0, ""))
+			if a, b := docs(t, one), docs(t, two); len(a) != i+1 || len(b) != i+1 {
+				t.Errorf("after %s: %s and %s", name, asJSON(a), asJSON(b))
+			}
+		}
+		// Told late, an older sign-in changes nothing.
+		tell(t, two, signinBody("auth-oidc", "a", t0.Add(-time.Minute), `,"name":"Old"`))
+		if d := docs(t, one); get(d["users/a"], "spec", "profile") != nil {
+			t.Errorf("%s", asJSON(d["users/a"]))
+		}
+	})
 }
 
 func TestConfig(t *testing.T) {

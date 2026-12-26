@@ -150,7 +150,7 @@ func newRunsWorld(t *testing.T, engines ...string) *runsWorld {
 		}
 	}))
 	t.Cleanup(core.Close)
-	rw.s = newServer(testToken)
+	rw.s = newServer(testToken, testDB(t, t.TempDir()))
 	rw.s.core = core.URL
 	if err := rw.s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)

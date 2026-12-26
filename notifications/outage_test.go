@@ -19,10 +19,7 @@ func TestOutages(t *testing.T) {
 	g.core.perms = map[string]bool{}
 	g.core.channels = []fakeChannel{{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"default/ops"}}}
 	faults, url := coretest.Break(t, contracts, g.core.srv.URL)
-	s, err := newServer(defaultPluginName, testToken, t.TempDir(), url, "https://kigumi.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), url, "https://kigumi.example.com")
 	s.now = func() time.Time { return g.now }
 	s.started = g.now
 	g.s = s

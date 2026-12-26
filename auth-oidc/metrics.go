@@ -6,7 +6,7 @@ import "kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 // way out of handleCallback; a session follows success only, which core
 // counts in kigumi_auth_signins_total.
 var callbackResults = []string{"success", "state_invalid", "denied", "idp_error", "idp_unreachable", "exchange_failed",
-	"token_invalid", "not_admitted", "reauth_refused", "no_username", "subject_conflict", "login_expired", "core_unavailable", "internal"}
+	"token_invalid", "not_admitted", "reauth_refused", "no_username", "subject_conflict", "login_expired", "core_unavailable", "store_unavailable", "internal"}
 
 // refreshResults name refreshUser's results in its metric.
 var refreshResults = map[refreshResult]string{refreshed: "refreshed", gone: "gone", refreshFailed: "error", noGrant: "no_grant"}

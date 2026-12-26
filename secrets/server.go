@@ -27,6 +27,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -66,15 +67,16 @@ type server struct {
 	index    *catalog.Cache[*index]
 	last     atomic.Pointer[index] // the last one read, for what a change concerns
 	backends *backends
+	db       *records.DB
 	seen     *seen
 	cfg      atomic.Pointer[config]
 	now      func() time.Time
 	watched  watched
 }
 
-func newServer(token, coreURL string, sn *seen) *server {
+func newServer(token, coreURL string, db *records.DB) *server {
 	client := &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)}
-	s := &server{name: defaultPluginName, core: coreURL, token: token, sum: sha256.Sum256([]byte(token)), http: client, metrics: newMetrics(), seen: sn, now: time.Now,
+	s := &server{name: defaultPluginName, core: coreURL, token: token, sum: sha256.Sum256([]byte(token)), http: client, metrics: newMetrics(), db: db, seen: &seen{db}, now: time.Now,
 		catalog: &catalog.Client{Core: coreURL, Token: token, HTTP: client},
 		authz:   &authz.Client{Core: coreURL, Token: token, HTTP: client},
 		audit:   audit.New(coreURL, token), events: events.NewPublisher(coreURL, token), status: catalog.NewStatusReporter(coreURL, token)}
@@ -88,7 +90,6 @@ func newServer(token, coreURL string, sn *seen) *server {
 		return x, complete, err
 	}}
 	s.backends = &backends{calls: s.calls, now: now, metrics: s.metrics, health: map[string]*healthSeen{}, known: map[string]known{}}
-	s.watched.init(s)
 	// Only its config gates traffic: the catalog and the backends are
 	// answered for by each request.
 	s.health.ReadyWhen(health.Configured)
@@ -200,6 +201,7 @@ func (s *server) applyConfig(raw []byte) error {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.cfg.Load() != nil)
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -220,6 +222,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,

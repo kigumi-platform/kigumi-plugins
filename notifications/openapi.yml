@@ -420,7 +420,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, examples: [unauthenticated, bad_request, cross_origin, unavailable] }
+            code: { type: string, examples: [unauthenticated, bad_request, cross_origin, unavailable, store_unavailable] }
             message: { type: string }
     Notification:
       type: object

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 	"net/http"
 	"net/url"
@@ -280,7 +281,9 @@ type server struct {
 	// pickers checks picker fields' values through core; Core is set
 	// with core.
 	pickers picker.Client
-	// watcher tells of finished runs; nil without a data directory.
+	db      *store.DB
+	// watcher tells of finished runs, on the replica that follows Dagu
+	// (tend.go).
 	watcher *watcher
 	// workflows are the catalog's Workflows this plugin runs, for the
 	// watcher.
@@ -312,8 +315,8 @@ type server struct {
 	suspended map[string]bool
 }
 
-func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout, Transport: logs.Transport(nil)}, started: time.Now(), now: time.Now,
+func newServer(token string, db *store.DB) *server {
+	s := &server{db: db, name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout, Transport: logs.Transport(nil)}, started: time.Now(), now: time.Now,
 		live: newLive(), statusKick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1), suspended: map[string]bool{}}
 	s.health.ReadyWhen(health.Configured) // serves with Dagu away, saying so
 	s.health.SetConfigured(false)         // first in the list, as in every plugin
@@ -402,6 +405,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.cfg.Load() != nil)
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -466,6 +470,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,

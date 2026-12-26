@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,13 +23,12 @@ import (
 
 // The runs repository triggers started, the runs waiting for one of them
 // to end (concurrency: queue) and the pull requests from forks waiting for
-// approval are kept in the data directory, so a restart forgets none. The
+// approval are kept in the database, so a restart forgets none. The
 // evaluator looks at the runs it started every sweepEvery, and when an
 // engine tells of a run's change: a run that ended lets the newest waiting
 // run of its key start, and has its commit status reported.
 
 const (
-	stateFile  = "trigger-state.json"
 	sweepEvery = 30 * time.Second
 	// maxActive bounds the runs followed; past it, the oldest is let go.
 	maxActive = 2000
@@ -95,64 +92,159 @@ type heldRun struct {
 	Run queuedRun `json:"run"`
 }
 
-// triggerState is what the data directory keeps of runs.
+// triggerState is what the replica that runs the triggers knows, in memory
+// and in the database (loadState, saveState).
 type triggerState struct {
-	Active []activeRun            `json:"active"`
-	Queued map[string][]queuedRun `json:"queued"` // by key: one change's runs
+	Active []activeRun
+	Queued map[string][]queuedRun // by key: one change's runs
 	// Starting are those of Queued being started: they go once that is
 	// decided, so a plugin that stops in between starts them again. The
 	// run's id is the same, so it starts once.
-	Starting  []heldRun  `json:"starting,omitempty"`
-	Approvals []approval `json:"approvals"`
+	Starting []heldRun
 	// Waiting are the events triggers have yet to decide about, by
 	// workflow#trigger (retry.go).
-	Waiting map[string][]waitingEvent `json:"waiting,omitempty"`
+	Waiting map[string][]waitingEvent
 	// Chained are the followed runs that started, or decided not to
 	// start, a workflowRun trigger's run, by workflow#trigger#run; kept a
 	// week so an event heard twice starts nothing twice.
-	Chained map[string]time.Time `json:"chained,omitempty"`
+	Chained map[string]time.Time
 	// ChainSince is, by workflow#trigger, the end of the newest followed
 	// run looked at, for catching up on runs that ended while the plugin
 	// was away.
-	ChainSince map[string]time.Time `json:"chainSince,omitempty"`
+	ChainSince map[string]time.Time
 }
 
-func (e *evaluator) loadState() error {
-	b, err := os.ReadFile(filepath.Join(e.dir, stateFile))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+// How each part of the state is named in the table.
+const (
+	keptFeed     = "feed:"
+	keptActive   = "active:"
+	keptQueued   = "queued:"
+	keptStarting = "starting:"
+	keptWaiting  = "waiting:"
+	keptChained  = "chained:"
+	keptChain    = "chain:"
+)
+
+// keptPosition is how far a feed was read, and since when its events count.
+type keptPosition struct {
+	Cursor string    `json:"cursor"`
+	Since  time.Time `json:"since"`
+}
+
+// loadState reads what the replica that ran the triggers before kept.
+func (e *evaluator) loadState(ctx context.Context) error {
+	all, err := e.kept.Load(ctx)
+	if err != nil {
 		return err
-	default:
-		if err := json.Unmarshal(b, &e.state); err != nil {
-			return fmt.Errorf("%s: %w", stateFile, err)
+	}
+	st := triggerState{Queued: map[string][]queuedRun{}, Waiting: map[string][]waitingEvent{}, Chained: map[string]time.Time{}, ChainSince: map[string]time.Time{}}
+	feeds := map[string]keptPosition{}
+	var queued, starting []heldRun
+	for k, v := range all {
+		part, name, _ := strings.Cut(k, ":")
+		var err error
+		switch part + ":" {
+		case keptFeed:
+			var p keptPosition
+			err = json.Unmarshal([]byte(v), &p)
+			feeds[name] = p
+		case keptActive:
+			var a activeRun
+			err = json.Unmarshal([]byte(v), &a)
+			st.Active = append(st.Active, a)
+		case keptQueued, keptStarting:
+			var h heldRun
+			err = json.Unmarshal([]byte(v), &h)
+			if part+":" == keptQueued {
+				queued = append(queued, h)
+			} else {
+				starting = append(starting, h)
+			}
+		case keptWaiting:
+			var x waitingEvent
+			err = json.Unmarshal([]byte(v), &x)
+			key := triggerKey(x.Workflow, x.Trigger)
+			st.Waiting[key] = append(st.Waiting[key], x)
+		case keptChained, keptChain:
+			var t time.Time
+			t, err = time.Parse(time.RFC3339Nano, v)
+			if part+":" == keptChained {
+				st.Chained[name] = t
+			} else {
+				st.ChainSince[name] = t
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("the triggers' state, %s: %w", k, err)
 		}
 	}
-	if e.state.Queued == nil {
-		e.state.Queued = map[string][]queuedRun{}
+	slices.SortStableFunc(st.Active, func(a, b activeRun) int { return a.Started.Compare(b.Started) })
+	for _, xs := range st.Waiting {
+		slices.SortFunc(xs, func(a, b waitingEvent) int { return cmp.Compare(a.Seq, b.Seq) })
 	}
-	for _, h := range e.state.Starting {
+	byQueued := func(a, b heldRun) int { return a.Run.Queued.Compare(b.Run.Queued) }
+	slices.SortStableFunc(queued, byQueued)
+	slices.SortStableFunc(starting, byQueued)
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.state, e.rates, e.problems = st, nil, map[string]map[string]string{}
+	for _, h := range queued {
+		e.enqueue(h.Key, h.Run)
+	}
+	for _, h := range starting {
 		h.Run.NotBefore = time.Unix(0, 0) // due
 		e.enqueue(h.Key, h.Run)
 	}
-	e.state.Starting = nil
-	if e.state.Waiting == nil {
-		e.state.Waiting = map[string][]waitingEvent{}
+	for _, f := range e.feeds() {
+		p, ok := feeds[f.name]
+		if !ok {
+			p.Since = e.s.now().Truncate(time.Second) // as coarse as event times may be
+		}
+		f.cursor, f.since = p.Cursor, p.Since
 	}
-	if e.state.Chained == nil {
-		e.state.Chained = map[string]time.Time{}
-	}
-	if e.state.ChainSince == nil {
-		e.state.ChainSince = map[string]time.Time{}
-	}
+	e.saveState()
 	return nil
 }
 
-// saveState writes the state; e.mu is held.
+// saveState keeps the state, how far the feeds were read with it: both or
+// neither, so no event is passed over that still waits. What can't be
+// written now is with the next save; e.mu is held.
 func (e *evaluator) saveState() {
-	b, _ := json.Marshal(e.state)
-	if err := writeFileAtomic(filepath.Join(e.dir, stateFile), b); err != nil {
-		slog.Warn("cannot keep the repository triggers' runs", "err", err)
+	all := map[string]string{}
+	put := func(k string, v any) {
+		b, _ := json.Marshal(v)
+		all[k] = string(b)
+	}
+	for _, f := range e.feeds() {
+		put(keptFeed+f.name, keptPosition{Cursor: f.cursor, Since: f.since.UTC()})
+	}
+	for _, a := range e.state.Active {
+		put(keptActive+a.Engine+"/"+a.ID, a)
+	}
+	for key, qs := range e.state.Queued {
+		for _, q := range qs {
+			put(keptQueued+key+"#"+q.Decision.Run, heldRun{key, q})
+		}
+	}
+	for _, h := range e.state.Starting {
+		put(keptStarting+h.Key+"#"+h.Run.Decision.Run, h)
+	}
+	for key, xs := range e.state.Waiting {
+		for _, x := range xs {
+			put(keptWaiting+key+"#"+strconv.FormatInt(x.Seq, 10), x)
+		}
+	}
+	for k, t := range e.state.Chained {
+		all[keptChained+k] = t.UTC().Format(time.RFC3339Nano)
+	}
+	for k, t := range e.state.ChainSince {
+		all[keptChain+k] = t.UTC().Format(time.RFC3339Nano)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	if err := e.kept.Save(ctx, all); err != nil {
+		slog.Warn("cannot keep the triggers' state; trying again with the next change", "err", err)
 	}
 }
 

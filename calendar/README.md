@@ -107,7 +107,7 @@ This plugin provides `calendar-source.v1` too, with the catalog's schedules, so 
 
 The page uses the API at `/api/calendar` ([openapi.yml](openapi.yml)): `GET events`, and `GET` or `PUT prefs` for your choice of layers.
 
-Choices are kept in `prefs.json` in the data directory. Run one replica, as this file isn't shared.
+Choices are kept in the plugin's [database](../../kigumi/docs/configuration/database.md). While it's down, the calendar shows an error to signed-in people, so that nobody's choices are lost.
 
 Scripts under `/assets/` are served without signing in, because the catalog shows the tab in a sandboxed frame. They hold no data.
 

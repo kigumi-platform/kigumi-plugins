@@ -238,7 +238,7 @@ func TestServiceAccountRemoved(t *testing.T) {
 	tok, id := g.create(alice, `{"account":"`+botSub+`"}`)
 	set := func(f func()) { g.core.mu.Lock(); f(); g.core.mu.Unlock() }
 	ended := func() string {
-		rec, _ := g.s.store.get(id)
+		rec, _ := g.s.store.get(t.Context(), id)
 		e, _ := rec.end(g.now, 0)
 		return e.Reason
 	}

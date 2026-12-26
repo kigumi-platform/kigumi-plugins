@@ -5,159 +5,224 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	grantsFileName   = "grants.json"
-	grantKeyFileName = "grants.key"
-	offlineAccess    = "offline_access"
+	defaultKeyFile = "grants.key" // in the data directory, when keyFile is unset
+	offlineAccess  = "offline_access"
+
+	// redeemFor bounds redeeming a refresh token, and claimFor how long the
+	// claim on it holds when the replica that has it stops: longer, so it
+	// is never redeemed twice at once.
+	redeemFor = 45 * time.Second
+	claimFor  = time.Minute
+	claimPoll = 50 * time.Millisecond
 )
 
 // grant is what the plugin keeps of a user's latest sign-in to tell core
-// who they are now: the provider's subject and a refresh token, sealed with
-// the key in grants.key so a copy of grants.json alone (as in a backup)
-// gives no one the tokens.
+// who they are now: the provider's subject and what it said of them, beside
+// a refresh token sealed with a key that is not in the database, so a copy
+// of the database alone (as in a backup) gives no one the tokens.
 type grant struct {
-	Subject string `json:"sub"` // the provider's sub
-	Sealed  []byte `json:"rt"`  // the refresh token, AES-256-GCM: nonce || ciphertext
-	Name    string `json:"name,omitempty"`
-	Email   string `json:"email,omitempty"`
+	Subject string    `json:"-"` // the provider's sub
+	Updated time.Time `json:"-"`
+	Name    string    `json:"name,omitempty"`
+	Email   string    `json:"email,omitempty"`
 	// Timezone is the zoneinfo claim of the latest answer.
 	Timezone string `json:"timezone,omitempty"`
 	// Groups and IdPGroups are the user's groups as of the latest answer,
 	// for a refresh that comes without an ID token.
-	Groups    []string  `json:"groups,omitempty"`
-	IdPGroups []string  `json:"idpGroups,omitempty"`
-	Updated   time.Time `json:"updated"`
+	Groups    []string `json:"groups,omitempty"`
+	IdPGroups []string `json:"idpGroups,omitempty"`
 }
 
-// grantStore keeps one grant per user in <data dir>/grants.json (mode
-// 0600), rewritten on every change.
-type grantStore struct {
-	path string
+// sealKey seals refresh tokens.
+type sealKey struct {
+	id   string // names the key in the database: a hash of it, never the key
 	aead cipher.AEAD
-	now  func() time.Time
-
-	mu sync.Mutex
-	m  map[string]grant // by kigumi user name
 }
 
-// openGrants loads the grants in dir with the key in grants.key, made on
-// first use. A corrupt file is logged and replaced: those users' tokens
-// then rely on core's ownerMaxIdle until they sign in again.
-func openGrants(dir string, now func() time.Time) (*grantStore, error) {
-	key, err := grantKey(filepath.Join(dir, grantKeyFileName))
+func newSealKey(b []byte) sealKey {
+	id := sha256.Sum256(append([]byte("kigumi auth-oidc grant key id\x00"), b...))
+	key := sha256.Sum256(append([]byte("kigumi auth-oidc grant key\x00"), b...))
+	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
+		panic(err) // the key is 32 bytes
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, err
+		panic(err)
 	}
-	st := &grantStore{path: filepath.Join(dir, grantsFileName), aead: aead, now: now, m: map[string]grant{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.m) != nil:
-		slog.Warn("grants file is corrupt; starting with none", "path", st.path)
-		st.m = map[string]grant{}
-	}
-	return st, nil
+	return sealKey{id: hex.EncodeToString(id[:4]), aead: aead}
 }
 
-// grantKey reads the 32-byte key at path, making it on first use.
-func grantKey(path string) ([]byte, error) {
-	key, err := os.ReadFile(path)
+// loadSealKeys answers the current key, then the previous ones: keyFile, or
+// the data directory's own key when it is unset.
+func loadSealKeys(dataDir, keyFile string, previous []string) ([]sealKey, error) {
+	var b []byte
+	var err error
 	switch {
-	case err == nil && len(key) == 32:
-		return key, nil
-	case err == nil:
-		return nil, fmt.Errorf("grant key %s: want 32 bytes", path)
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("grant key: %w", err)
+	case keyFile != "":
+		b, err = records.KeyFile(keyFile)
+	case dataDir != "":
+		b, err = records.EnsureKeyFile(filepath.Join(dataDir, defaultKeyFile))
+	default:
+		err = errors.New("lookup needs it when the plugin has no data directory")
 	}
-	key = make([]byte, 32)
-	rand.Read(key) // never fails; see crypto/rand
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("invalid keyFile: %w", err)
 	}
-	if err := writePrivate(path, key); err != nil {
-		return nil, fmt.Errorf("grant key: %w", err)
+	keys := []sealKey{newSealKey(b)}
+	for _, p := range previous {
+		if b, err = records.KeyFile(p); err != nil {
+			return nil, fmt.Errorf("invalid previousKeyFiles: %w", err)
+		}
+		keys = append(keys, newSealKey(b))
 	}
-	return key, nil
+	return keys, nil
+}
+
+// grantStore keeps one grant per user.
+type grantStore struct {
+	db  *records.DB
+	now func() time.Time
+
+	mu   sync.RWMutex
+	keys []sealKey // the first seals; none without lookup
+}
+
+func (st *grantStore) setKeys(keys []sealKey) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.keys = keys
+}
+
+func (st *grantStore) sealKeys() []sealKey {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.keys
 }
 
 // aad binds a sealed token to its user, so one cannot be moved to another.
 func aad(user string) []byte { return []byte("kigumi auth-oidc grant\x00" + user) }
 
 // put keeps refreshToken as user's grant, with what the provider said of
-// them.
-func (st *grantStore) put(user, subject, refreshToken string, who identity) error {
-	nonce := make([]byte, st.aead.NonceSize())
-	rand.Read(nonce)
-	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: who.Name, Email: who.Email, Timezone: who.Timezone,
-		Groups: who.Groups, IdPGroups: who.IdPGroups, Updated: st.now().UTC()}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.m[user] = g
-	return st.saveLocked()
+// them. With claim it does so only while that claim on the grant holds, and
+// ends it: a grant of a sign-in made in between stays.
+func (st *grantStore) put(ctx context.Context, user, subject, refreshToken string, who identity, claim string) error {
+	keys := st.sealKeys()
+	if len(keys) == 0 {
+		return errors.New("no key to encrypt refresh tokens with")
+	}
+	nonce := make([]byte, keys[0].aead.NonceSize())
+	rand.Read(nonce) // never fails; see crypto/rand
+	sealed := keys[0].aead.Seal(nonce, nonce, []byte(refreshToken), aad(user))
+	rec := toJSON(grant{Name: who.Name, Email: who.Email, Timezone: who.Timezone, Groups: who.Groups, IdPGroups: who.IdPGroups})
+	now := records.Nanos(st.now())
+	var err error
+	if claim == "" {
+		_, err = st.db.Exec(ctx, `INSERT INTO grants (person, subject, key_id, sealed, record, updated, claim, claimed) VALUES (?, ?, ?, ?, ?, ?, '', 0)
+			ON CONFLICT (person) DO UPDATE SET subject = excluded.subject, key_id = excluded.key_id, sealed = excluded.sealed, record = excluded.record, updated = excluded.updated, claim = '', claimed = 0`,
+			user, records.Text(subject), keys[0].id, sealed, rec, now)
+	} else {
+		_, err = st.db.Exec(ctx, `UPDATE grants SET key_id = ?, sealed = ?, record = ?, updated = ?, claim = '', claimed = 0 WHERE person = ? AND claim = ?`,
+			keys[0].id, sealed, rec, now, user, claim)
+	}
+	return err
 }
 
 // get answers user's grant and its refresh token.
-func (st *grantStore) get(user string) (grant, string, bool) {
-	st.mu.Lock()
-	g, ok := st.m[user]
-	st.mu.Unlock()
-	n := st.aead.NonceSize()
-	if !ok || len(g.Sealed) < n {
-		return grant{}, "", false
+func (st *grantStore) get(ctx context.Context, user string) (g grant, refreshToken string, ok bool, err error) {
+	var keyID, rec string
+	var sealed []byte
+	var updated int64
+	err = st.db.Row(ctx, `SELECT subject, key_id, sealed, record, updated FROM grants WHERE person = ?`, []any{user}, &g.Subject, &keyID, &sealed, &rec, &updated)
+	if errors.Is(err, records.ErrNoRows) {
+		return grant{}, "", false, nil
 	}
-	rt, err := st.aead.Open(nil, g.Sealed[:n], g.Sealed[n:], aad(user))
+	if err == nil {
+		err = json.Unmarshal([]byte(rec), &g)
+	}
 	if err != nil {
-		slog.Warn("cannot open a user's refresh token; was grants.key replaced?", "user", user)
-		return grant{}, "", false
+		return grant{}, "", false, err
 	}
-	return g, string(rt), true
+	g.Updated = records.Time(updated)
+	for _, k := range st.sealKeys() {
+		n := k.aead.NonceSize()
+		if k.id != keyID || len(sealed) < n {
+			continue
+		}
+		if rt, err := k.aead.Open(nil, sealed[:n], sealed[n:], aad(user)); err == nil {
+			return g, string(rt), true, nil
+		}
+	}
+	slog.WarnContext(ctx, "cannot open a user's refresh token: it is under a key that is not configured", "user", user, "key", keyID)
+	return grant{}, "", false, nil
 }
 
-// remove drops user's grant.
-func (st *grantStore) remove(user string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if _, ok := st.m[user]; !ok {
-		return
-	}
-	delete(st.m, user)
-	if err := st.saveLocked(); err != nil {
-		slog.Error("cannot save grants", "err", err)
+// claim takes user's grant for this caller to redeem, waiting while another
+// has it, here or in another replica: the provider may rotate a refresh
+// token, and take one that is spent twice for a stolen one. "" is no grant.
+func (st *grantStore) claim(ctx context.Context, user string) (string, error) {
+	mine := randomToken(16)
+	for {
+		now := st.now()
+		n, err := st.db.Exec(ctx, `UPDATE grants SET claim = ?, claimed = ? WHERE person = ? AND (claim = '' OR claimed <= ?)`,
+			mine, records.Nanos(now.Add(claimFor)), user, records.Nanos(now))
+		if err != nil {
+			return "", err
+		}
+		if n > 0 {
+			return mine, nil
+		}
+		var has int
+		if err := st.db.Row(ctx, `SELECT count(*) FROM grants WHERE person = ?`, []any{user}, &has); err != nil || has == 0 {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(claimPoll):
+		}
 	}
 }
 
-func (st *grantStore) saveLocked() error {
-	b, err := json.Marshal(st.m)
-	if err != nil {
-		return err
+// release ends claim on user's grant.
+func (st *grantStore) release(ctx context.Context, user, claim string) {
+	if _, err := st.db.Exec(ctx, `UPDATE grants SET claim = '', claimed = 0 WHERE person = ? AND claim = ?`, user, claim); err != nil {
+		slog.WarnContext(ctx, "cannot give a refresh token back; it is free again in a minute", "user", user, "err", err)
 	}
-	return writePrivate(st.path, b)
+}
+
+// remove drops user's grant while claim on it holds. It answers whether it
+// did: a user who signed in in between has another.
+func (st *grantStore) remove(ctx context.Context, user, claim string) (bool, error) {
+	n, err := st.db.Exec(ctx, `DELETE FROM grants WHERE person = ? AND claim = ?`, user, claim)
+	return n > 0, err
+}
+
+// unreadable counts the grants under a key that is not configured.
+func (st *grantStore) unreadable(ctx context.Context) (n int, err error) {
+	q, args := `SELECT count(*) FROM grants WHERE 1 = 1`, []any{}
+	for _, k := range st.sealKeys() {
+		q, args = q+` AND key_id <> ?`, append(args, k.id)
+	}
+	return n, st.db.Row(ctx, q, args, &n)
 }
 
 // keepGrant keeps the refresh token of a sign-in, for lookups. Without one
@@ -167,7 +232,7 @@ func (s *server) keepGrant(ctx context.Context, user string, si signin, refreshT
 		slog.WarnContext(ctx, "the provider gave no refresh token, so the user can't be looked up later; allow the offline_access scope for this client", "user", user)
 		return
 	}
-	if err := s.grants.put(user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups}); err != nil {
+	if err := s.grants.put(ctx, user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups}, ""); err != nil {
 		slog.ErrorContext(ctx, "cannot save grants", "err", err)
 	}
 }
@@ -207,6 +272,10 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	case gone:
 		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 	case refreshFailed:
+		if errors.Is(err, records.ErrUnavailable) {
+			writeStoreError(w, r, err)
+			return
+		}
 		slog.WarnContext(r.Context(), "cannot ask the provider who a user is", "user", user, "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "provider_unavailable", "message": "the sign-in provider is unavailable right now"}})
 	default:
@@ -232,14 +301,38 @@ const (
 // subject, only a grant of that provider subject counts. With maxAge, a
 // grant updated within it is answered as it is, without asking.
 func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, user, subject string, maxAge time.Duration) (who identity, res refreshResult, err error) {
-	unlock := s.refreshing.lock(user)
-	defer unlock()
-	g, rt, ok := s.grants.get(user)
+	// Asked with no wait first: most checks find what they need.
+	asked := s.now()
+	g, rt, ok, err := s.grants.get(ctx, user)
+	if err != nil {
+		return identity{}, refreshFailed, err
+	}
 	if !ok || subject != "" && g.Subject != subject {
 		return identity{}, noGrant, nil
 	}
-	who = identity{Sub: user, Name: g.Name, Email: g.Email, Timezone: g.Timezone, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
-	if maxAge > 0 && s.now().Sub(g.Updated) < maxAge {
+	fresh := func(g grant) bool { return maxAge > 0 && s.now().Sub(g.Updated) < maxAge }
+	if fresh(g) {
+		return whoIs(user, g), refreshed, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, redeemFor)
+	defer cancel()
+	claim, err := s.grants.claim(ctx, user)
+	if err != nil {
+		return identity{}, refreshFailed, err
+	}
+	if claim == "" {
+		return identity{}, noGrant, nil
+	}
+	defer s.grants.release(context.WithoutCancel(ctx), user, claim)
+	// Another may have redeemed it, or the user signed in, before the claim.
+	if g, rt, ok, err = s.grants.get(ctx, user); err != nil {
+		return identity{}, refreshFailed, err
+	}
+	if !ok || subject != "" && g.Subject != subject {
+		return identity{}, noGrant, nil
+	}
+	who = whoIs(user, g)
+	if fresh(g) || g.Updated.After(asked) {
 		return who, refreshed, nil
 	}
 	// Counted from here: the provider is asked.
@@ -251,9 +344,8 @@ func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, us
 	tr, err := idp.refresh(ctx, m, cfg, rt)
 	switch {
 	case errors.Is(err, errInvalidGrant):
-		s.grants.remove(user)
 		slog.InfoContext(ctx, "the provider no longer vouches for a user", "user", user)
-		return identity{}, gone, nil
+		return s.drop(ctx, user, claim)
 	case err != nil:
 		return identity{}, refreshFailed, err
 	}
@@ -265,15 +357,13 @@ func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, us
 		if ok, rule := cfg.admit(claims); !ok {
 			// The provider still vouches for the account, but it may no
 			// longer sign in here.
-			s.grants.remove(user)
 			slog.InfoContext(ctx, "a user's account may no longer sign in", "user", user, "rule", rule)
-			return identity{}, gone, nil
+			return s.drop(ctx, user, claim)
 		}
 		if cfg.username(claims) != user {
 			// The account now signs in as another kigumi user.
-			s.grants.remove(user)
 			slog.InfoContext(ctx, "a user's account at the provider has another user name now", "user", user)
-			return identity{}, gone, nil
+			return s.drop(ctx, user, claim)
 		}
 		who.Name, who.Email, who.Timezone = clean(claims.str("name")), clean(claims.str("email")), zoneinfo(claims)
 		if cfg.GroupsClaim != "" && claims.all[cfg.GroupsClaim] != nil {
@@ -283,10 +373,41 @@ func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, us
 	if tr.RefreshToken != "" {
 		rt = tr.RefreshToken // the provider rotated it
 	}
-	if err := s.grants.put(user, g.Subject, rt, who); err != nil {
-		slog.ErrorContext(ctx, "cannot save grants", "err", err)
+	if err := s.saveRotated(ctx, user, g.Subject, rt, who, claim); err != nil {
+		slog.ErrorContext(ctx, "cannot save a user's new refresh token; they may have to sign in again", "user", user, "err", err)
 	}
 	return who, refreshed, nil
+}
+
+// drop forgets the grant of a user the provider no longer vouches for.
+func (s *server) drop(ctx context.Context, user, claim string) (identity, refreshResult, error) {
+	had, err := s.grants.remove(ctx, user, claim)
+	if err == nil && !had {
+		err = errors.New("the user signed in while the provider was asked")
+	}
+	if err != nil {
+		return identity{}, refreshFailed, err
+	}
+	return identity{}, gone, nil
+}
+
+// saveRotated keeps the refresh token the provider just gave, the only one
+// that still works, so it tries more than once and outlasts the request.
+func (s *server) saveRotated(ctx context.Context, user, subject, rt string, who identity, claim string) (err error) {
+	ctx = context.WithoutCancel(ctx)
+	for i := range 3 {
+		if i > 0 {
+			time.Sleep(500 * time.Millisecond)
+		}
+		if err = s.grants.put(ctx, user, subject, rt, who, claim); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func whoIs(user string, g grant) identity {
+	return identity{Sub: user, Name: g.Name, Email: g.Email, Timezone: g.Timezone, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
 }
 
 // retryAfterFailure is how long session checks leave a user's provider
@@ -306,7 +427,9 @@ func (s *server) followProvider(ctx context.Context, handle string, si signin) (
 	who, res, err := s.refreshUser(ctx, cfg, idp, si.User, si.Subject, cfg.IdentityRefresh)
 	switch res {
 	case gone:
-		s.signins.remove(handle)
+		if _, _, err := s.signins.remove(ctx, handle); err != nil {
+			slog.WarnContext(ctx, "cannot drop a sign-in that ended", "user", si.User, "err", err)
+		}
 		slog.InfoContext(ctx, "ended a session: the provider no longer vouches for its user", "user", si.User)
 		return signin{}, false
 	case refreshFailed:
@@ -315,7 +438,9 @@ func (s *server) followProvider(ctx context.Context, handle string, si signin) (
 	case refreshed:
 		if si.Name != who.Name || si.Email != who.Email || si.Timezone != who.Timezone || !slices.Equal(si.Groups, who.Groups) || !slices.Equal(si.IdPGroups, who.IdPGroups) {
 			si.Name, si.Email, si.Timezone, si.Groups, si.IdPGroups = who.Name, who.Email, who.Timezone, who.Groups, who.IdPGroups
-			s.signins.update(handle, si)
+			if err := s.signins.update(ctx, handle, si); err != nil {
+				slog.WarnContext(ctx, "cannot save what the provider says of a user now", "user", si.User, "err", err)
+			}
 		}
 	}
 	return si, true
@@ -341,39 +466,4 @@ func (s *server) askLater(user string) {
 		s.retryAt = map[string]time.Time{}
 	}
 	s.retryAt[user] = s.now().Add(retryAfterFailure)
-}
-
-// keyedMutex is a mutex per key; the zero value is ready.
-type keyedMutex struct {
-	mu    sync.Mutex
-	locks map[string]*keyedLock
-}
-
-type keyedLock struct {
-	sync.Mutex
-	users int
-}
-
-// lock locks key and answers the function that unlocks it.
-func (k *keyedMutex) lock(key string) (unlock func()) {
-	k.mu.Lock()
-	if k.locks == nil {
-		k.locks = map[string]*keyedLock{}
-	}
-	l := k.locks[key]
-	if l == nil {
-		l = &keyedLock{}
-		k.locks[key] = l
-	}
-	l.users++
-	k.mu.Unlock()
-	l.Lock()
-	return func() {
-		l.Unlock()
-		k.mu.Lock()
-		if l.users--; l.users == 0 {
-			delete(k.locks, key)
-		}
-		k.mu.Unlock()
-	}
 }

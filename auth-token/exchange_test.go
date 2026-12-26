@@ -145,7 +145,7 @@ func TestExchange(t *testing.T) {
 	if got := g.authenticate("Bearer " + a.Token); got != botSub {
 		t.Errorf("authenticates as %q", got)
 	}
-	rec, _ := g.s.store.get(a.ID)
+	rec, _ := g.s.store.get(t.Context(), a.ID)
 	want := federated{Issuer: "ci", Iss: g.iss.URL, Sub: "repo:acme/payments:ref:refs/heads/main", Rule: "deploy-main",
 		Claims: map[string]string{"repository": "acme/payments", "ref": "refs/heads/main"}}
 	if rec.Federated == nil || fmt.Sprint(*rec.Federated) != fmt.Sprint(want) || rec.Name != "deploy-main" || rec.CreatedBy.Sub != "" {

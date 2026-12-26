@@ -19,18 +19,20 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
-  auth-basic [--listen ADDR] [--data-dir DIR]  run the plugin server
-  auth-basic users <command> [--data-dir DIR]  manage users
-  auth-basic --manifest                        print the manifest as JSON (for kigumi validate)
-  auth-basic --probe                           exit 0 if the plugin serving on its address is ready (container health checks)
-  auth-basic -h                                show this help
+  auth-basic [--listen ADDR] [--data-dir DIR]   run the plugin server
+  auth-basic users <command> [--data-dir DIR]   manage users
+  auth-basic --manifest                         print the manifest as JSON (for kigumi validate)
+  auth-basic --probe                            exit 0 if the plugin serving on its address is ready (container health checks)
+  auth-basic db status|migrate|check            look at or change its database (kigumi db runs it)
+  auth-basic -h                                 show this help
 
 Server environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_DATA_DIR, KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins are handed to).
+--listen), KIGUMI_DATA_DIR (required without a KIGUMI_DATABASE_URL), KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins are handed to).
 
 ` + usersUsage
 
@@ -39,8 +41,11 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return records.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "users" {
-		return runUsers(args[1:], stdin, stdout, stderr)
+		return runUsers(args[1:], getenv, stdin, stdout, stderr)
 	}
 	flags := flag.NewFlagSet("auth-basic", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -85,21 +90,30 @@ func realMain(args []string, getenv func(string) string, stdin io.Reader, stdout
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	kept, err := records.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "auth-basic: %v\n", err)
+		return 2
+	}
+	kept.DataDir = *dataDir
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), kept, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "auth-basic: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, kept records.Options, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
-	if dataDir == "" {
-		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass --data-dir")
+	kept.Migrations = migrations
+	db, err := records.Open(context.Background(), kept)
+	if err != nil {
+		return err
 	}
-	s, err := newServer(token, dataDir)
+	defer db.Close()
+	s, err := newServer(token, db)
 	if err != nil {
 		return err
 	}
@@ -110,7 +124,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; browser sign-in is unavailable")
 	}
-	if s.store.count() == 0 {
+	if n, err := s.store.count(context.Background()); err == nil && n == 0 {
 		slog.Info("no users: run auth-basic users add <name>")
 	}
 	if strings.TrimSpace(rawConfig) != "" {

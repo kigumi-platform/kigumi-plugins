@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -99,7 +98,11 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	box, unread := s.store.list(user)
+	box, unread, err := s.store.list(r.Context(), user)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	items := []item{}
 	loc := s.readerZone(r, user)
 	for _, n := range box[:min(limit, len(box))] {
@@ -107,7 +110,11 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := map[string]any{"unread": unread, "items": items, "page": mountPrefix(r) + "/"}
 	if user != "" {
-		p, _ := s.prefs.get(user)
+		p, err := s.prefs.get(r.Context(), user)
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
 		answer["popups"] = p.popups()
 	}
 	writeJSON(w, http.StatusOK, answer)
@@ -159,10 +166,9 @@ func (s *server) dismiss(w http.ResponseWriter, r *http.Request, user string, id
 		writeJSON(w, http.StatusOK, map[string]int{"unread": 0})
 		return
 	}
-	unread, err := s.store.dismiss(user, ids)
+	unread, err := s.store.dismiss(r.Context(), user, ids)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save the inboxes", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save that now")
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"unread": unread})
@@ -187,10 +193,9 @@ func (s *server) markRead(w http.ResponseWriter, r *http.Request, user string) {
 		writeJSON(w, http.StatusOK, map[string]int{"unread": 0})
 		return
 	}
-	unread, err := s.store.markRead(user, in.IDs, in.All)
+	unread, err := s.store.markRead(r.Context(), user, in.IDs, in.All)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save the inboxes", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save that now")
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"unread": unread})
@@ -209,7 +214,11 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	}
 	switch {
 	case rest == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
-		box, unread := s.store.list(user)
+		box, unread, err := s.store.list(r.Context(), user)
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
 		type listed struct {
 			item
 			TopicTitle string            `json:"topicTitle,omitempty"`

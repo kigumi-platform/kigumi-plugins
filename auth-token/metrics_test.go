@@ -56,7 +56,6 @@ func TestTokenMetrics(t *testing.T) {
 		t.Error("expiring counted as an ending")
 	}
 	g.now = g.now.Add(31 * 24 * 60 * 60 * 1e9) // tok2 expired
-	g.s.store.sweep()
 	has(scrape(), `auth_token_tokens_active{owner="user"} 0`)
 	_ = tok2
 }

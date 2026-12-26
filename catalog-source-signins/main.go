@@ -22,16 +22,18 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
-  catalog-source-signins [--listen ADDR]   run the plugin server
-  catalog-source-signins --manifest        print the manifest as JSON (for kigumi validate)
-  catalog-source-signins --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  catalog-source-signins -h                show this help
+  catalog-source-signins [--listen ADDR]           run the plugin server
+  catalog-source-signins --manifest                print the manifest as JSON (for kigumi validate)
+  catalog-source-signins --probe                   exit 0 if the plugin serving on its address is ready (container health checks)
+  catalog-source-signins db status|migrate|check   look at or change its database (kigumi db runs it)
+  catalog-source-signins -h                        show this help
 
-Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_DATA_DIR (required: who signed
+Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_DATA_DIR (required without a KIGUMI_DATABASE_URL: who signed
 in), KIGUMI_LISTEN (unix:<path>, overrides --listen), KIGUMI_CONFIG (JSON
 config; core also pushes it over HTTP).
 `
@@ -41,6 +43,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("catalog-source-signins", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -83,24 +88,29 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "catalog-source-signins: %v\n", err)
+		return 2
+	}
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG")); err != nil {
 		fmt.Fprintf(stderr, "catalog-source-signins: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
-	if dataDir == "" {
-		return errors.New("KIGUMI_DATA_DIR is required")
-	}
-	s, err := newServer(token, dataDir, time.Now)
+	records.Migrations = migrations
+	db, err := store.Open(context.Background(), records)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(token, db, time.Now)
 	if name != "" {
 		s.name = name
 	}

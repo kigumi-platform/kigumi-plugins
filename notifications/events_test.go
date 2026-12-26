@@ -49,7 +49,7 @@ func TestInboxChangedEvents(t *testing.T) {
 	if got := g.published(2); len(got) != 2 || got[1] != changed {
 		t.Fatalf("read: %q", got)
 	}
-	if err := g.s.store.expire(g.now.Add(time.Hour)); err != nil {
+	if err := g.s.store.expire(t.Context(), g.now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := g.published(3); len(got) != 3 || got[2] != changed {

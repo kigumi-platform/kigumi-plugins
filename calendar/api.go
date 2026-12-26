@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // openapiDoc documents the plugin's own API; the manifest points core at it.
@@ -74,7 +76,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	case rest == "/events":
 		s.handleEvents(w, r, st, v)
 	case method == http.MethodGet:
-		writeJSON(w, http.StatusOK, s.viewerPrefs(v))
+		s.handleGetPrefs(w, r, v)
 	default:
 		s.handlePutPrefs(w, r, v)
 	}
@@ -141,7 +143,12 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, st *settin
 		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be an entity ref in full form, such as group:default/platform")
 		return
 	}
-	choices := s.viewerPrefs(v).Layers
+	mine, err := s.viewerPrefs(r.Context(), v)
+	if err != nil {
+		prefsFailed(w, r, err)
+		return
+	}
+	choices := mine.Layers
 	out := struct {
 		Layers      []shownLayer  `json:"layers"`
 		Events      []event       `json:"events"`
@@ -204,15 +211,31 @@ func colorFor(name string) string {
 }
 
 // viewerPrefs answers v's choices; none for those who keep none.
-func (s *server) viewerPrefs(v viewer) prefs {
+func (s *server) viewerPrefs(ctx context.Context, v viewer) (prefs, error) {
 	if !v.canChoose() {
-		return prefs{Layers: map[string]bool{}}
+		return prefs{Layers: map[string]bool{}}, nil
 	}
-	p := s.prefs.get(v.Sub)
-	if p.Layers == nil {
-		p.Layers = map[string]bool{}
+	return s.prefs.get(ctx, v.Sub)
+}
+
+// handleGetPrefs answers v's choices.
+func (s *server) handleGetPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
+	p, err := s.viewerPrefs(r.Context(), v)
+	if err != nil {
+		prefsFailed(w, r, err)
+		return
 	}
-	return p
+	writeJSON(w, http.StatusOK, p)
+}
+
+// prefsFailed answers a call whose choices could not be read or saved. The
+// defaults in their place would show, and then save, what nobody chose.
+func prefsFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if !errors.Is(err, store.ErrUnavailable) {
+		slog.ErrorContext(r.Context(), "cannot read or save calendar choices", "err", err)
+	}
+	w.Header().Set("Retry-After", "10")
+	writeError(w, http.StatusServiceUnavailable, "store_unavailable", "your calendar choices can't be reached right now; try again shortly")
 }
 
 // handlePutPrefs replaces v's choices.
@@ -247,12 +270,11 @@ func (s *server) handlePutPrefs(w http.ResponseWriter, r *http.Request, v viewer
 			return
 		}
 	}
-	if err := s.prefs.set(v.Sub, p); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save calendar choices", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot save your choices now")
+	if err := s.prefs.set(r.Context(), v.Sub, p); err != nil {
+		prefsFailed(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.viewerPrefs(v))
+	s.handleGetPrefs(w, r, v)
 }
 
 // sameOrigin reports whether a browser sent r from this site's own pages.

@@ -1,80 +1,51 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
-	cookieName  = "kigumi_guest"
-	keyFileName = "guest.key"
-	keyLen      = 32
+	cookieName = "kigumi_guest"
+	keyLen     = 32
 )
 
-// loadOrCreateKey returns the HMAC key kept in dir, generating it (mode 0600)
-// on first start. With no dir the key is random and lasts until the process
-// exits, so guest cookies end with it.
-func loadOrCreateKey(dir string) ([]byte, error) {
-	if dir == "" {
-		key := make([]byte, keyLen)
-		_, err := rand.Read(key)
-		return key, err
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = records.MustLoad(migrationFiles, "migrations")
+
+// newSigner signs with the key db keeps, the same for every replica. With
+// no db the key is random and lasts until the process exits, so guest
+// sessions end with it.
+func newSigner(db *records.DB) *signer {
+	s := &signer{now: time.Now}
+	if db != nil {
+		keys := records.NewKeys(db, "keys")
+		s.key = func(ctx context.Context) ([]byte, error) { return keys.Get(ctx, "session", keyLen) }
+		return s
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, keyFileName)
-	for range 2 {
-		b, err := os.ReadFile(path)
-		if err == nil {
-			if len(b) != keyLen {
-				return nil, fmt.Errorf("%s: expected %d bytes, found %d", keyFileName, keyLen, len(b))
-			}
-			return b, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		key := make([]byte, keyLen)
-		if _, err := rand.Read(key); err != nil {
-			return nil, err
-		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if errors.Is(err, fs.ErrExist) {
-			continue // another process created it first; read theirs
-		}
-		if err != nil {
-			return nil, err
-		}
-		_, werr := f.Write(key)
-		if cerr := f.Close(); werr == nil {
-			werr = cerr
-		}
-		if werr != nil {
-			os.Remove(path)
-			return nil, werr
-		}
-		return key, nil
-	}
-	return nil, fmt.Errorf("could not create %s", keyFileName)
+	key := make([]byte, keyLen)
+	rand.Read(key) // never fails; see crypto/rand
+	s.key = func(context.Context) ([]byte, error) { return key, nil }
+	return s
 }
 
 // signer creates and verifies guest tokens:
 // base64url(payload).base64url(HMAC-SHA256(key, payload)). A token says only
 // "this browser chose to be a guest until exp"; it names nobody.
 type signer struct {
-	key []byte
+	key func(context.Context) ([]byte, error)
 	now func() time.Time
 }
 
@@ -85,21 +56,25 @@ type guestPayload struct {
 
 var b64 = base64.RawURLEncoding
 
-func (s *signer) mac(payload []byte) []byte {
-	h := hmac.New(sha256.New, s.key)
+func mac(key, payload []byte) []byte {
+	h := hmac.New(sha256.New, key)
 	h.Write(payload)
 	return h.Sum(nil)
 }
 
-func (s *signer) sign(ttl time.Duration) string {
+func (s *signer) sign(ctx context.Context, ttl time.Duration) (string, error) {
+	key, err := s.key(ctx)
+	if err != nil {
+		return "", err
+	}
 	now := s.now()
 	payload, _ := json.Marshal(guestPayload{Iat: now.Unix(), Exp: now.Add(ttl).Unix()})
-	return b64.EncodeToString(payload) + "." + b64.EncodeToString(s.mac(payload))
+	return b64.EncodeToString(payload) + "." + b64.EncodeToString(mac(key, payload)), nil
 }
 
 // verify reports whether token is correctly signed, unexpired and, with ttl
 // lowered since it was issued, still within ttl of its issue time.
-func (s *signer) verify(token string, ttl time.Duration) bool {
+func (s *signer) verify(key []byte, token string, ttl time.Duration) bool {
 	p, sig, ok := strings.Cut(token, ".")
 	if !ok || strings.Contains(sig, ".") {
 		return false
@@ -109,7 +84,7 @@ func (s *signer) verify(token string, ttl time.Duration) bool {
 		return false
 	}
 	got, err := b64.DecodeString(sig)
-	if err != nil || !hmac.Equal(got, s.mac(payload)) {
+	if err != nil || !hmac.Equal(got, mac(key, payload)) {
 		return false
 	}
 	var gp guestPayload
@@ -121,14 +96,21 @@ func (s *signer) verify(token string, ttl time.Duration) bool {
 }
 
 // fromCookies reports whether the Cookie request headers hold a valid guest token.
-func (s *signer) fromCookies(headers []string, ttl time.Duration) bool {
+func (s *signer) fromCookies(ctx context.Context, headers []string, ttl time.Duration) (bool, error) {
 	r := http.Request{Header: http.Header{"Cookie": headers}}
 	for _, c := range r.Cookies() {
-		if c.Name == cookieName && s.verify(c.Value, ttl) {
-			return true
+		if c.Name != cookieName {
+			continue
+		}
+		key, err := s.key(ctx)
+		if err != nil {
+			return false, err
+		}
+		if s.verify(key, c.Value, ttl) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func guestCookie(value string, ttl time.Duration, secure bool) *http.Cookie {

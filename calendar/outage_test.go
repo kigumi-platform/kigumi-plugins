@@ -12,10 +12,7 @@ import (
 func TestOutages(t *testing.T) {
 	g := newRig(t, "")
 	faults, url := coretest.Break(t, contracts, g.core.srv.URL)
-	s, err := newServer(defaultPluginName, testToken, t.TempDir(), url)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), url)
 	g.s = s
 	if rec := g.do("PUT", "/_kigumi/config", `{"cacheTTL": "0s"}`, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("config: %d %s", rec.Code, rec.Body)

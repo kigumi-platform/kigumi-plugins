@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,19 +160,38 @@ func newTrigWorld(t *testing.T, triggers string) *trigWorld {
 		readableRepo: true, runStatus: map[string]string{}}
 	core := httptest.NewServer(http.HandlerFunc(tw.serve))
 	t.Cleanup(core.Close)
-	tw.s = newServer(testToken)
+	tw.s = newServer(testToken, testDB(t, t.TempDir()))
 	tw.s.core = core.URL
 	tw.s.authz.Core = core.URL
 	tw.s.audit = audit.New(core.URL, testToken)
 	tw.s.baseURL = "https://kigumi.example"
-	ev, err := newEvaluator(tw.s, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	ev := leading(t, tw.s)
 	ev.retries = []time.Duration{time.Millisecond, time.Millisecond}
 	tw.s.evaluator, tw.ev = ev, ev
-	t.Cleanup(ev.bg.Wait) // before TempDir's removal, which was registered first
+	t.Cleanup(ev.bg.Wait) // before the database closes, which was registered first
 	return tw
+}
+
+// leading is an evaluator of s that has read what is kept, as the replica
+// that runs the triggers.
+func leading(t *testing.T, s *server) *evaluator {
+	t.Helper()
+	ev := newEvaluator(s)
+	if err := ev.loadState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ev.leading.Store(true)
+	return ev
+}
+
+// approvals are those waiting.
+func (tw *trigWorld) approvals() []approval {
+	tw.t.Helper()
+	got, err := tw.ev.approvalsOf(context.Background(), "workflow:default/build")
+	if err != nil {
+		tw.t.Fatal(err)
+	}
+	return got
 }
 
 func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
@@ -402,7 +420,10 @@ func (tw *trigWorld) pushImage(tag, digest string) {
 }
 
 func (tw *trigWorld) decisions() []decision {
-	items, _ := tw.ev.log.list("workflow:default/build", 0, 200)
+	items, _, err := tw.ev.log.list(context.Background(), "workflow:default/build", 0, 1000, nil, "")
+	if err != nil {
+		tw.t.Fatal(err)
+	}
 	slices.Reverse(items)
 	return items
 }
@@ -450,17 +471,13 @@ func TestTriggerStartsRun(t *testing.T) {
 	}
 	// The cursor is kept: a new evaluator goes on from it; read again from
 	// before, the run's id is the same.
-	if got, _ := os.ReadFile(filepath.Join(tw.ev.dir, cursorFile)); string(got) != "5" {
-		t.Errorf("cursor file %q", got)
-	}
 	tw.ev.setCursor(tw.ev.scm, "3")
 	tw.ev.catchUp(ctx)
 	if len(tw.starts) != 2 || tw.starts[1]["id"] != b["id"] {
 		t.Errorf("read again: %v", tw.starts)
 	}
-	again, err := newEvaluator(tw.s, tw.ev.dir)
-	if err != nil || again.scm.cursor != "5" || len(again.log.all) != len(tw.ev.log.all) {
-		t.Errorf("reopened: %q, %d decisions, %v", again.scm.cursor, len(again.log.all), err)
+	if again := leading(t, tw.s); again.scm.cursor != "5" {
+		t.Errorf("reopened: %q", again.scm.cursor)
 	}
 }
 
@@ -612,10 +629,7 @@ func TestTriggerActivity(t *testing.T) {
 	if rec := wd.call("GET", path, "", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("no evaluator: %d", rec.Code)
 	}
-	ev, err := newEvaluator(wd.s, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	ev := newEvaluator(wd.s)
 	wd.s.evaluator = ev
 	for i := range 3 {
 		ev.log.add(decision{Time: time.Now().UTC(), Workflow: "workflow:default/new-service", Trigger: "t", Event: "ev-" + strconv.Itoa(i), Type: "push", Ref: "main", Result: resultSkipped, Reason: reasonBranch})
@@ -643,25 +657,6 @@ func TestTriggerActivity(t *testing.T) {
 	}
 	if rec := wd.call("GET", apiPath+"/default/nope/triggers/activity", "", ""); rec.Code != 404 {
 		t.Errorf("no such workflow: %d", rec.Code)
-	}
-}
-
-// Decisions older than a week are dropped when the log is read again.
-func TestDecisionsKeptAWeek(t *testing.T) {
-	dir := t.TempDir()
-	now := time.Now()
-	l, err := openDecisionLog(dir, func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.add(decision{Time: now.Add(-8 * 24 * time.Hour), Workflow: "w", Event: "old"})
-	l.add(decision{Time: now, Workflow: "w", Event: "new"})
-	l, err = openDecisionLog(dir, func() time.Time { return now })
-	if items, _ := l.list("w", 0, 10); err != nil || len(items) != 1 || items[0].Event != "new" || items[0].Seq != 2 {
-		t.Errorf("%+v %v", items, err)
-	}
-	if fi, err := os.Stat(filepath.Join(dir, decisionsFile)); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("file %v %v", fi, err)
 	}
 }
 
@@ -702,9 +697,8 @@ func TestTriggerQueue(t *testing.T) {
 		t.Errorf("statuses %v", tw.statuses)
 	}
 	// Kept: a new evaluator follows the newest run.
-	again, err := newEvaluator(tw.s, tw.ev.dir)
-	if err != nil || len(again.state.Active) != 1 || again.state.Active[0].Event != "ev-3" || len(again.state.Queued) != 0 {
-		t.Errorf("reopened %+v %v", again.state, err)
+	if again := leading(t, tw.s); len(again.state.Active) != 1 || again.state.Active[0].Event != "ev-3" || len(again.state.Queued) != 0 {
+		t.Errorf("reopened %+v", again.state)
 	}
 }
 
@@ -775,8 +769,8 @@ func TestTriggerForkApproval(t *testing.T) {
 	tw.push(eventPullRequest, fork)
 	tw.push(eventPullRequest, strings.Replace(fork, "abc123", "def456", 1)) // a newer commit
 	tw.ev.catchUp(ctx)
-	if len(tw.starts) != 0 || len(tw.ev.state.Approvals) != 1 || tw.ev.state.Approvals[0].SHA != "def456" {
-		t.Fatalf("%d started, approvals %+v", len(tw.starts), tw.ev.state.Approvals)
+	if len(tw.starts) != 0 || len(tw.approvals()) != 1 || tw.approvals()[0].SHA != "def456" {
+		t.Fatalf("%d started, approvals %+v", len(tw.starts), tw.approvals())
 	}
 	tw.ev.workflows.Load(ctx)
 	base := apiPath + "/default/build/triggers/approvals"
@@ -794,7 +788,7 @@ func TestTriggerForkApproval(t *testing.T) {
 		t.Errorf("not allowed: %d %s", rec.Code, rec.Body)
 	}
 	tw.mayApprove, tw.auditDown = true, true
-	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 503 || len(tw.ev.state.Approvals) != 1 {
+	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 503 || len(tw.approvals()) != 1 {
 		t.Errorf("audit down: %d %s", rec.Code, rec.Body)
 	}
 	tw.auditDown = false
@@ -809,16 +803,11 @@ func TestTriggerForkApproval(t *testing.T) {
 	if rec := tw.call("POST", base+"/"+id, `{"approve": true, "reason": "read it"}`); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		tw.mu.Lock()
-		n := len(tw.starts)
-		tw.mu.Unlock()
-		if n == 1 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	if len(tw.approvals()) != 0 || len(tw.starts) != 0 {
+		t.Errorf("%d waiting, %d started before the replica that runs the triggers looked", len(tw.approvals()), len(tw.starts))
 	}
+	tw.ev.startApproved(ctx)
+	tw.ev.startApproved(ctx) // once
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	if len(tw.starts) != 1 || tw.startedAs[0] != "as-ci" || tw.starts[0]["cause"] != "ev-2" || !slices.Equal(tw.audited, []string{"workflows.fork_pull_request.approve"}) {
@@ -838,26 +827,27 @@ func TestTriggerForkRefusedAndWithdrawn(t *testing.T) {
 	tw.push(eventPullRequest, fork)
 	tw.push(eventPullRequest, ten)
 	tw.ev.catchUp(ctx)
-	id := tw.ev.state.Approvals[0].ID
+	id := tw.approvals()[0].ID
 	if rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+id, `{"approve": false, "reason": "unknown author"}`); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
+	refused := tw.decisions()
 	// A month on, it still waits: nothing expires.
 	now := time.Now()
 	tw.s.now = func() time.Time { return now.Add(30 * 24 * time.Hour) }
 	tw.ev.sweep(ctx)
 	tw.ev.withdrawStale(ctx)
-	if n := len(tw.ev.approvalsOf("workflow:default/build")); n != 1 {
+	if n := len(tw.approvals()); n != 1 {
 		t.Fatalf("%d waiting a month on", n)
 	}
 	tw.push(eventPullRequest, strings.Replace(ten, `"action": "opened"`, `"action": "closed"`, 1))
 	tw.ev.catchUp(ctx)
 	var got []string
-	for _, d := range tw.decisions() {
+	for _, d := range append(refused, tw.decisions()...) {
 		got = append(got, fmt.Sprint(d.PullRequest, " ", d.Reason))
 	}
 	if !slices.Contains(got, "10 Withdrawn") || !slices.Contains(got, "9 ApprovalRefused") || len(tw.starts) != 0 ||
-		len(tw.ev.approvalsOf("workflow:default/build")) != 0 || !slices.Equal(tw.audited, []string{"workflows.fork_pull_request.deny"}) {
+		len(tw.approvals()) != 0 || !slices.Equal(tw.audited, []string{"workflows.fork_pull_request.deny"}) {
 		t.Errorf("decisions %v, %d runs, audited %v", got, len(tw.starts), tw.audited)
 	}
 }
@@ -1060,7 +1050,7 @@ func TestListensSubscribed(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { tw.ev.run(ctx); close(done) }()
-	defer func() { cancel(); <-done }() // before the data directory goes
+	defer func() { cancel(); <-done }() // before the database closes
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		tw.mu.Lock()
@@ -1318,15 +1308,15 @@ func TestApproveCatalogIncomplete(t *testing.T) {
 	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
 	tw.incomplete, tw.mayApprove = true, true
 	a := approval{ID: "0123456789abcdef", Workflow: "workflow:default/build", Trigger: "pr", PullRequest: 9}
-	tw.ev.state.Approvals = []approval{a}
-	rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+a.ID, `{"approve": true}`)
-	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "catalog_unavailable") || len(tw.ev.state.Approvals) != 1 {
-		t.Errorf("%d %s, %d waiting", rec.Code, rec.Body, len(tw.ev.state.Approvals))
+	if _, _, err := tw.ev.addApproval(t.Context(), a); err != nil {
+		t.Fatal(err)
 	}
-	tw.ev.state.Approvals = nil
-	tw.ev.approve(context.Background(), a, "user:default/alice")
-	if len(tw.ev.state.Approvals) != 1 || len(tw.starts) != 0 {
-		t.Errorf("%d waiting, %d started", len(tw.ev.state.Approvals), len(tw.starts))
+	rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+a.ID, `{"approve": true}`)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "catalog_unavailable") || len(tw.approvals()) != 1 {
+		t.Errorf("%d %s, %d waiting", rec.Code, rec.Body, len(tw.approvals()))
+	}
+	if tw.ev.approve(context.Background(), a, "user:default/alice") || len(tw.starts) != 0 {
+		t.Errorf("decided, %d started", len(tw.starts))
 	}
 }
 

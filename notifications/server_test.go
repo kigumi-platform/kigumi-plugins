@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -309,8 +307,8 @@ func TestInboxPopups(t *testing.T) {
 		t.Errorf("a refused choice changed it: %v", got)
 	}
 	// A choice of popups alone is kept; clearing it goes back to urgent.
-	if p, ok := g.s.prefs.get(alice.sub); !ok || p.Popups != "all" {
-		t.Errorf("kept: %+v %v", p, ok)
+	if p, err := g.s.prefs.get(t.Context(), alice.sub); err != nil || p.Popups != "all" {
+		t.Errorf("kept: %+v %v", p, err)
 	}
 	g.put("/api/notifications/preferences", `{}`, alice)
 	if got := popups(alice); got != "urgent" {
@@ -361,31 +359,12 @@ func TestStoreLimits(t *testing.T) {
 	if items, _ := g.inbox(alice); len(items) != 10 {
 		t.Fatalf("kept %d", len(items))
 	}
-	// Kept across restarts, private to the plugin.
-	if st, err := os.Stat(filepath.Join(g.dir, storeFileName)); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("%v %v", err, st)
-	}
-	st, err := openStore(g.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if box, unread := st.list(alice.sub); len(box) != 10 || unread != 10 {
-		t.Errorf("reopened: %d %d", len(box), unread)
-	}
 	// Old ones are forgotten: those sent before the last 5 hours.
-	if err := g.s.store.expire(g.now.Add(-5*time.Hour + time.Minute)); err != nil {
+	if err := g.s.store.expire(t.Context(), g.now.Add(-5*time.Hour+time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ := g.inbox(alice); len(items) != 5 {
 		t.Errorf("after expiry %d", len(items))
-	}
-	// A corrupt file is set aside.
-	os.WriteFile(filepath.Join(g.dir, storeFileName), []byte("{"), 0o600)
-	if st, err := openStore(g.dir); err != nil || len(st.boxes) != 0 {
-		t.Errorf("%v", err)
-	}
-	if _, err := os.Stat(filepath.Join(g.dir, storeFileName+".corrupt")); err != nil {
-		t.Error(err)
 	}
 }
 

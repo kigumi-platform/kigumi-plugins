@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -93,6 +95,7 @@ type server struct {
 	name     string // the configured plugin name
 	dataDir  string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	db       *records.DB
 	store    *store
 	verifier *identity.Verifier
 	authz    *authz.Client
@@ -114,20 +117,18 @@ type server struct {
 	mounted string  // the plugin's mount, once core has said
 }
 
-// newServer opens the token store in dataDir. core is core's local URL,
-// for its identity keys and permission checks.
-func newServer(name, token, dataDir, core string) (*server, error) {
-	st, err := openStore(dataDir)
-	if err != nil {
-		return nil, err
-	}
+// newServer keeps its tokens in db. dataDir, which may be empty, holds the
+// token key unless keyFile names another. core is core's local URL, for its
+// identity keys and permission checks.
+func newServer(name, token string, db *records.DB, dataDir, core string) *server {
 	core = strings.TrimRight(core, "/")
 	client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)}
 	s := &server{
 		name:     name,
 		dataDir:  dataDir,
 		token:    sha256.Sum256([]byte(token)),
-		store:    st,
+		db:       db,
+		store:    newStore(db),
 		verifier: identity.NewVerifier(core, name, client),
 		authz:    &authz.Client{Core: core, Token: token, HTTP: client},
 		audit:    audit.New(core, token, audit.WithHTTP(client)),
@@ -142,6 +143,8 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.health.ReadyWhen(health.Configured, records.StoreReady)
+	s.health.SetSeverity(tokenKeys, health.SeverityWarning)
 	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
@@ -154,7 +157,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", handleValidatedKinds)
 	s.mux.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	s.mux.HandleFunc("/", s.serveUI)
-	return s, nil
+	return s
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -358,6 +361,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.config() != nil)
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -380,6 +384,7 @@ func (s *server) cliPermission() string { return s.name + ".cli-tokens.create" }
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -540,14 +545,20 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !wellFormed(tok) {
 			continue
 		}
-		rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent))
-		if !ok {
-			if _, known := s.store.find(tok); known {
-				result = authEnded
-			} else if result == authNone {
+		rec, err := s.store.use(r.Context(), tok, cleanClient(req.Client.IP, req.Client.UserAgent))
+		switch {
+		case errors.Is(err, errEnded):
+			result = authEnded
+			continue
+		case errors.Is(err, errNotFound):
+			if result == authNone {
 				result = authUnknown
 			}
 			continue
+		case err != nil:
+			result = authFailed
+			writeStoreError(w, r, err)
+			return
 		}
 		result = authSuccess
 		// A person's token acts as them as core knows them now; a service
@@ -577,10 +588,37 @@ func cleanClient(ip, ua string) client {
 	return client{IP: addr.Unmap().String(), UserAgent: ua}
 }
 
-// run writes last use down, ends unused tokens and deletes those that
-// ended long ago every interval until ctx ends, then sweeps a final time;
-// every accountCheckEvery it ends removed service accounts' tokens.
-func (s *server) run(ctx context.Context, interval time.Duration, logf func(error)) {
+// run writes last use down every interval until ctx ends, then a final time.
+// One replica also tends the tokens.
+func (s *server) run(ctx context.Context, interval time.Duration) {
+	var tending sync.WaitGroup
+	tending.Go(func() { s.db.Lead(ctx, "tend", func(ctx context.Context) { s.tend(ctx, interval) }) })
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	flush := func(ctx context.Context) {
+		if err := s.store.flush(ctx); err != nil {
+			slog.WarnContext(ctx, "cannot save when tokens were last used", "err", err)
+		}
+	}
+	for {
+		s.checkKeys(ctx)
+		select {
+		case <-ctx.Done():
+			tending.Wait()
+			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			flush(last)
+			return
+		case <-t.C:
+			flush(ctx)
+		}
+	}
+}
+
+// tend ends unused tokens and deletes those that ended long ago every
+// interval, ends removed service accounts' tokens every accountCheckEvery
+// and tells owners of tokens that stop soon.
+func (s *server) tend(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	accounts := time.NewTicker(accountCheckEvery)
@@ -589,29 +627,45 @@ func (s *server) run(ctx context.Context, interval time.Duration, logf func(erro
 	expiry := time.NewTicker(firstExpiryCheck)
 	defer expiry.Stop()
 	missing := map[string]time.Time{}
-	sweep := func() {
-		unused, err := s.store.sweep()
-		for _, rec := range unused {
-			slog.Info("API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endUnused, "lastUsed", rec.LastUsed)
-		}
-		s.reportEnded(nil, unused, endUnused, "")
-		if err != nil {
-			logf(err)
-		}
-	}
 	for {
 		select {
 		case <-ctx.Done():
-			sweep()
 			return
 		case <-t.C:
-			sweep()
+			unused, err := s.store.sweep(ctx)
+			if err != nil {
+				slog.WarnContext(ctx, "cannot end unused tokens; trying again in a minute", "err", err)
+			}
+			for _, rec := range unused {
+				slog.InfoContext(ctx, "API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endUnused, "lastUsed", rec.LastUsed)
+			}
+			s.reportEnded(nil, unused, endUnused, "")
 		case <-accounts.C:
 			s.checkAccounts(ctx, missing)
 		case <-expiry.C:
 			expiry.Reset(expiryCheckEvery)
 			s.warnExpiring(ctx)
 		}
+	}
+}
+
+// tokenKeys is the condition of tokens under a key this copy of the plugin
+// does not have.
+const tokenKeys = "TokenKeys"
+
+// checkKeys says in the plugin's health when tokens in force are under a
+// key that is not configured, as when replicas have different keys.
+func (s *server) checkKeys(ctx context.Context) {
+	if s.config() == nil {
+		return
+	}
+	n, err := s.store.lost(ctx)
+	switch {
+	case err != nil: // StoreReady says so
+	case n == 0:
+		s.health.Set(tokenKeys, true, "KeysPresent", "")
+	default:
+		s.health.Set(tokenKeys, false, "KeyMissing", strconv.Itoa(n)+" API tokens were made with a key that is not configured, so they don't work. Give every replica the same keyFile, and keep the key before it in previousKeyFiles.")
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -288,20 +290,25 @@ type rig struct {
 	s    *server
 	core *fakeCore
 	key  ed25519.PrivateKey
-	dir  string
 	now  time.Time
+}
+
+func testDB(t testing.TB, dir string) *records.DB {
+	t.Helper()
+	db, err := records.Open(context.Background(), records.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	core := newFakeCore(t, pub)
-	dir := t.TempDir()
-	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL, "https://kigumi.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), core.srv.URL, "https://kigumi.example.com")
+	g := &rig{t: t, s: s, core: core, key: key, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	s.now = func() time.Time { return g.now }
 	s.started = g.now
 	return g

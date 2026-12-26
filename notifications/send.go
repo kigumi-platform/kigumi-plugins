@@ -197,8 +197,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	n := sent{note: note{Plugin: sender, Topic: in.Topic, Title: in.Title, Body: in.Body, Link: in.Link, Severity: in.Severity, Key: in.DedupeKey,
 		Labels: in.Labels, Timestamps: in.Timestamps, At: s.now().UTC()}, ID: newID(), Topic: t, Groups: groups, Required: t.Required}
 	if _, err := s.route(r.Context(), to, n, cfg); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save the notification", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the notification")
+		writeStoreError(w, r, err)
 		return
 	}
 	slog.InfoContext(r.Context(), "notification sent", "audit", true, "plugin", sender, "topic", in.Topic, "to", in.To, "recipients", len(to), "dedupeKey", in.DedupeKey)

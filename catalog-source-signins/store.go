@@ -1,25 +1,26 @@
 package main
 
 import (
+	"context"
+	"embed"
 	"encoding/json"
 	"errors"
-	"io/fs"
-	"log/slog"
-	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // What the plugin knows is what core told it: for each user, what each auth
-// plugin said when the user last signed in through it. The file is a cache
-// the next sign-ins refill, so losing it hides users until they sign in
-// again and nothing worse.
+// plugin said when the user last signed in through it. The next sign-ins
+// refill it, so losing it hides users until they sign in again and nothing
+// worse.
 
-const storeFileName = "signins.json"
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = store.MustLoad(migrationFiles, "migrations")
 
 // refreshEvery is how stale a sign-in's time may get before an unchanged
 // sign-in is noted again: session checks come every few seconds, and
@@ -36,62 +37,48 @@ type seen struct {
 	At         time.Time `json:"at"`
 }
 
-// store keeps the users who signed in in <data dir>/signins.json (mode
-// 0600), rewritten on every change. version counts the changes.
-type store struct {
-	path string
+// signins are the users who signed in, in the plugin's store.
+type signins struct{ db *store.DB }
 
-	mu      sync.Mutex
-	users   map[string]map[string]seen // user name -> auth plugin -> what it said
-	version uint64
-}
-
-// openStore loads dir's file. One that cannot be parsed is set aside, not
-// fatal: the users come back as they sign in.
-func openStore(dir string) (*store, error) {
-	st := &store{path: filepath.Join(dir, storeFileName), users: map[string]map[string]seen{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.users) != nil:
-		bad := st.path + ".corrupt"
-		if err := os.Rename(st.path, bad); err != nil {
-			return nil, err
-		}
-		st.users = map[string]map[string]seen{}
-		slog.Warn("the list of users who signed in was corrupt; starting empty", "moved to", bad)
-	}
-	return st, nil
-}
+const nextVersion = `UPDATE signins_version SET version = version + 1`
 
 // note records that plugin said s of user, and answers whether anything
 // changed. What is older than what the plugin said last is ignored, and an
 // unchanged sign-in is noted again only once its time is refreshEvery old.
-func (st *store) note(user, plugin string, s seen) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	byPlugin := st.users[user]
-	old, had := byPlugin[plugin]
-	if had && (!s.At.After(old.At) || sameSeen(old, s) && s.At.Sub(old.At) < refreshEvery) {
-		return false, nil
-	}
-	if byPlugin == nil {
-		byPlugin = map[string]seen{}
-		st.users[user] = byPlugin
-	}
-	byPlugin[plugin] = s
-	if err := st.saveLocked(); err != nil {
-		if had {
-			byPlugin[plugin] = old
-		} else if delete(byPlugin, plugin); len(byPlugin) == 0 {
-			delete(st.users, user)
+func (st *signins) note(ctx context.Context, user, plugin string, s seen) (changed bool, err error) {
+	err = st.db.Tx(ctx, func(tx *store.Tx) error {
+		changed = false
+		var said string
+		err := tx.Row(`SELECT said FROM signins WHERE person = ? AND plugin = ?`, []any{user, plugin}, &said)
+		switch {
+		case errors.Is(err, store.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			var old seen
+			if err := json.Unmarshal([]byte(said), &old); err != nil {
+				return err
+			}
+			if !s.At.After(old.At) || sameSeen(old, s) && s.At.Sub(old.At) < refreshEvery {
+				return nil
+			}
 		}
-		return false, err
-	}
-	st.version++
-	return true, nil
+		b, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		// Of two at once the later sign-in stays.
+		n, err := tx.Exec(`INSERT INTO signins (person, plugin, at, said) VALUES (?, ?, ?, ?)
+			ON CONFLICT (person, plugin) DO UPDATE SET at = excluded.at, said = excluded.said WHERE signins.at < excluded.at`,
+			user, plugin, store.Nanos(s.At), store.Text(string(b)))
+		if err != nil || n == 0 {
+			return err
+		}
+		changed = true
+		_, err = tx.Exec(nextVersion)
+		return err
+	})
+	return changed, err
 }
 
 func sameSeen(a, b seen) bool {
@@ -99,73 +86,51 @@ func sameSeen(a, b seen) bool {
 }
 
 // expire forgets what each plugin said longer than after before now, and
-// the users nothing is left of.
-func (st *store) expire(now time.Time, after time.Duration) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	cut := now.Add(-after)
-	changed := false
-	for user, byPlugin := range st.users {
-		for plugin, s := range byPlugin {
-			if s.At.Before(cut) {
-				delete(byPlugin, plugin)
-				changed = true
+// answers the version then.
+func (st *signins) expire(ctx context.Context, now time.Time, after time.Duration) (version int64, err error) {
+	var old int
+	if err := st.db.Row(ctx, `SELECT COUNT(*) FROM signins WHERE at < ?`, []any{store.Nanos(now.Add(-after))}, &old); err != nil {
+		return 0, err
+	}
+	if old > 0 {
+		if err := st.db.Tx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`DELETE FROM signins WHERE at < ?`, store.Nanos(now.Add(-after))); err != nil {
+				return err
 			}
-		}
-		if len(byPlugin) == 0 {
-			delete(st.users, user)
+			_, err := tx.Exec(nextVersion)
+			return err
+		}); err != nil {
+			return 0, err
 		}
 	}
-	if !changed {
+	err = st.db.Row(ctx, `SELECT version FROM signins_version`, nil, &version)
+	return version, err
+}
+
+// all answers what each plugin said of each user, and a version it is at
+// least of: a change in between is read again at the next one.
+func (st *signins) all(ctx context.Context) (map[string]map[string]seen, int64, error) {
+	var version int64
+	if err := st.db.Row(ctx, `SELECT version FROM signins_version`, nil, &version); err != nil {
+		return nil, 0, err
+	}
+	out := map[string]map[string]seen{}
+	err := st.db.Each(ctx, `SELECT person, plugin, said FROM signins`, nil, func(scan func(...any) error) error {
+		var user, plugin, said string
+		if err := scan(&user, &plugin, &said); err != nil {
+			return err
+		}
+		var s seen
+		if err := json.Unmarshal([]byte(said), &s); err != nil {
+			return err
+		}
+		if out[user] == nil {
+			out[user] = map[string]seen{}
+		}
+		out[user][plugin] = s
 		return nil
-	}
-	st.version++ // what is served changes even when the file cannot
-	return st.saveLocked()
-}
-
-// snapshot answers a copy of the users and the version it is of.
-func (st *store) snapshot() (map[string]map[string]seen, uint64) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	out := make(map[string]map[string]seen, len(st.users))
-	for user, byPlugin := range st.users {
-		out[user] = maps.Clone(byPlugin)
-	}
-	return out, st.version
-}
-
-func (st *store) saveLocked() error {
-	b, err := json.Marshal(st.users)
-	if err != nil {
-		return err
-	}
-	return writePrivate(st.path, b)
-}
-
-// writePrivate replaces path with b, readable by the plugin's user only,
-// so a crash leaves the old file or the new one, never half of one.
-func writePrivate(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	})
+	return out, version, err
 }
 
 // nameOf answers the name in a ref of kind in the default namespace, "" for

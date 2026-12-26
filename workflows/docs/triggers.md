@@ -335,7 +335,7 @@ The last failed decision of a trigger also shows on the Workflow's catalog page,
 ## What you can rely on
 
 - **A change starts its run once,** even when it is read twice. The run's id is made from the change, the Workflow, the trigger and the entity.
-- **A restart loses nothing.** What waits is saved in the data directory, in `trigger-state.json`.
+- **A restart loses nothing.** What waits is saved in the plugin's database, together with how far the changes were read.
 - **Changes while the plugin was down still count,** as long as the plugin that heard them keeps them: a day for the scm plugin. After a longer gap, triggers go on from the present, and `workflows_trigger_events_missed_total` goes up.
 - **An outage is retried** for about two minutes. Then the decision is `StartFailed`. A trigger's later changes wait behind it, so they stay in order. Other triggers go on.
 - **The first start ignores the past.** Changes from before the plugin first started start nothing.

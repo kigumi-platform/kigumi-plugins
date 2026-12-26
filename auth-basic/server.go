@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -26,6 +27,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -55,8 +57,8 @@ type server struct {
 	health    health.Conditions // its answer to GET /_kigumi/health
 	name      string            // the configured plugin name
 	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	db        *records.DB
 	store     *store
-	key       []byte   // makes password fingerprints
 	users     *limiter // failed sign-ins by username
 	addresses *limiter // failed sign-ins by client address, of any users
 	dummyHash []byte
@@ -76,15 +78,9 @@ type server struct {
 	cfg *config // nil until configured
 }
 
-// newServer prepares the data directory, session key and password-timing dummy hash.
-func newServer(token, dataDir string) (*server, error) {
-	if err := ensureDataDir(dataDir); err != nil {
-		return nil, err
-	}
-	key, err := loadOrCreateKey(dataDir)
-	if err != nil {
-		return nil, err
-	}
+// newServer prepares a server that keeps its users in db, and the
+// password-timing dummy hash.
+func newServer(token string, db *records.DB) (*server, error) {
 	junk := make([]byte, 32)
 	if _, err := rand.Read(junk); err != nil {
 		return nil, err
@@ -96,8 +92,8 @@ func newServer(token, dataDir string) (*server, error) {
 	}
 	s := &server{name: defaultPluginName,
 		token:     sha256.Sum256([]byte(token)),
-		store:     newStore(dataDir),
-		key:       key,
+		db:        db,
+		store:     &store{db},
 		users:     newLimiter("user", maxFailures, lockDuration),
 		addresses: newLimiter("address", defaultAddressFailures, addressLock),
 		dummyHash: dummy,
@@ -224,6 +220,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.config() != nil)
+	s.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -242,6 +239,7 @@ func (s *server) manifest() map[string]any {
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -292,7 +290,12 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id *identity
-	if u := s.identify(req.Headers, req.Client.IP); u != nil {
+	u, err := s.identify(r.Context(), req.Headers, req.Client.IP)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	if u != nil {
 		id = &identity{Sub: u.Username, Groups: u.Groups}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
@@ -306,7 +309,7 @@ func isJSONObject(b []byte) bool {
 // identify resolves the forwarded Authorization header (HTTP Basic) to a
 // user, or nil, for a request from ip. Browsers sign in through core, which
 // keeps their sessions.
-func (s *server) identify(headers map[string][]string, ip string) *User {
+func (s *server) identify(ctx context.Context, headers map[string][]string, ip string) (*User, error) {
 	var authz []string
 	for k, v := range headers {
 		if strings.EqualFold(k, "authorization") {
@@ -315,11 +318,9 @@ func (s *server) identify(headers map[string][]string, ip string) *User {
 	}
 	r := http.Request{Header: http.Header{"Authorization": authz}}
 	if user, pass, ok := r.BasicAuth(); ok {
-		if u, ok := s.checkPassword(user, pass, ip); ok {
-			return u
-		}
+		return s.checkPassword(ctx, user, pass, ip)
 	}
-	return nil
+	return nil, nil
 }
 
 // handleSession answers core's session check: a session stands while its
@@ -341,15 +342,23 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var id *identity
 	if name, ok := strings.CutPrefix(req.Sub, "user:default/"); ok {
-		if u, ok := s.store.lookup(name); ok && subtle.ConstantTimeCompare([]byte(req.ExternalID), []byte(fingerprint(s.key, u.PasswordHash))) == 1 {
+		u, ok, err := s.store.lookup(r.Context(), name)
+		var fp string
+		if err == nil && ok {
+			fp, err = s.store.fingerprintOf(r.Context(), &u)
+		}
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		if ok && subtle.ConstantTimeCompare([]byte(req.ExternalID), []byte(fp)) == 1 {
 			id = &identity{Sub: u.Username, Groups: u.Groups}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }
 
-// handleUser answers core's user lookup: who a user is now, from the users
-// file, or null when it no longer has them, which stops their API tokens.
+// handleUser answers core's user lookup: who a user is now, or null when it no longer has them, which stops their API tokens.
 func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	if s.config() == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
@@ -365,7 +374,12 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var id *identity
 	if name, ok := strings.CutPrefix(req.Sub, "user:default/"); ok {
-		if u, ok := s.store.lookup(name); ok {
+		u, ok, err := s.store.lookup(r.Context(), name)
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		if ok {
 			id = &identity{Sub: u.Username, Groups: u.Groups}
 		}
 	}
@@ -382,24 +396,28 @@ func logName(username string) string {
 	return name
 }
 
-// checkPassword verifies credentials from client address ip ("" when not
-// known), applying the failed-login limits by user and by address. bcrypt
+// checkPassword answers the user with these credentials, nil when they are
+// wrong, for client address ip ("" when not known), applying the failed-login limits by user and by address. bcrypt
 // always runs (against a dummy hash for unknown users) so timing does not
 // reveal which usernames exist. Failures are counted for unknown names too.
 // A success clears the user's failures, never the address's: one account
 // an attacker holds must not let them go on guessing others.
-func (s *server) checkPassword(username, password, ip string) (*User, bool) {
+func (s *server) checkPassword(ctx context.Context, username, password, ip string) (*User, error) {
 	name, addr := logName(username), addressKey(ip)
 	if s.users.locked(name) || s.addresses.locked(addr) {
 		s.checks.WithLabelValues(checkLocked).Inc()
-		return nil, false
+		return nil, nil
 	}
-	u, found := s.store.lookup(name)
+	u, found, err := s.store.lookup(ctx, name)
+	if err != nil { // nobody failed: the users are away
+		s.checks.WithLabelValues(checkUnavailable).Inc()
+		return nil, err
+	}
 	hash := s.dummyHash
 	if found {
 		hash = []byte(u.PasswordHash)
 	}
-	err := bcrypt.CompareHashAndPassword(hash, []byte(password))
+	err = bcrypt.CompareHashAndPassword(hash, []byte(password))
 	if err != nil || !found {
 		s.users.failure(name)
 		s.addresses.failure(addr)
@@ -411,9 +429,9 @@ func (s *server) checkPassword(username, password, ip string) (*User, bool) {
 			result = checkUnknownUser
 		}
 		s.checks.WithLabelValues(result).Inc()
-		return nil, false
+		return nil, nil
 	}
 	s.checks.WithLabelValues(checkSuccess).Inc()
 	s.users.success(name)
-	return &u, true
+	return &u, nil
 }

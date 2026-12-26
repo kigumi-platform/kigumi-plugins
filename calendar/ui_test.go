@@ -198,10 +198,7 @@ func TestPresence(t *testing.T) {
 
 func TestExtensionsStarting(t *testing.T) {
 	g := newRig(t, "")
-	s, err := newServer(defaultPluginName, testToken, t.TempDir(), g.core.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), g.core.srv.URL)
 	g.s = s
 	if rec := g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", nil, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":[]`) {
 		t.Errorf("%d %s", rec.Code, rec.Body)

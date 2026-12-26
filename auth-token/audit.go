@@ -85,7 +85,7 @@ func (s *server) recordIssued(w http.ResponseWriter, r *http.Request, rec *recor
 	if err == nil {
 		return true
 	}
-	if _, endErr := s.store.endTokens(func(x *record) bool { return x.ID == rec.ID }, endRevoked, ""); endErr != nil {
+	if _, endErr := s.store.endTokens(context.WithoutCancel(r.Context()), selection{ids: []string{rec.ID}}, endRevoked, ""); endErr != nil {
 		slog.ErrorContext(r.Context(), "cannot end a token the audit trail did not record", "token", rec.ID, "err", endErr)
 	}
 	slog.ErrorContext(r.Context(), "token not handed over: the audit trail did not record it", "audit", true, "token", rec.ID, "owner", rec.Owner.Sub, "err", err)

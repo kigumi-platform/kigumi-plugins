@@ -631,13 +631,19 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := strings.TrimSpace(in.Token)
-	rec, ok := s.store.find(tok)
-	if !wellFormed(tok) || !ok {
+	rec, err := record{}, errNotFound
+	if wellFormed(tok) {
+		rec, err = s.store.find(r.Context(), tok)
+	}
+	if errors.Is(err, errNotFound) {
 		s.report(r, audit.Event{Type: typeCLIRevoke, Outcome: audit.Failure, Reason: "not_found", Actor: &audit.Actor{Type: "anonymous", Credential: &audit.Credential{Type: "token"}}})
 		writeJSON(w, http.StatusOK, map[string]bool{"revoked": false})
 		return
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return r.ID == rec.ID }, endSignedOut, rec.Owner.Sub)
+	var gone []record
+	if err == nil {
+		gone, err = s.store.endTokens(r.Context(), selection{ids: []string{rec.ID}}, endSignedOut, rec.Owner.Sub)
+	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot sign out now; try again")
@@ -689,7 +695,7 @@ type loginReplaces struct {
 }
 
 // itemOfLogin answers l as c, asking from r, sees it.
-func (s *server) itemOfLogin(r *http.Request, c caller, l login) loginItem {
+func (s *server) itemOfLogin(r *http.Request, c caller, l login) (loginItem, error) {
 	it := loginItem{ID: l.id, Flow: l.flow, Client: l.client, Created: l.created, Expires: l.expires,
 		Scopes: orEmpty(l.scopes), Permissions: orEmpty(l.perms), Days: l.days, MaxDays: l.days}
 	if cfg := s.config(); cfg != nil {
@@ -703,10 +709,24 @@ func (s *server) itemOfLogin(r *http.Request, c caller, l login) loginItem {
 	}
 	same := sameTool(c.id.Sub, l.client)
 	// list is newest first: the latest is the one shown.
-	if old := s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && same(r) }); len(old) > 0 {
+	old, err := s.store.list(r.Context(), selection{owner: c.id.Sub, inForce: true, match: same})
+	if err != nil {
+		return it, err
+	}
+	if len(old) > 0 {
 		it.Replaces = &loginReplaces{ID: old[0].ID, Name: old[0].Name, Created: old[0].Created}
 	}
-	return it
+	return it, nil
+}
+
+// writeLogin answers l as c sees it.
+func (s *server) writeLogin(w http.ResponseWriter, r *http.Request, c caller, l login) {
+	it, err := s.itemOfLogin(r, c, l)
+	if err != nil {
+		writeStoreError(w, r, err) // approving could end a token it does not name
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
 }
 
 // serveCLIAPI answers /api<mount>/cli/...: rest is what follows /cli. The
@@ -773,7 +793,7 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request, c caller, id s
 		writeLoginError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.itemOfLogin(r, c, l))
+	s.writeLogin(w, r, c, l)
 }
 
 // lookupLogin answers the device login of the user code the caller
@@ -797,7 +817,7 @@ func (s *server) lookupLogin(w http.ResponseWriter, r *http.Request, c caller) {
 		writeLoginError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.itemOfLogin(r, c, l))
+	s.writeLogin(w, r, c, l)
 }
 
 // scopeCovers reports whether a token with scope req may do all that one
@@ -913,7 +933,12 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 			return
 		}
 		same := sameTool(c.id.Sub, l.client)
-		if n := s.store.inForce(func(r *record) bool { return r.Owner.Sub == c.id.Sub && !same(r) }); n >= cfg.MaxPerUser {
+		others, err := s.store.list(r.Context(), selection{owner: c.id.Sub, inForce: true, match: func(r *record) bool { return r.Federated == nil && !same(r) }})
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		if len(others) >= cfg.MaxPerUser {
 			writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 			return
 		}

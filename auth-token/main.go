@@ -20,6 +20,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -27,11 +28,12 @@ const usage = `usage:
   auth-token [--listen ADDR] [--data-dir DIR]   run the plugin server
   auth-token --manifest                         print the manifest as JSON (for kigumi validate)
   auth-token --probe                            exit 0 if the plugin serving on its address is ready (container health checks)
+  auth-token db status|migrate|check            look at or change its database (kigumi db runs it)
   auth-token -h                                 show this help
 
 Server environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (required: identity
 keys and permission checks), KIGUMI_LISTEN (unix:<path>, overrides --listen),
-KIGUMI_DATA_DIR, KIGUMI_CONFIG, KIGUMI_PLUGIN_NAME.
+KIGUMI_DATA_DIR (required without a KIGUMI_DATABASE_URL), KIGUMI_CONFIG, KIGUMI_PLUGIN_NAME.
 `
 
 // sweepEvery is how often last use is written down and long-expired
@@ -43,6 +45,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return records.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("auth-token", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -86,29 +91,36 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	kept, err := records.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "auth-token: %v\n", err)
+		return 2
+	}
+	kept.DataDir = *dataDir
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), kept, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "auth-token: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, kept records.Options, rawConfig, core string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
 	case core == "":
 		return errors.New("KIGUMI_CORE is required")
-	case dataDir == "":
-		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass --data-dir")
 	}
 	if name == "" {
 		name = defaultPluginName
 	}
-	s, err := newServer(name, token, dataDir, core)
+	kept.Migrations = migrations
+	db, err := records.Open(context.Background(), kept)
 	if err != nil {
 		return err
 	}
+	defer db.Close()
+	s := newServer(name, token, db, kept.DataDir, core)
 	if strings.TrimSpace(rawConfig) != "" {
 		if err := s.applyConfig([]byte(rawConfig)); err != nil {
 			if strings.TrimSpace(rawConfig) == "{}" { // what core sends until it has the manifest
@@ -132,7 +144,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	sweepCtx, endSweep := context.WithCancel(context.Background())
 	sweepDone := make(chan struct{})
 	go func() {
-		s.run(sweepCtx, sweepEvery, func(err error) { slog.Error("cannot save tokens", "err", err) })
+		s.run(sweepCtx, sweepEvery)
 		close(sweepDone)
 	}()
 	// Audit events queued by Report go until shutdown, then a moment more.

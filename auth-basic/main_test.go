@@ -39,11 +39,11 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 	if out, err := add.CombinedOutput(); err != nil {
 		t.Fatalf("users add: %v\n%s", err, out)
 	}
-	f, err := readUsers(dataDir)
-	if err != nil || len(f.Users) != 1 {
-		t.Fatalf("%v %+v", err, f)
+	f := readUsers(t, dataDir)
+	if len(f) != 1 {
+		t.Fatalf("%+v", f)
 	}
-	if c, _ := bcrypt.Cost([]byte(f.Users[0].PasswordHash)); c != 12 {
+	if c, _ := bcrypt.Cost([]byte(f[0].PasswordHash)); c != 12 {
 		t.Fatalf("hash cost %d, want 12", c)
 	}
 

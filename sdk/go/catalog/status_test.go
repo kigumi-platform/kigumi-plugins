@@ -197,3 +197,28 @@ func TestStatusReporterChangeBackInFlight(t *testing.T) {
 		t.Errorf("catalog has %+v, want A", last)
 	}
 }
+
+// After Reset, as when another replica reports from now on, nothing is sent
+// again, nor cleared.
+func TestStatusReset(t *testing.T) {
+	srv, calls := statusCore(t)
+	r := NewStatusReporter(srv.URL, "tok", WithStatusResend(20*time.Millisecond))
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go r.Run(ctx)
+	r.Report("webhook:default/a", Condition{Type: ConditionReady, Status: "True"})
+	waitCalls(t, calls, 2)
+	r.Reset()
+	r.requeue("webhook:default/a") // one that was being tried again
+	time.Sleep(30 * time.Millisecond)
+	n := len(calls())
+	time.Sleep(100 * time.Millisecond)
+	for _, c := range calls() {
+		if c.method != http.MethodPut {
+			t.Errorf("%s %s", c.method, c.path)
+		}
+	}
+	if m := len(calls()); m != n {
+		t.Errorf("sent %d more", m-n)
+	}
+}

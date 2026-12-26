@@ -134,9 +134,9 @@ What owners are [told](#notifications).
 
 ## The token key
 
-The plugin stores only a keyed hash (HMAC-SHA256) of each token. Without the key, the token file can't even confirm that a token found elsewhere is real.
+The plugin stores only a keyed hash (HMAC-SHA256) of each token. Without the key, the database can't even confirm that a token found elsewhere is real.
 
-With no `keyFile`, the plugin makes `token.key` in its data directory on first start. For production, keep the key apart from the data directory and its backups. Use a file only this plugin can read, such as a Kubernetes Secret, a Vault Agent file or a systemd credential:
+With no `keyFile`, the plugin makes `token.key` in its data directory on first start. For production, and when several copies of the plugin run, keep the key apart from the data directory and its backups. Every copy needs the same key. Use a file only this plugin can read, such as a Kubernetes Secret, a Vault Agent file or a systemd credential:
 
 ```yaml
   - name: auth-token
@@ -161,7 +161,7 @@ The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. 
 2. Wait until `maxLifetimeDays` has passed. Each token moves to the new key the first time it is used, so by then every token in force has moved or expired.
 3. Remove the old key from `previousKeyFiles` and delete it.
 
-A token stops working when the key it was made under is gone. The plugin logs how many tokens that affects.
+A token stops working when the key it was made under is gone. `kigumi plugins status auth-token` then shows `TokenKeys` with how many tokens that affects.
 
 ## Notifications
 
@@ -205,7 +205,7 @@ kigumi adds these to `/_kigumi/metrics` with `plugin="auth-token"`, along with [
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `auth_token_authentications_total` | counter | `result` (`success`, `ended`, `unknown`, `none`) | Requests kigumi asked the plugin about. |
+| `auth_token_authentications_total` | counter | `result` (`success`, `ended`, `unknown`, `none`, `unavailable`) | Requests kigumi asked the plugin about. |
 | `auth_token_tokens_created_total` | counter | `owner` (`user`, `service_account`) | Tokens people made, command-line sign-ins included. |
 | `auth_token_tokens_ended_total` | counter | `reason` (`revoked`, `leaked`, `unused`, `removed`, `replaced`, `signed-out`) | Tokens that ended early. An expiry isn't counted. |
 | `auth_token_tokens_active` | gauge | `owner` | Tokens people made that are in force now. |
@@ -217,6 +217,7 @@ What each `result` of `auth_token_authentications_total` means:
 - **`ended`:** a token that has ended is still in use somewhere, such as in a pipeline after a revoke.
 - **`unknown`:** it looks like a token, checksum and all, but the plugin never made it or no longer keeps it.
 - **`none`:** no token of this kind, such as another sign-in plugin's credential.
+- **`unavailable`:** the database is away, so the token can't be checked. kigumi refuses the request with `503`.
 
 Exchanged tokens have their own two `exchange` metrics. `auth_token_tokens_ended_total` also counts those that end early. Two alerts watch `auth_token_exchanges_total`:
 
@@ -225,7 +226,7 @@ Exchanged tokens have their own two `exchange` metrics. `auth_token_tokens_ended
 
 ## Security
 
-- **Protect the data directory.** `tokens.json` holds token hashes, owners and dates. Nobody can call the API with a copy of it. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
+- **Protect the plugin's records.** They hold token hashes, owners and dates, in `store.db` in the data directory or in [PostgreSQL](../../kigumi/docs/configuration/database.md). Nobody can call the API with a copy of it. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
 - **Tokens can't make tokens.** Only someone who signed in some other way can make or revoke them on these pages. So a leaked token can't outlast its own expiry.
 - **Making a token needs a recent sign-in.** A stolen browser session can't become a lasting credential.
 - **Requests from other sites are refused.** Making and revoking work only from kigumi's own pages, or from outside a browser. The plugin checks `Sec-Fetch-Site` or `Origin`. The endpoint for [reporting a leaked token](docs/leaks.md) has no such check.

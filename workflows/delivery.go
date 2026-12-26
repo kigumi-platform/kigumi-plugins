@@ -27,7 +27,6 @@ import (
 
 const (
 	deliveryEventsPath = "/_kigumi/cap/cdevents.v1/events"
-	deliveryCursorFile = "cdevents-cursor"
 	condDeliveries     = "DeliveryEvents"
 )
 

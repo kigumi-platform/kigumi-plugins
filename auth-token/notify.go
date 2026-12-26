@@ -306,7 +306,12 @@ func (s *server) warnExpiring(ctx context.Context) {
 	now := s.now()
 	// Exchanged tokens last minutes or hours, and their pipeline asks for
 	// another: nobody needs telling they end.
-	for _, rec := range s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && r.Federated == nil }) {
+	recs, err := s.store.list(ctx, selection{inForce: true, match: func(r *record) bool { return r.Federated == nil }})
+	if err != nil {
+		slog.WarnContext(ctx, "cannot check which tokens expire soon", "err", err)
+		return
+	}
+	for _, rec := range recs {
 		at, idle := s.store.stops(&rec)
 		left := at.Sub(now)
 		due := 0
@@ -319,7 +324,7 @@ func (s *server) warnExpiring(ctx context.Context) {
 		case due == 0 && rec.Warned == 0:
 			continue
 		case due == 0:
-			s.markWarned(rec.ID, 0)
+			s.markWarned(ctx, rec.ID, 0)
 			continue
 		case rec.Warned != 0 && rec.Warned <= due:
 			continue
@@ -338,7 +343,7 @@ func (s *server) warnExpiring(ctx context.Context) {
 		}
 		switch err := s.deliver(ctx, n); {
 		case err == nil, errors.Is(err, errNoNotify):
-			s.markWarned(rec.ID, due)
+			s.markWarned(ctx, rec.ID, due)
 		default:
 			// Tried again on the next check.
 			slog.Warn("cannot send a notification", "topic", n.topic, "owner", n.owner, "err", err)
@@ -346,8 +351,8 @@ func (s *server) warnExpiring(ctx context.Context) {
 	}
 }
 
-func (s *server) markWarned(id string, days int) {
-	if err := s.store.setWarned(id, days); err != nil && !errors.Is(err, errNotFound) {
+func (s *server) markWarned(ctx context.Context, id string, days int) {
+	if err := s.store.setWarned(ctx, id, days); err != nil && !errors.Is(err, errNotFound) {
 		slog.Error("cannot save tokens", "err", err)
 	}
 }

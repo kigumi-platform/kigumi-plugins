@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -33,6 +35,17 @@ var contracts = plugintest.New(testToken).
 	Provides(sourceCapability, extensionCapability).
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
+
+// testDB opens the plugin's store in dir, until the test ends.
+func testDB(t testing.TB, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), store.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -199,10 +212,7 @@ func newRig(t *testing.T, config string) *rig {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	core := newFakeCore(t, pub)
 	dir := t.TempDir()
-	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newServer(defaultPluginName, testToken, testDB(t, dir), core.srv.URL)
 	g := &rig{t: t, s: s, core: core, key: key, dir: dir}
 	if config == "" {
 		config = "{}"

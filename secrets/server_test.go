@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +16,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -402,7 +403,7 @@ func TestValidate(t *testing.T) {
 // TestTold follows one store: its owner hears of each problem once.
 func TestTold(t *testing.T) {
 	wd := newWorld(t)
-	dir := filepath.Dir(wd.s.seen.path)
+	dir := wd.dir
 	look := func() (notes []obj) {
 		t.Helper()
 		wd.set(func() { wd.notes = nil })
@@ -449,14 +450,38 @@ func TestTold(t *testing.T) {
 	if notes := look(); len(notes) != 1 {
 		t.Errorf("%v", notes)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, seenFile))
-	if err != nil || strings.Contains(string(b), marker) || !strings.Contains(string(b), "missing") {
-		t.Errorf("%v %s", err, b)
+	kept, err := wd.s.seen.get(t.Context(), prod)
+	if out := fmt.Sprint(kept); err != nil || strings.Contains(out, marker) || !strings.Contains(out, "missing") {
+		t.Errorf("%v %s", err, out)
 	}
-	os.WriteFile(filepath.Join(dir, seenFile), []byte("{"), 0o600)
-	if sn, err := openSeen(dir); err != nil || len(sn.stores()) != 0 {
-		t.Errorf("a broken file: %v", err)
+	// While what they were told can't be read, nobody is told.
+	down, err := records.Open(t.Context(), records.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer down.Close()
+	wd.s.seen = &seen{down}
+	wd.set(func() { wd.notes = nil })
+	if _, err := wd.s.reconcile(t.Context(), prod); err == nil || len(wd.notes) != 0 {
+		t.Errorf("told without the store: %v %v", err, wd.notes)
+	}
+}
+
+func TestSeen(t *testing.T) {
+	storetest.Run(t, migrations, func(t *testing.T, e *storetest.Env) {
+		sn := &seen{e.Open(t)}
+		for _, want := range []map[secretstore.Name]string{{{Key: "a"}: "missing", {Key: "a", Property: "p"}: "found"}, {{Key: "b"}: "found"}, nil} {
+			if err := sn.set(t.Context(), prod, want); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := sn.get(t.Context(), prod); err != nil || !maps.Equal(got, want) {
+				t.Errorf("%v %v, want %v", got, err, want)
+			}
+			if refs, err := sn.stores(t.Context()); err != nil || (len(refs) == 1) != (len(want) > 0) {
+				t.Errorf("%v %v", refs, err)
+			}
+		}
+	})
 }
 
 // TestWatch runs the background work whole: status, events and metrics.
@@ -516,7 +541,7 @@ func TestWatch(t *testing.T) {
 	}
 	wd.set(func() { delete(wd.entities, prod) })
 	wd.s.index.Invalidate()
-	wait("forgetting", func() bool { return len(wd.s.seen.get(prod)) == 0 })
+	wait("forgetting", func() bool { m, err := wd.s.seen.get(t.Context(), prod); return err == nil && len(m) == 0 })
 	stop()
 	<-done
 }
@@ -578,7 +603,7 @@ func TestOutages(t *testing.T) {
 		"catalog.v1": o, "permission.v1": o, "secret-store.v1": o,
 		"notify.v1": {Request: ask, Same: same, Before: func() {
 			fresh()
-			wd.s.seen.set(prod, nil) // a problem to tell of
+			wd.s.seen.set(t.Context(), prod, nil) // a problem to tell of
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			wd.s.reconcile(ctx, prod)

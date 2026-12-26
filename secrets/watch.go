@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
@@ -41,72 +41,52 @@ var topics = []map[string]any{
 		"description": "A secret in your team's SecretStore expires soon, has expired or is past its rotation date"},
 }
 
-// seen is what the owners were last told of each secret, by store, kept in
-// a file so that a restart tells nobody twice. It holds names, never values.
-type seen struct {
-	path string
-	mu   sync.Mutex
-	by   map[string]map[string]string // store -> key and property -> condition
+// seen is what the owners were last told of each secret, by store, so that
+// nobody is told twice. It holds names, never values.
+type seen struct{ db *records.DB }
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+var migrations = records.MustLoad(migrationFiles, "migrations")
+
+// get answers the state each secret of a store was last seen in.
+func (sn *seen) get(ctx context.Context, store string) (map[secretstore.Name]string, error) {
+	out := map[secretstore.Name]string{}
+	err := sn.db.Each(ctx, `SELECT secret, property, state FROM told WHERE secret_store = ?`, []any{store}, func(scan func(...any) error) error {
+		var n secretstore.Name
+		var state string
+		err := scan(&n.Key, &n.Property, &state)
+		out[n] = state
+		return err
+	})
+	return out, err
 }
 
-const seenFile = "seen.json"
-
-func openSeen(dir string) (*seen, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("make the data directory: %w", err)
-	}
-	sn := &seen{path: filepath.Join(dir, seenFile), by: map[string]map[string]string{}}
-	b, err := os.ReadFile(sn.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return sn, nil
-	case err != nil:
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &sn.by); err != nil || sn.by == nil {
-		slog.Warn("cannot read what owners were told; they can be told again", "file", sn.path, "err", err)
-		sn.by = map[string]map[string]string{}
-	}
-	return sn, nil
-}
-
-func (sn *seen) get(store string) map[string]string {
-	sn.mu.Lock()
-	defer sn.mu.Unlock()
-	return sn.by[store]
-}
-
-// set replaces what is kept of a store; nil forgets it.
-func (sn *seen) set(store string, m map[string]string) error {
-	sn.mu.Lock()
-	defer sn.mu.Unlock()
-	if m == nil {
-		if _, ok := sn.by[store]; !ok {
-			return nil
+// set replaces what is kept of a store; none forgets it.
+func (sn *seen) set(ctx context.Context, store string, m map[secretstore.Name]string) error {
+	return sn.db.Tx(ctx, func(tx *records.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM told WHERE secret_store = ?`, store); err != nil {
+			return err
 		}
-		delete(sn.by, store)
-	} else {
-		sn.by[store] = m
-	}
-	b, err := json.Marshal(sn.by)
-	if err != nil {
-		return err
-	}
-	tmp := sn.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, sn.path)
+		for n, state := range m {
+			if _, err := tx.Exec(`INSERT INTO told (secret_store, secret, property, state) VALUES (?, ?, ?, ?)`, store, n.Key, n.Property, state); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-func (sn *seen) stores() []string {
-	sn.mu.Lock()
-	defer sn.mu.Unlock()
+func (sn *seen) stores(ctx context.Context) ([]string, error) {
 	var out []string
-	for st := range sn.by {
-		out = append(out, st)
-	}
-	return out
+	err := sn.db.Each(ctx, `SELECT DISTINCT secret_store FROM told`, nil, func(scan func(...any) error) error {
+		var ref string
+		err := scan(&ref)
+		out = append(out, ref)
+		return err
+	})
+	return out, err
 }
 
 // watched is what the background work last saw.
@@ -124,13 +104,9 @@ type counted struct {
 	secrets           map[string]int
 }
 
-func (wd *watched) init(s *server) {
-	wd.of, wd.counts = map[string]string{}, map[string]counted{}
-	wd.ctl = controller.New("stores", s.reconcile, controller.Options{Workers: 2})
-}
-
 // watch checks the stores and the secrets entities name, when the catalog
-// changes and every so often, until ctx ends.
+// changes and every so often, until ctx ends. Of several replicas one does,
+// so that owners are told once.
 func (s *server) watch(ctx context.Context) {
 	w := catalog.NewWatcher(s.core, s.token, catalog.WatcherOptions{})
 	w.On(nil, func(c catalog.Change) {
@@ -139,30 +115,57 @@ func (s *server) watch(ctx context.Context) {
 		}
 	})
 	var wg sync.WaitGroup
-	for _, run := range []func(context.Context){w.Run, s.watched.ctl.Run, s.events.Run, s.status.Run, s.audit.Run} {
+	for _, run := range []func(context.Context){w.Run, s.events.Run, s.status.Run, s.audit.Run} {
 		wg.Go(func() { run(ctx) })
 	}
+	wg.Go(func() { s.db.Lead(ctx, "stores", s.tend) })
+	every(ctx, s.checkConnections)
+	wg.Wait()
+}
+
+// every calls do now and every syncEvery until ctx ends.
+func every(ctx context.Context, do func(context.Context)) {
 	t := time.NewTicker(syncEvery)
 	defer t.Stop()
 	for ctx.Err() == nil {
-		s.sync(ctx)
+		do(ctx)
 		select {
 		case <-ctx.Done():
 		case <-t.C:
 		}
 	}
-	wg.Wait()
 }
 
-// sync queues the stores that changed, or whose uses did, and forgets those
-// that are gone.
-func (s *server) sync(ctx context.Context) {
+// tend is the watching of the one replica that does.
+func (s *server) tend(ctx context.Context) {
+	wd := &s.watched
+	wd.mu.Lock()
+	wd.of, wd.counts = map[string]string{}, map[string]counted{}
+	wd.ctl = controller.New("stores", s.reconcile, controller.Options{Workers: 2})
+	wd.mu.Unlock()
+	var wg sync.WaitGroup
+	wg.Go(func() { wd.ctl.Run(ctx) })
+	every(ctx, s.sync)
+	wg.Wait()
+	// Another replica's to report from now on.
+	s.status.Reset()
+	s.metrics.stores.Reset()
+	s.metrics.secrets.Reset()
+}
+
+// checkConnections is each replica's own health.
+func (s *server) checkConnections(ctx context.Context) {
 	if ps := s.backends.connections(ctx).problems(); ps != "" {
 		s.health.SetStatus("Connections", health.False, "Problems", ps)
 	} else {
 		s.health.SetStatus("Connections", health.True, "Listed", "")
 	}
 	s.health.SetSeverity("Connections", catalog.SeverityWarning)
+}
+
+// sync queues the stores that changed, or whose uses did, and forgets those
+// that are gone.
+func (s *server) sync(ctx context.Context) {
 	x, complete := s.index.Load(ctx)
 	if !complete {
 		return // what is missing can still come
@@ -184,12 +187,14 @@ func (s *server) sync(ctx context.Context) {
 			s.status.Clear(ref)
 		}
 	}
-	for _, ref := range s.seen.stores() {
-		if x.stores[ref] == nil {
-			if err := s.seen.set(ref, nil); err != nil {
-				slog.Warn("cannot keep what owners were told", "err", err)
-			}
+	kept, err := s.seen.stores(ctx)
+	for _, ref := range kept {
+		if x.stores[ref] == nil && err == nil {
+			err = s.seen.set(ctx, ref, nil)
 		}
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, records.ErrUnavailable) {
+		slog.Warn("cannot forget what owners of removed stores were told; trying again", "err", err)
 	}
 	s.metrics.stores.Reset()
 	s.metrics.secrets.Reset()
@@ -278,11 +283,15 @@ func (s *server) reconcile(ctx context.Context, ref string) (controller.Result, 
 	if got == nil && len(names) > 0 {
 		return soon, nil // not ready after all: the next look says why
 	}
-	before, now := s.seen.get(ref), map[string]string{}
+	before, serr := s.seen.get(ctx, ref)
+	if serr != nil {
+		return controller.Result{}, fmt.Errorf("read what owners were told: %w", serr) // told now, it could be twice
+	}
+	now := map[secretstore.Name]string{}
 	var changed []string // keys
 	tell := map[string][]secretView{}
 	for i, a := range got {
-		v, id := s.view(a), names[i].Key+"\x00"+names[i].Property
+		v, id := s.view(a), names[i]
 		cur, old := conditionOf(v), before[id]
 		c.secrets[v.State]++
 		if a.stale || v.State == secretstore.Unavailable {
@@ -318,7 +327,7 @@ func (s *server) reconcile(ctx context.Context, ref string) (controller.Result, 
 		}
 	}
 	if len(changed) > 0 || len(before) != len(now) {
-		if err := s.seen.set(ref, now); err != nil {
+		if err := s.seen.set(ctx, ref, now); err != nil {
 			return controller.Result{}, fmt.Errorf("keep what owners were told: %w", err)
 		}
 	}

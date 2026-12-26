@@ -237,7 +237,7 @@ func TestListRefreshesOwner(t *testing.T) {
 	moved := alice
 	moved.name = "Alice Smith"
 	listOf(t, g, "/api/tokens/tokens", moved)
-	if r, _ := g.s.store.get(id); r.Owner.Name != "Alice Smith" {
+	if r, _ := g.s.store.get(t.Context(), id); r.Owner.Name != "Alice Smith" {
 		t.Errorf("owner %+v", r.Owner)
 	}
 }
@@ -727,7 +727,7 @@ func TestTokenLifecycle(t *testing.T) {
 
 	// The sweep ends it for good: raising maxIdleDays does not bring it
 	// back.
-	if _, err := g.s.store.sweep(); err != nil {
+	if _, err := g.s.store.sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.s.applyConfig([]byte(`{"maxIdleDays":0,"historyDays":20,"maxPerUser":2}`)); err != nil {
@@ -742,12 +742,12 @@ func TestTokenLifecycle(t *testing.T) {
 	if rec := g.do("DELETE", "/api/tokens/tokens/"+usedID, "", &alice, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("revoke: %d", rec.Code)
 	}
-	if r, _ := g.s.store.get(usedID); r.LastFrom != (client{}) || r.Ended.IsZero() {
+	if r, _ := g.s.store.get(t.Context(), usedID); r.LastFrom != (client{}) || r.Ended.IsZero() {
 		t.Errorf("revoked record %+v", r)
 	}
 	g.now = g.now.Add(21 * day)
-	g.s.store.sweep()
-	if _, ok := g.s.store.get(usedID); ok {
+	g.s.store.sweep(t.Context())
+	if _, err := g.s.store.get(t.Context(), usedID); err == nil {
 		t.Error("token kept past historyDays")
 	}
 	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+used+`"}`, &alice, nil); rec.Code != http.StatusNotFound {
@@ -766,7 +766,7 @@ func TestRevokeAsLeaked(t *testing.T) {
 	if rec := g.do("DELETE", "/api/tokens/tokens/"+id+"?reason=leaked", "", &alice, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
 	}
-	rec, _ := g.s.store.get(id)
+	rec, _ := g.s.store.get(t.Context(), id)
 	if e, _ := rec.end(g.now, 0); e.Reason != endLeaked || e.By != alice.sub {
 		t.Errorf("ended %+v", e)
 	}

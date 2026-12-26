@@ -45,7 +45,12 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if matches(triggersMatch, t) && s.evaluator != nil {
-		switch n := len(s.evaluator.approvalsOf(strings.ToLower(ref))); {
+		waiting, err := s.evaluator.approvalsOf(r.Context(), strings.ToLower(ref))
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		switch n := len(waiting); {
 		case n == 1:
 			items[triggersBadgeID] = map[string]any{"count": 1, "tone": "warning", "label": "1 pull request from a fork waiting for approval"}
 		case n > 1:

@@ -1,19 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 // A kigumi user name belongs to the provider account (its sub) it first
@@ -24,78 +22,41 @@ import (
 // would hand the other account the user's groups, sessions and API tokens.
 // An administrator releases the name when the new account should have it.
 
-const subjectsFileName = "subjects.json"
-
-// binding is the provider account a user name belongs to.
-type binding struct {
-	Subject string    `json:"sub"`
-	Since   time.Time `json:"since"`
-}
-
-// subjectStore keeps the bindings in <data dir>/subjects.json (mode 0600),
-// rewritten on every change.
 type subjectStore struct {
-	path string
-	now  func() time.Time
-
-	mu sync.Mutex
-	m  map[string]binding // by kigumi user name
-}
-
-// openSubjects loads the bindings in dir. A file that cannot be read stops
-// the plugin: starting without it would let any account take any name.
-func openSubjects(dir string, now func() time.Time) (*subjectStore, error) {
-	st := &subjectStore{path: filepath.Join(dir, subjectsFileName), now: now, m: map[string]binding{}}
-	b, err := os.ReadFile(st.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case json.Unmarshal(b, &st.m) != nil:
-		return nil, errors.New(st.path + " is corrupt; restore it from a backup, or remove it to let every user name be taken again by the next account that signs in with it")
-	}
-	return st, nil
+	db  *records.DB
+	now func() time.Time
 }
 
 // bind answers whether user may sign in as provider account sub, binding the
-// name to it when it is new.
-func (st *subjectStore) bind(user, sub string) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if b, ok := st.m[user]; ok {
-		return b.Subject == sub, nil
+// name to it when it is new. Of two accounts that come at once one gets it.
+func (st *subjectStore) bind(ctx context.Context, user, sub string) (bool, error) {
+	if records.Text(sub) != sub {
+		return false, nil // kept, it could be another account's
 	}
-	st.m[user] = binding{Subject: sub, Since: st.now().UTC()}
-	if err := st.saveLocked(); err != nil {
-		delete(st.m, user)
+	if _, err := st.db.Exec(ctx, `INSERT INTO subjects (person, subject, since) VALUES (?, ?, ?) ON CONFLICT (person) DO NOTHING`, user, sub, records.Nanos(st.now())); err != nil {
 		return false, err
 	}
-	return true, nil
+	var has string
+	err := st.db.Row(ctx, `SELECT subject FROM subjects WHERE person = ?`, []any{user}, &has)
+	if errors.Is(err, records.ErrNoRows) {
+		return false, nil // released this moment
+	}
+	return err == nil && has == sub, err
 }
 
-// release forgets which account user belongs to, so the next account that
-// signs in with the name takes it. It answers whether there was one.
-func (st *subjectStore) release(user string) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	b, ok := st.m[user]
-	if !ok {
-		return false, nil
-	}
-	delete(st.m, user)
-	if err := st.saveLocked(); err != nil {
-		st.m[user] = b
-		return false, err
-	}
-	return true, nil
-}
-
-func (st *subjectStore) saveLocked() error {
-	b, err := json.Marshal(st.m)
-	if err != nil {
+// release forgets which account user belongs to, and its refresh token, so
+// the next account that signs in with the name takes it. It answers whether
+// there was one.
+func (st *subjectStore) release(ctx context.Context, user string) (had bool, err error) {
+	err = st.db.Tx(ctx, func(tx *records.Tx) error {
+		n, err := tx.Exec(`DELETE FROM subjects WHERE person = ?`, user)
+		if had = n > 0; err != nil || !had {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM grants WHERE person = ?`, user)
 		return err
-	}
-	return writePrivate(st.path, b)
+	})
+	return had && err == nil, err
 }
 
 // managePermission lets a user release user names.
@@ -147,17 +108,15 @@ func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, user stri
 		writeAPIError(w, http.StatusBadRequest, "bad_request", "not a user name")
 		return
 	}
-	released, err := s.subjects.release(user)
+	released, err := s.subjects.release(r.Context(), user)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal", "couldn't save the change")
+		writeStoreError(w, r, err)
 		return
 	}
 	if !released {
 		writeAPIError(w, http.StatusNotFound, "not_found", "no account has signed in with this user name")
 		return
 	}
-	s.grants.remove(user)
 	slog.InfoContext(r.Context(), "user name released for another account at the provider", "user", user, "by", who.Sub)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -54,7 +54,7 @@ A title can't add headers or recipients, because control characters are removed 
 | More than `sendsPerMinute` | `429` | It is tried again later. |
 | The plugin isn't configured yet | `503` | It is tried again later. |
 
-See [Retries](../notifications/docs/administration.md#retries). A retry after a lost answer isn't sent twice: the plugin remembers what it sent for a week, in `sent.json` in its data directory (mode 0600). The `Message-ID` is the delivery's id.
+See [Retries](../notifications/docs/administration.md#retries). A retry after a lost answer isn't sent twice: the plugin remembers what it sent for a week, in its [database](../../kigumi/docs/configuration/database.md). While that's down, the plugin sends nothing and notifications wait. The `Message-ID` is the delivery's id.
 
 The health condition `MailServerReachable` turns false when the latest email couldn't be sent.
 

@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -272,14 +273,18 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 		writeError(w, http.StatusForbidden, "forbidden", "you can only see your own tokens")
 		return
 	case all:
-		recs = s.store.list(pg.match)
+		recs, err = s.store.list(r.Context(), selection{match: pg.match})
 	case user != "":
-		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == user && pg.match(r) })
+		recs, err = s.store.list(r.Context(), selection{owner: user, match: pg.match})
 	default:
-		if err := s.store.refresh(ownerOf(c.id)); err != nil {
-			slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		if err := s.store.refresh(r.Context(), ownerOf(c.id)); err != nil {
+			slog.WarnContext(r.Context(), "cannot save a token owner's name", "err", err)
 		}
-		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == c.id.Sub })
+		recs, err = s.store.list(r.Context(), selection{owner: c.id.Sub})
+	}
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
 	}
 	var next string
 	total := len(recs)
@@ -425,8 +430,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusConflict, "too_many_tokens", what+" "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 		return
 	case err != nil:
-		slog.ErrorContext(r.Context(), "cannot make a token", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
+		writeStoreError(w, r, err)
 		return
 	}
 	made := audit.Event{Type: s.typeCreate(), Outcome: audit.Success, Resource: tokenResource(rec.ID), Data: map[string]any{
@@ -459,7 +463,7 @@ func (s *server) mint(r *http.Request, cfg *config, rec *record, lasts time.Dura
 	if rec.Federated != nil {
 		max = cfg.Federation.MaxInForce
 	}
-	replaced, err := s.store.create(rec, tok, max, replace)
+	replaced, err := s.store.create(ctx, rec, tok, max, replace)
 	if err != nil {
 		return "", err
 	}
@@ -488,7 +492,12 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusBadRequest, "bad_request", "reason is leaked, or absent for a plain revoke")
 		return
 	}
-	rec, ok := s.store.get(id)
+	rec, err := s.store.get(r.Context(), id)
+	if err != nil && !errors.Is(err, errNotFound) {
+		writeStoreError(w, r, err)
+		return
+	}
+	ok := err == nil
 	if ok {
 		may, err := s.mayHandle(r, c, rec.Owner.Sub)
 		if err != nil {
@@ -501,10 +510,9 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
 		return
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return r.ID == id }, reason, c.id.Sub)
+	gone, err := s.store.endTokens(r.Context(), selection{ids: []string{id}}, reason, c.id.Sub)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the token")
+		writeStoreError(w, r, err)
 		return
 	}
 	if len(gone) == 0 {
@@ -536,7 +544,12 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 		return
 	}
 	sub := c.id.Sub
-	if rec, ok := s.store.get(id); ok && isAccount(rec.Owner.Sub) {
+	switch rec, err := s.store.get(r.Context(), id); {
+	case errors.Is(err, errNotFound): // rename says so
+	case err != nil:
+		writeStoreError(w, r, err)
+		return
+	case isAccount(rec.Owner.Sub):
 		member, err := s.member(r, c, rec.Owner.Sub)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
@@ -546,7 +559,7 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 			sub = rec.Owner.Sub
 		}
 	}
-	old, rec, err := s.store.rename(id, sub, name)
+	old, rec, err := s.store.rename(r.Context(), id, sub, name)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
@@ -555,8 +568,7 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusConflict, "token_ended", "the token has ended; it cannot be renamed")
 		return
 	case err != nil:
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot rename the token")
+		writeStoreError(w, r, err)
 		return
 	}
 	if old != name {
@@ -591,10 +603,9 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens and your groups' service accounts'")
 		return
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == user && origin.match(r) }, endRevoked, c.id.Sub)
+	gone, err := s.store.endTokens(r.Context(), selection{owner: user, match: origin.match}, endRevoked, c.id.Sub)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens")
+		writeStoreError(w, r, err)
 		return
 	}
 	for _, rec := range gone {
@@ -625,9 +636,13 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 	notFound := func() {
 		writeError(w, http.StatusNotFound, "not_found", "no such token: it ended more than "+strconv.Itoa(s.config().HistoryDays)+" days ago, or was not made here")
 	}
-	rec, ok := s.store.find(tok)
-	if !ok {
+	rec, err := s.store.find(r.Context(), tok)
+	switch {
+	case errors.Is(err, errNotFound):
 		notFound()
+		return
+	case err != nil:
+		writeStoreError(w, r, err)
 		return
 	}
 	member, err := s.member(r, c, rec.Owner.Sub)
@@ -683,18 +698,22 @@ func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "send 1 to "+strconv.Itoa(maxLeaked)+" tokens")
 		return
 	}
-	ids := map[string]bool{}
+	ids := []string{}
 	for _, t := range in.Tokens {
 		if tok := strings.TrimSpace(t); wellFormed(tok) {
-			if rec, ok := s.store.find(tok); ok {
-				ids[rec.ID] = true
+			switch rec, err := s.store.find(r.Context(), tok); {
+			case errors.Is(err, errNotFound):
+			case err != nil:
+				writeStoreError(w, r, err)
+				return
+			case !slices.Contains(ids, rec.ID):
+				ids = append(ids, rec.ID)
 			}
 		}
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return ids[r.ID] }, endLeaked, "")
+	gone, err := s.store.endTokens(r.Context(), selection{ids: ids}, endLeaked, "")
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens now; try again")
+		writeStoreError(w, r, err)
 		return
 	}
 	for _, rec := range gone {

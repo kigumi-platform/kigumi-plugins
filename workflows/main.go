@@ -22,18 +22,19 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
-  workflows [--listen ADDR]   run the plugin server
-  workflows --manifest        print the manifest as JSON (for kigumi validate)
-  workflows --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  workflows -h                show this help
+  workflows [--listen ADDR]           run the plugin server
+  workflows --manifest                print the manifest as JSON (for kigumi validate)
+  workflows --probe                   exit 0 if the plugin serving on its address is ready (container health checks)
+  workflows db status|migrate|check   look at or change its database (kigumi db runs it)
+  workflows -h                        show this help
 
 Server environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR (where it keeps how far it read the scm plugin's events and what
-Workflows' repository triggers decided; without it, repository triggers start nothing).
+--listen), KIGUMI_CONFIG, KIGUMI_CORE and KIGUMI_DATA_DIR (required without a KIGUMI_DATABASE_URL).
 `
 
 func main() {
@@ -41,11 +42,14 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("workflows", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
-	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory, for repository triggers")
+	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory, for its SQLite database")
 	probe := flags.Bool("probe", false, "ask this plugin, serving on its address, whether it is ready, and exit 0 if so; for container health checks")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,18 +77,30 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	records, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "workflows: %v\n", err)
+		return 2
+	}
+	records.DataDir = *dataDir
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "workflows: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token string, records store.Options, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
-	s := newServer(token)
+	records.Migrations = migrations
+	db, err := store.Open(context.Background(), records)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	s := newServer(token, db)
 	// The plugin's own spans, sent where core says (sdk/go/tracing); without
 	// a collector it does nothing, and it never stops the plugin.
 	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
@@ -132,9 +148,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		go s.status.Run(ctx)
 		s.audit = audit.New(s.core, token, audit.WithHTTP(s.client))
 		go s.audit.Run(ctx)
-		if err := s.startTriggers(ctx, dataDir); err != nil {
-			return err
-		}
+		s.startTriggers(ctx)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
@@ -148,7 +162,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	defer cancel()
 	err = hs.Shutdown(shutdown)
 	if s.evaluator != nil {
-		// What the triggers were at is on disk once they are done.
+		// What the triggers were at is kept once they are done.
 		select {
 		case <-s.triggersDone:
 		case <-shutdown.Done():

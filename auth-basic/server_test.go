@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const testToken = "tok-123"
@@ -16,7 +19,6 @@ const testToken = "tok-123"
 type testEnv struct {
 	t   *testing.T
 	s   *server
-	dir string
 	now time.Time
 }
 
@@ -30,29 +32,33 @@ func newTestEnv(t *testing.T) *testEnv {
 	return env
 }
 
+func testDB(t testing.TB, dir string) *records.DB {
+	t.Helper()
+	db, err := records.Open(context.Background(), records.Options{DataDir: dir, Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 func newUnconfiguredEnv(t *testing.T) *testEnv {
 	t.Helper()
-	dir := t.TempDir()
 	hash, err := bcrypt.GenerateFromPassword([]byte("wonderland1"), bcryptCost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = updateUsers(dir, func(f *userFile) error {
-		f.Users = append(f.Users, User{Username: "alice", PasswordHash: string(hash), Groups: []string{"dev"}, CreatedAt: time.Now()})
-		return nil
-	})
+	s, err := newServer(testToken, testDB(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newServer(testToken, dir)
-	if err != nil {
+	if err := s.store.add(t.Context(), User{Username: "alice", PasswordHash: string(hash), Groups: []string{"dev"}, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	env := &testEnv{t: t, s: s, dir: dir, now: time.Unix(1_700_000_000, 0)}
+	env := &testEnv{t: t, s: s, now: time.Unix(1_700_000_000, 0)}
 	clock := func() time.Time { return env.now }
 	s.users.now = clock
 	s.addresses.now = clock
-	s.store.now = clock
 	return env
 }
 
@@ -319,8 +325,16 @@ func (e *testEnv) session(sub, externalID string) (int, string) {
 }
 
 func (e *testEnv) aliceFingerprint() string {
-	u, _ := e.s.store.lookup("alice")
-	return fingerprint(e.s.key, u.PasswordHash)
+	e.t.Helper()
+	u, _, err := e.s.store.lookup(e.t.Context(), "alice")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	fp, err := e.s.store.fingerprintOf(e.t.Context(), &u)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return fp
 }
 
 func TestSessionCheck(t *testing.T) {
@@ -374,10 +388,9 @@ func TestUserLookup(t *testing.T) {
 func TestSessionCheckTracksGroups(t *testing.T) {
 	env := newTestEnv(t)
 	fp := env.aliceFingerprint()
-	if err := updateUsers(env.dir, func(f *userFile) error { f.Users[0].Groups = []string{}; return nil }); err != nil {
+	if err := env.s.store.setGroups(t.Context(), "alice", nil); err != nil {
 		t.Fatal(err)
 	}
-	env.now = env.now.Add(2 * time.Second)
 	if _, body := env.session("user:default/alice", fp); body != `{"identity":{"sub":"alice"}}` {
 		t.Fatalf("%s", body)
 	}
@@ -386,10 +399,9 @@ func TestSessionCheckTracksGroups(t *testing.T) {
 func TestSessionCheckEndsWithUser(t *testing.T) {
 	env := newTestEnv(t)
 	fp := env.aliceFingerprint()
-	if err := updateUsers(env.dir, func(f *userFile) error { f.Users = nil; return nil }); err != nil {
+	if err := env.s.store.remove(t.Context(), "alice"); err != nil {
 		t.Fatal(err)
 	}
-	env.now = env.now.Add(2 * time.Second)
 	if _, body := env.session("user:default/alice", fp); body != `{"identity":null}` {
 		t.Fatalf("removed user: %s", body)
 	}
@@ -402,10 +414,9 @@ func TestSessionCheckEndsWithPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := updateUsers(env.dir, func(f *userFile) error { f.Users[0].PasswordHash = string(hash); return nil }); err != nil {
+	if err := env.s.store.setPassword(t.Context(), "alice", string(hash)); err != nil {
 		t.Fatal(err)
 	}
-	env.now = env.now.Add(2 * time.Second)
 	if _, body := env.session("user:default/alice", fp); body != `{"identity":null}` {
 		t.Fatalf("after a password change: %s", body)
 	}
@@ -419,12 +430,47 @@ func TestAuthenticateIgnoresCookies(t *testing.T) {
 	}
 }
 
-func TestNoUsersFileIsEmptyStore(t *testing.T) {
-	s, err := newServer(testToken, t.TempDir())
+// Signing everyone out ends sessions made before it, at once.
+func TestSignOut(t *testing.T) {
+	env := newTestEnv(t)
+	fp := env.aliceFingerprint()
+	if err := env.s.store.signOut(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := env.session("user:default/alice", fp); body != `{"identity":null}` {
+		t.Errorf("still signed in: %s", body)
+	}
+	if _, body := env.session("user:default/alice", env.aliceFingerprint()); body == `{"identity":null}` {
+		t.Error("a session made since is not taken")
+	}
+}
+
+// With the database away, core hears 503 and refuses the request: nobody is
+// taken for a guest, no session ends, and no failure counts.
+func TestStoreDown(t *testing.T) {
+	db, err := records.Open(t.Context(), records.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.store.count() != 0 {
-		t.Fatal("expected no users")
+	defer db.Close()
+	s, err := newServer(testToken, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyConfig([]byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	env := &testEnv{t: t, s: s, now: time.Unix(1_700_000_000, 0)}
+	for path, body := range map[string]string{
+		"authenticate": `{"headers":{"Authorization":["` + basic("alice", "wonderland1") + `"]}}`,
+		"session":      `{"sub":"user:default/alice","externalId":"x"}`,
+		"user":         `{"sub":"user:default/alice"}`,
+	} {
+		if rec := env.do("POST", "/_kigumi/cap/auth.v1/"+path, body, nil); rec.Code != 503 || !strings.Contains(rec.Body.String(), "store_unavailable") {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := env.login("alice", "wonderland1", "L1", nil); rec.Code != 503 || !strings.Contains(rec.Body.String(), "Sign-in is unavailable") {
+		t.Errorf("form: %d %s", rec.Code, rec.Body)
 	}
 }
