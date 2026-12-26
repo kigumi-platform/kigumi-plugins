@@ -148,7 +148,7 @@ func TestListSecrets(t *testing.T) {
 	wd.flush()
 	denied := 0
 	for _, e := range contracts.AuditEvents()[before:] {
-		if e.Type == "secrets.secret.discover" && e.Outcome == "denied" {
+		if e.Type == "secrets.secret.discover" && e.Outcome == "denied" && e.Reason == "forbidden" {
 			denied++
 		}
 	}
@@ -314,7 +314,7 @@ func (wd *world) validate(id, mode string, es ...obj) map[string][]string {
 
 func TestValidate(t *testing.T) {
 	wd := newWorld(t)
-	if rec := wd.do("GET", "/_kigumi/cap/entity-validator.v1/kinds", "", ""); !strings.Contains(rec.Body.String(), `["component","repository","secretstore","workflow"]`) || !strings.Contains(rec.Body.String(), `"needsCaller":true`) {
+	if rec := wd.do("GET", "/_kigumi/cap/entity-validator.v1/kinds", "", ""); !strings.Contains(rec.Body.String(), `["component","instance","repository","secretstore","workflow"]`) || !strings.Contains(rec.Body.String(), `"needsCaller":true`) {
 		t.Error(rec.Body)
 	}
 	wf := func(owner string, refs obj) obj {
@@ -443,6 +443,7 @@ func TestTold(t *testing.T) {
 // TestWatch runs the background work whole: status, events and metrics.
 func TestWatch(t *testing.T) {
 	wd := newWorld(t)
+	wd.put(entityOf("Instance", "api-live", obj{"owner": payments, "instanceOf": "component:default/api", "secrets": obj{"gone": sref(prod, "gone", "")}}))
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); wd.s.watch(ctx) }()
@@ -474,6 +475,11 @@ func TestWatch(t *testing.T) {
 	wait("event", func() bool {
 		return slices.ContainsFunc(wd.published, func(e obj) bool {
 			return e["type"] == secretChanged && e["subject"] == "workflow:default/deploy" && e["to"].([]any)[0] == payments
+		})
+	})
+	wait("event for the component of an instance", func() bool {
+		return slices.ContainsFunc(wd.published, func(e obj) bool {
+			return e["type"] == secretChanged && e["subject"] == "component:default/api"
 		})
 	})
 	metric := func(want string) func() bool {

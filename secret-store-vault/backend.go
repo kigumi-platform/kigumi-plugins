@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
 )
@@ -355,6 +356,12 @@ func (c *connectionConfig) cli() string {
 }
 
 func (b *backend) readCommand(st secretstore.Store, full, property string) string {
+	// Shells differ on \ in quotes (fish takes it as an escape), and a
+	// terminal acts on control characters: no command is better than one that
+	// does something else when it is pasted.
+	if strings.ContainsFunc(mount(st)+property+full, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
+		return ""
+	}
 	cmd := b.conf.cli() + " kv get -mount=" + quote(mount(st))
 	if property != "" {
 		cmd += " -field=" + quote(property)

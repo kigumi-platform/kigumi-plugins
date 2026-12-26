@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
@@ -220,13 +222,17 @@ func (s *server) listStores(w http.ResponseWriter, r *http.Request) {
 	}
 	// Those the person can read, then those of them they can see into.
 	var refs []string
-	if _, err := s.catalog.List(r.Context(), catalog.Query{Kind: storeKind}, id, func(raw json.RawMessage) {
+	complete, err := s.catalog.List(r.Context(), catalog.Query{Kind: storeKind}, id, func(raw json.RawMessage) {
 		if d, err := readDocument(raw); err == nil {
 			if st := x.stores[d.ref()]; st != nil && (owner == "" || st.Owner == owner) && st.Ref > after {
 				refs = append(refs, st.Ref)
 			}
 		}
-	}); err != nil {
+	})
+	if err == nil && !complete {
+		err = errors.New("the catalog hasn't read every source yet")
+	}
+	if err != nil {
 		catalogFailed(w, r, err)
 		return
 	}
@@ -251,9 +257,30 @@ func (s *server) listStores(w http.ResponseWriter, r *http.Request) {
 
 // discovered records that the person listed a folder, or was refused.
 func (s *server) discovered(r *http.Request, st *store, path, outcome, reason string) {
+	s.record(r, st, map[string]any{"path": path}, outcome, reason)
+}
+
+// looked records that the person saw the secrets ref names, for each store
+// they are in.
+func (s *server) looked(r *http.Request, x *index, ref string, ans *entityAnswer) {
+	var in []string
+	for _, it := range ans.Items {
+		in = append(in, it.Store)
+	}
+	for _, p := range ans.Paths {
+		in = append(in, p.Store.Store)
+	}
+	slices.Sort(in)
+	for _, st := range slices.Compact(in) {
+		if x.stores[st] != nil {
+			s.record(r, x.stores[st], map[string]any{"entity": ref}, audit.Success, "")
+		}
+	}
+}
+
+func (s *server) record(r *http.Request, st *store, data map[string]any, outcome, reason string) {
 	_, rest, _ := strings.Cut(st.Ref, ":")
 	ns, name, _ := strings.Cut(rest, "/")
-	data := map[string]any{"path": path}
 	if reason != "" {
 		data["reason"] = reason
 	}
@@ -284,31 +311,12 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_path", "path: "+msg)
 		return
 	}
-	if len(q.Get("q")) > 128 || len(q.Get("cursor")) > 1024 {
+	if utf8.RuneCountInString(q.Get("q")) > 128 || len(q.Get("cursor")) > 1024 {
 		writeError(w, http.StatusBadRequest, "bad_request", "q is at most 128 characters, and cursor the nextCursor of the page before")
 		return
 	}
-	x := s.loadIndex(w, r)
-	if x == nil {
-		return
-	}
-	if _, err := s.catalog.ReadAs(r.Context(), ref, id); err != nil {
-		catalogFailed(w, r, err)
-		return
-	}
-	st := x.stores[ref]
+	x, st := s.openStore(w, r, id, ref, path)
 	if st == nil {
-		catalogFailed(w, r, catalog.ErrNotFound)
-		return
-	}
-	see, err := s.canSee(r.Context(), id, []string{ref})
-	if err != nil {
-		permissionFailed(w, r, err)
-		return
-	}
-	if !see[ref] {
-		s.discovered(r, st, path, audit.Denied, "forbidden")
-		writeError(w, http.StatusForbidden, "forbidden", "You don't have permission to see the secrets in this store. Ask its owner.")
 		return
 	}
 	root := ""
@@ -350,7 +358,10 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request) {
 		items[i].Secret = &v
 		views = append(views, &v)
 	}
-	s.usedBy(r.Context(), id, x, st, views)
+	if err := s.usedBy(r.Context(), id, x, st, views); err != nil {
+		catalogFailed(w, r, err)
+		return
+	}
 	s.discovered(r, st, path, audit.Success, "")
 	ans := map[string]any{"store": s.backends.storeOf(r.Context(), st), "path": path, "root": root, "items": items}
 	if l.URL != "" {
@@ -365,7 +376,7 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ans)
 }
 
-// entityRoot answers which of the entity's folders path is in, the deepest,
+// entityRoot answers which of the entity's folders path is in, the topmost,
 // or the request.
 func (s *server) entityRoot(w http.ResponseWriter, r *http.Request, id string, x *index, st *store, path string) (string, bool) {
 	ref, ok := refParam(w, r, "entity", "component:default/payments")
@@ -380,16 +391,18 @@ func (s *server) entityRoot(w http.ResponseWriter, r *http.Request, id string, x
 	root := ""
 	if e != nil {
 		for _, f := range e.Folders {
-			if f.Store == st.Ref && path != "" && under(path, f.Path) && len(f.Path) > len(root) {
+			if f.Store == st.Ref && path != "" && under(path, f.Path) && (root == "" || len(f.Path) < len(root)) {
 				root = f.Path
 			}
 		}
 	}
 	switch {
 	case root == "":
+		s.discovered(r, st, path, audit.Denied, "outside_entity")
 		writeError(w, http.StatusBadRequest, "bad_path", "path must be in a folder that the entity's secretPaths name")
 		return "", false
 	case !st.usable(e.Owner):
+		s.discovered(r, st, path, audit.Denied, "not_shared")
 		writeError(w, http.StatusConflict, "not_ready", cannotUse(e.Owner))
 		return "", false
 	}
@@ -421,8 +434,9 @@ func listFailed(w http.ResponseWriter, r *http.Request, st *store, err error) {
 	}
 }
 
-// usedBy fills in who uses each secret, of those the person can read.
-func (s *server) usedBy(ctx context.Context, id string, x *index, st *store, views []*secretView) {
+// usedBy fills in who uses each secret, of those the person can read. An
+// outage is an error, never one they can't read.
+func (s *server) usedBy(ctx context.Context, id string, x *index, st *store, views []*secretView) error {
 	users := make([][]string, len(views))
 	var ask []string
 	for i, v := range views {
@@ -432,11 +446,16 @@ func (s *server) usedBy(ctx context.Context, id string, x *index, st *store, vie
 	slices.Sort(ask)
 	ask = slices.Compact(ask)
 	ask = ask[:min(len(ask), maxReads)]
-	can := make([]bool, len(ask))
+	can, errs := make([]bool, len(ask)), make([]error, len(ask))
 	each(len(ask), func(i int) {
 		_, err := s.catalog.ReadAs(ctx, ask[i], id)
-		can[i] = err == nil
+		if can[i] = err == nil; !can[i] && !errors.Is(err, catalog.ErrNotFound) {
+			errs[i] = err
+		}
 	})
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
 	for i, v := range views {
 		for _, u := range users[i] {
 			at, ok := slices.BinarySearch(ask, u)
@@ -447,6 +466,7 @@ func (s *server) usedBy(ctx context.Context, id string, x *index, st *store, vie
 			v.UsedBy = append(v.UsedBy, u)
 		}
 	}
+	return nil
 }
 
 // readEntity reads an entity as the person sees it, nil without one, and in
@@ -493,6 +513,28 @@ func (e *entity) storesOf() []string {
 	return slices.DeleteFunc(slices.Compact(out), func(st string) bool { return st == "" })
 }
 
+// entityItem is a secret an entity names, and folderView a folder.
+type entityItem struct {
+	Field  string     `json:"field"`
+	Store  string     `json:"store"`
+	Secret secretView `json:"secret"`
+}
+
+type folderView struct {
+	Store storeHealth `json:"store"`
+	Path  string      `json:"path"`
+}
+
+// entityAnswer is what secrets.v1 answers of an entity's secrets.
+type entityAnswer struct {
+	Items    []entityItem `json:"items"`
+	Paths    []folderView `json:"paths"`
+	Withheld bool         `json:"withheld"`
+}
+
+// errPermission is that permissions couldn't be checked.
+var errPermission = errors.New("cannot check permissions")
+
 // entitySecrets answers the secrets an entity names.
 func (s *server) entitySecrets(w http.ResponseWriter, r *http.Request) {
 	id, ok := person(w, r)
@@ -507,29 +549,38 @@ func (s *server) entitySecrets(w http.ResponseWriter, r *http.Request) {
 	if x == nil {
 		return
 	}
-	mine, e, err := s.readEntity(r.Context(), x, ref, id)
+	ans, err := s.secretsOf(r.Context(), x, ref, id)
 	if err != nil {
-		catalogFailed(w, r, err)
+		entityFailed(w, r, err)
 		return
 	}
-	// The catalog leaves refs to what they can't read out of the person's.
-	// A store that isn't there is asked about too, and refused.
-	readable := mine.storesOf()
-	see, err := s.canSee(r.Context(), id, readable)
-	if err != nil {
+	s.looked(r, x, ref, ans)
+	writeJSON(w, http.StatusOK, ans)
+}
+
+// entityFailed answers a request secretsOf failed.
+func entityFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errPermission) {
 		permissionFailed(w, r, err)
 		return
 	}
-	type item struct {
-		Field  string     `json:"field"`
-		Store  string     `json:"store"`
-		Secret secretView `json:"secret"`
+	catalogFailed(w, r, err)
+}
+
+// secretsOf reads the secrets the entity ref names, as far as the person can
+// see into their stores. Its errors are the catalog's, or errPermission.
+func (s *server) secretsOf(ctx context.Context, x *index, ref, id string) (*entityAnswer, error) {
+	mine, e, err := s.readEntity(ctx, x, ref, id)
+	if err != nil {
+		return nil, err
 	}
-	type folderView struct {
-		Store storeHealth `json:"store"`
-		Path  string      `json:"path"`
+	// The catalog leaves refs to what they can't read out of the person's.
+	// A store that isn't there is asked about too, and refused.
+	see, err := s.canSee(ctx, id, mine.storesOf())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPermission, err)
 	}
-	items, folders, withheld := []item{}, []folderView{}, false
+	items, folders, withheld := []entityItem{}, []folderView{}, false
 	by := map[string][]int{} // the items to look up, by store
 	for _, f := range e.Refs[:min(len(e.Refs), maxItems)] {
 		st := x.stores[f.Store]
@@ -538,12 +589,12 @@ func (s *server) entitySecrets(w http.ResponseWriter, r *http.Request) {
 			withheld = true
 			continue
 		case st == nil:
-			items = append(items, item{f.Field, f.Store, unusable(f, "This SecretStore isn't in the catalog.")})
+			items = append(items, entityItem{f.Field, f.Store, unusable(f, "This SecretStore isn't in the catalog.")})
 		case !st.usable(e.Owner):
-			items = append(items, item{f.Field, f.Store, unusable(f, cannotUse(e.Owner))})
+			items = append(items, entityItem{f.Field, f.Store, unusable(f, cannotUse(e.Owner))})
 		default:
 			by[f.Store] = append(by[f.Store], len(items))
-			items = append(items, item{f.Field, f.Store, secretView{Secret: secretstore.Secret{Key: f.Key, Property: f.Prop}}})
+			items = append(items, entityItem{f.Field, f.Store, secretView{Secret: secretstore.Secret{Key: f.Key, Property: f.Prop}}})
 		}
 	}
 	stores := make([]string, 0, len(by))
@@ -556,7 +607,7 @@ func (s *server) entitySecrets(w http.ResponseWriter, r *http.Request) {
 		for j, k := range at {
 			names[j] = secretstore.Name{Key: items[k].Secret.Key, Property: items[k].Secret.Property}
 		}
-		got, err := s.backends.lookup(r.Context(), st, names, freshFor)
+		got, err := s.backends.lookup(ctx, st, names, freshFor)
 		for j, k := range at {
 			if got == nil {
 				items[k].Secret.State, items[k].Secret.Message = notUsable, refusal(err)
@@ -577,11 +628,79 @@ func (s *server) entitySecrets(w http.ResponseWriter, r *http.Request) {
 		case !st.usable(e.Owner):
 			h.Title, h.Owner, h.Message = st.Title, st.Owner, cannotUse(e.Owner)
 		default:
-			h = s.backends.storeOf(r.Context(), st)
+			h = s.backends.storeOf(ctx, st)
 		}
 		folders = append(folders, folderView{h, f.Path})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "paths": folders, "withheld": withheld})
+	return &entityAnswer{items, folders, withheld}, nil
+}
+
+// openStore is the store ref once the person may see what is in it. On nil
+// it has answered. folder is where they look, for the audit trail.
+func (s *server) openStore(w http.ResponseWriter, r *http.Request, id, ref, folder string) (*index, *store) {
+	x := s.loadIndex(w, r)
+	if x == nil {
+		return nil, nil
+	}
+	if _, err := s.catalog.ReadAs(r.Context(), ref, id); err != nil {
+		catalogFailed(w, r, err)
+		return nil, nil
+	}
+	st := x.stores[ref]
+	if st == nil {
+		catalogFailed(w, r, catalog.ErrNotFound)
+		return nil, nil
+	}
+	see, err := s.canSee(r.Context(), id, []string{ref})
+	if err != nil {
+		permissionFailed(w, r, err)
+		return nil, nil
+	}
+	if !see[ref] {
+		s.discovered(r, st, folder, audit.Denied, "forbidden")
+		writeError(w, http.StatusForbidden, "forbidden", "You don't have permission to see the secrets in this store. Ask its owner.")
+		return nil, nil
+	}
+	return x, st
+}
+
+// folderOf is the folder a secret is in, "" for the store's own.
+func folderOf(key string) string {
+	return key[:max(strings.LastIndex(key, "/"), 0)]
+}
+
+// oneSecret answers a secret of a store by its key, with the names of its
+// properties, which a folder's page doesn't have.
+func (s *server) oneSecret(w http.ResponseWriter, r *http.Request) {
+	id, ok := person(w, r)
+	if !ok {
+		return
+	}
+	ref, ok := refParam(w, r, "store", "secretstore:default/payments-prod")
+	if !ok {
+		return
+	}
+	key := r.URL.Query().Get("key")
+	msg := speccatalog.CheckSecretPath(key)
+	if len(key) > 512 {
+		msg = "at most 512 bytes"
+	}
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_path", "key: "+msg)
+		return
+	}
+	folder := folderOf(key)
+	_, st := s.openStore(w, r, id, ref, folder)
+	if st == nil {
+		return
+	}
+	got, err := s.backends.lookup(r.Context(), st, []secretstore.Name{{Key: key}}, freshFor)
+	if len(got) != 1 {
+		listFailed(w, r, st, err)
+		return
+	}
+	s.discovered(r, st, folder, audit.Success, "")
+	writeJSON(w, http.StatusOK, s.view(got[0]))
 }
 
 // refusal is why a store can't be used, for people.

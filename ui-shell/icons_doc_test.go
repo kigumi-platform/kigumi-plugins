@@ -24,6 +24,7 @@ var pageIconUses = map[string]string{
 	"copy":     "Copy to the clipboard",
 	"download": "Download",
 	"external": "Opens outside, in a new tab",
+	"folder":   "A folder",
 
 	"x":     "Close, deny or remove",
 	"alert": "A warning",

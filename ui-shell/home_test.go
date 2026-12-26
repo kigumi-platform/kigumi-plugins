@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -225,7 +226,7 @@ var knownIcons = spec.Icons
 // icons. They are kept in groups, in the sprite and the docs too: what a
 // button does, then how a thing stands, then what a thing is.
 var pageIcons = []string{
-	"more", "edit", "copy", "download", "external", // actions
+	"more", "edit", "copy", "download", "external", "folder", // actions
 	"x", "alert", "star", // states
 	"braces", "terminal", "monitor", "globe", "clock", // things
 }
@@ -313,5 +314,19 @@ func TestStatusPage(t *testing.T) {
 	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
 	if menu[0]["path"] != "/status" || menu[0]["permission"] != "core.status.read" || menu[0]["section"] != "help" {
 		t.Errorf("menu %v", menu)
+	}
+}
+
+// Someone whose User has no display name is shown by user name, not by a
+// whole ref, which is under it in the menu.
+func TestUserNameWithoutDisplayName(t *testing.T) {
+	b, err := os.ReadFile("web/shell.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`String(u.name || sub.split("/").pop())`, `sub && sub !== name ?`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("shell.js has no %s", want)
+		}
 	}
 }

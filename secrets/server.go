@@ -24,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
 )
@@ -102,9 +103,16 @@ func newServer(token, coreURL string, sn *seen) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/secrets.v1/locations", s.locations)
 	s.mux.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.validatedKinds)
 	s.mux.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.validate)
-	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.extensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.presence)
+	const pickers = "/_kigumi/cap/" + picker.Capability + "/pickers"
+	s.mux.HandleFunc("GET "+pickers, s.listPickers)
+	s.mux.HandleFunc("GET "+pickers+"/{id}", s.suggest)
+	s.mux.HandleFunc("GET "+pickers+"/{id}/values", s.lookupValues)
+	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
+	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
 
@@ -217,7 +225,11 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"title":       "Secrets",
 		"description": "Shows which secrets teams have, how they are and what uses them, never their values",
-		"provides":    []string{capability, validatorCapability},
+		"provides":    []string{capability, validatorCapability, entityUICapability, picker.Capability},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the tabs' module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Secrets", "icon": "lock", "order": 45}},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{secretstore.Capability, "permission.v1", "notify.v1", "entity-status.v1"},
 		"whenDown": map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse", secretstore.Capability: "hide",

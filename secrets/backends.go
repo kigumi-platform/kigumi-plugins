@@ -425,6 +425,10 @@ func (b *backends) list(ctx context.Context, st *store, q url.Values) (*listing,
 	q.Set("store", st.Ref)
 	var l listing
 	if err := b.ask(ctx, c, "list", "", "/secrets?"+q.Encode(), nil, &l); err != nil {
+		// The rest was checked before, so it is the cursor it refuses.
+		if br := (*badRequest)(nil); errors.As(err, &br) && q.Has("cursor") {
+			return nil, &badRequest{"bad_cursor", "cursor must be the nextCursor of the page before"}
+		}
 		return nil, err
 	}
 	return &l, nil

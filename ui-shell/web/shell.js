@@ -1088,6 +1088,7 @@ class KigumiShell extends HTMLElement {
   #onKey = (e) => this.#key(e);
   #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
   #onChange = (e) => this.#pageChange(e);
+  #onToggle = (e) => this.#pageToggle(e);
   // The device's setting changed: the page follows it while no theme is
   // chosen, at once, as for a chosen one.
   #onScheme = () => {
@@ -1161,6 +1162,7 @@ class KigumiShell extends HTMLElement {
     document.addEventListener("keydown", this.#onKey);
     document.addEventListener("click", this.#onClick);
     document.addEventListener("change", this.#onChange);
+    document.addEventListener("toggle", this.#onToggle, true);
     darkQuery?.addEventListener?.("change", this.#onScheme);
     this.#syncTheme(); // the OS setting may have changed while disconnected
     if (this.#started) return; // moved in the DOM: keep the chrome and data
@@ -1206,6 +1208,7 @@ class KigumiShell extends HTMLElement {
     document.removeEventListener("keydown", this.#onKey);
     document.removeEventListener("click", this.#onClick);
     document.removeEventListener("change", this.#onChange);
+    document.removeEventListener("toggle", this.#onToggle, true);
     darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
@@ -1519,7 +1522,9 @@ class KigumiShell extends HTMLElement {
       if (login) box.append(h("a", { class: "signin", href: signInURL(login) }, "Sign in"));
       return;
     }
-    const name = String(u.name || u.sub || "");
+    // Without a display name, the user name: alice for user:default/alice.
+    const sub = String(u.sub ?? "");
+    const name = String(u.name || sub.split("/").pop());
     const groups = Array.isArray(u.groups) ? u.groups : [];
     const icon = rowIcon;
     const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, icon("monitor"), "Match system theme");
@@ -1535,7 +1540,7 @@ class KigumiShell extends HTMLElement {
       h("div", { class: "who" },
         h("strong", {}, name),
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
-        u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
+        sub && sub !== name ? h("span", { class: "muted" }, sub) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
       // With a Settings page, the person's own pages are its sections;
       // an older core lists them here.
@@ -1646,12 +1651,63 @@ class KigumiShell extends HTMLElement {
     for (const m of document.querySelectorAll("details.k-menu[open]")) {
       if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
     }
+    // Opened here, not by the browser: its toggle event comes after the menu
+    // is drawn, and placing it then would show it jump.
+    const m = t?.closest("details.k-menu > summary, a, button, input, label")?.parentElement;
+    this.#giveBackRoom();
+    if (m?.matches("details.k-menu") && !e.defaultPrevented) {
+      e.preventDefault();
+      m.open = !m.open;
+      this.#placeMenu(m);
+    }
     const btn = t?.closest("[data-k-copy], [data-k-copy-text]");
     if (!btn) return;
     const text = btn.hasAttribute("data-k-copy-text")
       ? btn.getAttribute("data-k-copy-text")
       : document.getElementById(btn.getAttribute("data-k-copy"))?.textContent;
     this.#copy(text ?? "", btn);
+  }
+
+  // Page helper: an open .k-menu stays inside what would cut it off, the
+  // window or a box that clips, such as an entity page's extension. It opens
+  // upwards when there is no room below, and the box grows when there is none
+  // above either.
+  #pageToggle(e) {
+    const m = e.target;
+    if (m instanceof HTMLDetailsElement && m.matches(".k-menu")) this.#placeMenu(m);
+  }
+
+  // giveBackRoom ends the room made for a menu that is closed or gone.
+  #giveBackRoom() {
+    for (const box of document.querySelectorAll("[data-k-menu-room]")) {
+      if (box.querySelector("details.k-menu[open]")) continue;
+      box.style.minHeight = "";
+      box.removeAttribute("data-k-menu-room");
+    }
+  }
+
+  #placeMenu(m) {
+    m.removeAttribute("data-k-up");
+    const panel = m.querySelector(":scope > div");
+    let box = m.parentElement;
+    while (box) {
+      const c = getComputedStyle(box);
+      if (/paint|strict|content/.test(c.contain) || c.overflowY !== "visible") break;
+      box = box.parentElement;
+    }
+    if (box === document.body || box === document.documentElement) box = null;
+    this.#giveBackRoom();
+    if (!m.open || !panel) return;
+    const at = m.getBoundingClientRect();
+    const need = panel.getBoundingClientRect().height + 8;
+    const clip = box?.getBoundingClientRect();
+    const top = Math.max(clip?.top ?? 0, this.shadowRoot?.querySelector("header")?.getBoundingClientRect().bottom ?? 0);
+    if (at.bottom + need <= Math.min(clip?.bottom ?? Infinity, innerHeight)) return;
+    if (at.top - need >= top) m.setAttribute("data-k-up", "");
+    else if (clip && at.bottom + need > clip.bottom) {
+      box.style.minHeight = `${Math.ceil(at.bottom + need - clip.top)}px`;
+      box.setAttribute("data-k-menu-room", "");
+    }
   }
 
   // Page helper: a <form data-k-autosubmit> submits itself when one of its

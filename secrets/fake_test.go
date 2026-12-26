@@ -77,6 +77,7 @@ type world struct {
 	limited    bool
 	checking   bool // the catalog is what calls the plugin
 	noAuthz    bool
+	broken     map[string]bool // refs whose read fails
 	calls      map[string]int
 	notes      []obj
 	noteStatus int
@@ -218,7 +219,7 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			return obj{"ref": strings.ToLower(name), "name": name, "versions": []obj{{"apiVersion": "kigumi/v1", "refFields": fields, "secretRefs": refs}}}
 		}
-		writeJSON(w, 200, obj{"items": []obj{v("Component", nil, true), v("Workflow", []string{"secrets{}"}, false),
+		writeJSON(w, 200, obj{"items": []obj{v("Component", nil, true), v("Instance", []string{"secrets{}"}, true), v("Workflow", []string{"secrets{}"}, false),
 			v("Repository", []string{"credentials.read", "credentials.write"}, false), v("Group", nil, false), v("SecretStore", nil, false)}})
 	case path == "/_kigumi/cap/catalog.v1/entities":
 		items := []obj{}
@@ -230,6 +231,10 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, obj{"items": items, "total": len(items), "complete": !wd.incomplete})
 	case strings.HasPrefix(path, "/_kigumi/cap/catalog.v1/entities/"):
 		ref := strings.Replace(strings.TrimPrefix(path, "/_kigumi/cap/catalog.v1/entities/"), "/", ":", 1)
+		if wd.broken[ref] {
+			writeError(w, 503, "catalog_unavailable", "")
+			return
+		}
 		e, ok := wd.entities[ref]
 		if !ok || wd.reads[id][ref] {
 			writeError(w, 404, "entity_not_found", "no entity")
@@ -380,7 +385,7 @@ func (wd *world) backend(w http.ResponseWriter, r *http.Request, plugin, op stri
 	case "secrets":
 		q, items, folders := r.URL.Query(), []obj{}, map[string]bool{}
 		if q.Get("cursor") == "bad" {
-			writeError(w, 400, "bad_cursor", "cursor must be the nextCursor of the page before")
+			writeError(w, 400, "bad_request", "cursor isn't one this list gave")
 			return
 		}
 		prefix := ""

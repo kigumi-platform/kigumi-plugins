@@ -64,6 +64,7 @@ A suggestion needs a `value`, which the field takes, and a `label`. The rest is 
 | `detail` | Facts for the preview card. |
 | `href` | Where to open it. |
 | `disabled` | Why it can't be picked. It is still listed. |
+| `search` | For a row that is a group, such as a folder: what to search for to see what is in it. Choosing the row does that. Set `disabled` too. |
 | `problems` | How many problems it has. |
 | `limited` | `true`: the user can only find it, not read it. Send only what finding shows. |
 | `starred` | `true`: the user starred it. List these first. |

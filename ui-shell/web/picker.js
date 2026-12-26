@@ -1292,8 +1292,9 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   }
 
   #row(it, i, q) {
-    const why = typeof it.disabled === "string" ? it.disabled : "";
-    const ic = kindIcon(it.group);
+    const opens = typeof it.search === "string" && it.search !== "";
+    const why = typeof it.disabled === "string" && !opens ? it.disabled : "";
+    const ic = opens ? "folder" : kindIcon(it.group);
     const problems = Number.isInteger(it.problems) && it.problems > 0 ? it.problems : 0;
     return h("li", { id: `${this.#id}-${i}`, role: "option", "aria-selected": "false", "aria-disabled": why ? "true" : null, class: why ? "k-picker-disabled" : null, "data-i": i },
       ic ? icon(ic) : null,
@@ -1390,6 +1391,13 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     if (!it) return;
     if (it.more) {
       this.#loadMore();
+      return;
+    }
+    // A group, such as a folder: look in it, as if its name were typed.
+    if (typeof it.search === "string" && it.search) {
+      this.#box.value = it.search;
+      this.#box.focus();
+      this.#box.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
     if (typeof it.disabled === "string") {
@@ -1573,7 +1581,7 @@ export function previewCard(it, { open = true, full = false } = {}) {
   const detail = Array.isArray(it?.detail) ? it.detail.filter((d) => typeof d?.label === "string" && typeof d.value === "string") : [];
   const badges = (Array.isArray(it?.badges) ? it.badges : []).filter((b) => typeof b?.label === "string" && b.label).slice(0, 5);
   const href = open ? safeHref(it?.href) : "";
-  const why = typeof it?.disabled === "string" ? it.disabled : "";
+  const why = typeof it?.disabled === "string" && !it.search ? it.disabled : "";
   const limited = it?.limited === true;
   const second = full && typeof it?.description === "string" ? it.description : "";
   if (typeof it?.label !== "string" || (!detail.length && !href && !why && !limited && !(full && (badges.length || second)))) return [];

@@ -300,9 +300,16 @@ func (s *server) reconcile(ctx context.Context, ref string) (controller.Result, 
 			tell[t] = append(tell[t], v)
 		}
 	}
+	told := map[string]bool{} // each page once
 	for _, e := range x.uses[ref] {
 		if slices.ContainsFunc(e.Refs, func(r named) bool { return r.Store == ref && slices.Contains(changed, r.Key) }) {
-			s.events.PublishContext(ctx, events.Event{Type: secretChanged, Subject: e.Ref, To: owners(e.Owner, st.Owner)})
+			// The page of what it is an instance of shows its secrets too.
+			for _, page := range []string{e.Ref, e.InstanceOf} {
+				if page != "" && !told[page] {
+					told[page] = true
+					s.events.PublishContext(ctx, events.Event{Type: secretChanged, Subject: page, To: owners(e.Owner, st.Owner)})
+				}
+			}
 		}
 	}
 	for _, t := range []string{topicMissing, topicExpiring} {

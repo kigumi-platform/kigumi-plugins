@@ -7,6 +7,8 @@ It asks the plugins that connect secret backends, such as [secret-store-vault](.
 | You want to | Read |
 |---|---|
 | Turn it on | [Quick start](#quick-start) |
+| Find a secret, or see what an app uses | [In the browser](#in-the-browser) |
+| Let someone pick a secret in a form | [Pick a secret in a form](#pick-a-secret-in-a-form) |
 | Let people see their secrets | [Permissions](#permissions) |
 | Catch a missing secret in a pull request | [Pull requests](#pull-requests) |
 | Know what the owner of a secret is told | [Notifications](#notifications) |
@@ -38,6 +40,65 @@ It asks the plugins that connect secret backends, such as [secret-store-vault](.
 
 An app with many secrets can name a folder instead, with `spec.secretPaths`.
 
+## In the browser
+
+- **Secrets**, in the sidebar, lists the stores you can see into.
+- **A store's Secrets tab** shows what is in it, one folder at a time.
+- **An app's or workflow's Secrets tab** shows the secrets and folders it names. A component's tab also has those of its instances, by environment.
+
+There is no tab when you can't see any of the secrets.
+
+### Folders, secrets and properties
+
+| You see | It is |
+|---|---|
+| A folder icon, and a name that ends in `/` | A folder. Click it to go in. |
+| A lock icon | A secret. Click its name to see its properties. |
+| **Property** or **Properties** | The names of the values in a secret, such as `username` and `password`. |
+
+Vault uses the word "key" for something else:
+
+| In `secret/teams/payments/prod/github` | Vault calls it | kigumi calls it |
+|---|---|---|
+| `github`, where the secret is in the store | Path | `key` |
+| `token`, one of the values in the secret | Key | `property` |
+
+The same words are in entities: `{store: payments-prod, key: github, property: token}`.
+
+In Vault, one name can be both a secret and a folder. It then has two rows.
+
+The whole path is above the list, and in the page's address, so you can share a link to a folder. You can't go above the store's path, or above the app's folder when you came from an app.
+
+Search finds part of a name in the open folder. It doesn't look in the folders inside it.
+
+### Read or change a value
+
+kigumi doesn't show values. Each secret's menu takes you to where they are:
+
+- **Open in Vault** opens the secret in the backend's own pages.
+- **Copy read command** copies a command to run in your terminal. It needs your own access to the backend.
+- **Copy path** copies the whole path.
+- **Copy reference** copies what to write in an entity to use the secret.
+
+## Pick a secret in a form
+
+The picker `secrets/secret` suggests the keys in a store. In a Workflow's form:
+
+```yaml
+fields:
+  STORE:
+    entity: {kinds: [secretstore]}
+  KEY:
+    picker:
+      source: secrets/secret
+      params: {field: STORE}         # the field that has the store
+      depends: [STORE]
+```
+
+For one fixed store, use `params: {store: "secretstore:default/payments-prod"}` without `depends`.
+
+Click a folder to look in it, or type its name and `/`. The form gets the key, never the value. People only see suggestions from stores they can see into.
+
 ## Who can use a store
 
 An entity can use a `SecretStore` when its owner owns the store, or is in the store's `sharedWith`. Who looks, or who starts a run, makes no difference.
@@ -55,7 +116,7 @@ Without a permission plugin, everyone can see them.
 
 **The plugin** reads the catalog as itself. Grant it `catalog.entity.read` on every `SecretStore`, on what names secrets, and on what those refer to. What it can't read, it can't check.
 
-Each time someone lists a store's secrets, or is refused, the audit trail has a `secrets.secret.discover` event with the store and the folder.
+Each time someone lists or looks up a store's secrets, on the page or in a form, or is refused, the audit trail has a `secrets.secret.discover` event with the store and the folder. Opening an app's Secrets tab gives one for each store it shows secrets of, with the app.
 
 ## What a secret's state means
 

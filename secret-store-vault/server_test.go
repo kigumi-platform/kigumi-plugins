@@ -19,6 +19,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/secretstore"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
@@ -479,6 +480,13 @@ func TestLinksAndCommands(t *testing.T) {
 	}
 	if s := got[1]; s.ReadCommand != "vault kv get -mount=secret -- 'teams/payments/prod/odd name?#%'" {
 		t.Errorf("%+v", s)
+	}
+	b := &backend{conf: &connectionConfig{Type: typeVault}}
+	var st secretstore.Store
+	for _, prop := range []string{`a\'; echo INJECTED #`, "a\x1b[201~", "a\nb"} { // shells and terminals differ on these
+		if cmd := b.readCommand(st, "teams/x", prop); cmd != "" {
+			t.Errorf("%q", cmd)
+		}
 	}
 	if q := quote("a'; rm -rf $HOME"); q != `'a'\''; rm -rf $HOME'` {
 		t.Error(q)

@@ -291,6 +291,7 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | ![copy](icons/copy.svg) | `copy` | Copy to the clipboard |
 | ![download](icons/download.svg) | `download` | Download |
 | ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
+| ![folder](icons/folder.svg) | `folder` | A folder |
 | ![x](icons/x.svg) | `x` | Close, deny or remove |
 | ![alert](icons/alert.svg) | `alert` | A warning |
 | ![star](icons/star.svg) | `star` | Star, or starred |

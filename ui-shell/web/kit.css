@@ -147,6 +147,13 @@
   box-sizing: border-box;
 }
 
+/* What opens looks like it can be clicked. */
+:where(summary) { cursor: pointer; }
+:where(td summary):hover { color: var(--k-primary); }
+
+/* An icon in a line of text sits on the line, not above it. */
+:where(td, p, li, a, span, td summary) > :where(svg[aria-hidden]) { vertical-align: -0.15em; }
+
 /* Icons never take the click: it goes to the link or button around them.
    Some browsers otherwise hit-test into a <use> element's referenced tree
    and the click misses the link. */
@@ -1338,6 +1345,9 @@ kigumi-shell[tone="danger"] {
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
 }
 
+/* The shell opens a menu upwards when it would be cut off below. */
+.k-menu[data-k-up] > div { top: auto; bottom: calc(100% + 0.3rem); }
+
 .k-menu > div > a,
 .k-menu > div > button {
   display: flex;
@@ -1345,6 +1355,7 @@ kigumi-shell[tone="danger"] {
   justify-content: flex-start;
   gap: 0.55rem;
   width: 100%;
+  margin: 0 !important; /* not the space between a row's buttons */
   padding: 0.42rem 0.65rem;
   font: inherit;
   font-size: 0.875rem;

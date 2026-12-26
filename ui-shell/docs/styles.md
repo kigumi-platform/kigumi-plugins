@@ -68,7 +68,7 @@ Mark the current link with `aria-current="page"` in both of these:
 | `.k-tabs` | Links as tabs. Those that don't fit go in a More menu, never the current one. |
 | `.k-nav` | Links down the side, in nested lists. For a section without a page, use `<details>` with its title as the `<summary>`. |
 
-`.k-menu` is a menu that opens. It closes with a click elsewhere or `Escape`:
+`.k-menu` is a menu that opens. It closes with a click elsewhere or `Escape`, and opens upwards when there is no room below:
 
 ```html
 <details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>

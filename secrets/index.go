@@ -50,6 +50,7 @@ type folder struct{ Store, Path string }
 // entity is one that names secrets.
 type entity struct {
 	Ref, Owner string
+	InstanceOf string // what an instance is one of
 	Refs       []named
 	Folders    []folder
 }
@@ -132,7 +133,8 @@ func (d *document) entity(kinds map[string]kindFields) *entity {
 	var spec map[string]any
 	json.Unmarshal(d.Spec, &spec)
 	owner, _ := spec["owner"].(string)
-	e := &entity{Ref: d.ref(), Owner: strings.ToLower(owner)}
+	of, _ := spec["instanceOf"].(string)
+	e := &entity{Ref: d.ref(), Owner: strings.ToLower(owner), InstanceOf: strings.ToLower(of)}
 	for _, path := range k.refs {
 		walk(spec, strings.Split(path, "."), "spec", "", func(at, name string, v any) {
 			m, _ := v.(map[string]any)
@@ -256,6 +258,16 @@ func (s *server) fetchIndex(ctx context.Context) (*index, bool, error) {
 		}
 	}
 	return x, complete, nil
+}
+
+// kindRefs are the kinds whose entities can name a secret, sorted.
+func (x *index) kindRefs() []string {
+	var out []string
+	for _, k := range x.kinds {
+		out = append(out, k.kind)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // concerns reports whether a change can change the index.

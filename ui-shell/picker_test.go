@@ -522,6 +522,20 @@ func TestPickerOneTransport(t *testing.T) {
 	}
 }
 
+// A row that is a group, such as a folder, searches in it when it is chosen,
+// and is never taken as a value.
+func TestPickerOpensGroups(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pick, _ := strings.Cut(string(b), "\n  #pick(i) {")
+	group, _, ok := strings.Cut(pick, "#add(")
+	if !ok || !strings.Contains(group, `if (typeof it.search === "string" && it.search) {`) || !strings.Contains(group, `dispatchEvent(new Event("input"`) {
+		t.Error("#pick does not search in a group before it takes a value")
+	}
+}
+
 // A row the provider marks disabled cannot be picked, whether by click or by
 // Enter (both go through #pick), and a value the user kept that lookup marks
 // disabled is drawn as one that cannot be used, as a chip and as a single
