@@ -33,6 +33,17 @@ slog.Info("listening", "addr", ln.Addr().String()) // the port chosen for :0
 
 The SDK's tests fail a plugin in this repository that has a default for `-listen`, opens its own listener, or lacks `-probe`.
 
+## `memlimit`
+
+Go doesn't look at the memory limit of its container. `listener.Open` calls `memlimit.Follow` for you, which has Go free memory more often near that limit. You only call it yourself if you don't use `listener`:
+
+```go
+memlimit.Follow() // before you load anything large
+```
+
+- **`GOMEMLIMIT`** wins, when it is set.
+- **It isn't a cap.** Bound what you keep in memory by its size, not by how many things it is.
+
 ## `store`
 
 Keep records in a database: a SQLite file by default, or the PostgreSQL one an administrator [sets up](../../../kigumi/docs/configuration/database.md). Your code is the same for both. Say `database: true` in the manifest, and put the schema in numbered files:

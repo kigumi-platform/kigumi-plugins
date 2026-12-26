@@ -72,6 +72,8 @@ An entity without docs that the user can read has no Docs tab. To show it anyway
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
 | `entityTab.match` | no tab | The entities that get a Docs tab, as [below](#choose-the-entities-with-a-docs-tab) |
 | `index.refresh` | `5m` | How often search looks for changed docs |
+| `index.maxSize` | `256MB` | [Memory](#memory) the search index may take. Docs past it aren't searchable |
+| `pages.maxSize` | `256MB` | [Memory](#memory) the rendered docs may take |
 
 ### Choose the entities with a Docs tab
 
@@ -91,6 +93,15 @@ entityTab:
 ### When search finds changes
 
 Search finds a changed page after `index.refresh`, or at once when someone opens the doc. After a restart, it can take a little longer: until the catalog has read all its sources, search looks every 10 seconds and shows that it is still indexing. It keeps the docs that are missing so far.
+
+### Memory
+
+The plugin keeps two things in memory. It makes both from the docs' sources, so there is nothing to back up.
+
+- **Rendered docs** make pages open fast. When they reach `pages.maxSize`, the docs nobody has opened for longest are dropped. They are rendered again when someone opens them, which takes a moment. A doc larger than the limit still opens.
+- **The search index** covers every doc. When it reaches `index.maxSize`, further docs aren't searchable. `docs_index{what="full"}` counts them.
+
+Sizes are in `MB` or `GB`, at least `1MB`. With the defaults, give the plugin's container about 1 GB. [How much memory kigumi needs](../../kigumi/docs/operations/sizing.md) has numbers for the other parts.
 
 ## Writing pages
 
@@ -163,7 +174,8 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `docs_source_requests_total` | counter | `provider`, `op` (`tree`, `file`), `result` | Requests to a docs source, by [result](#results-of-a-docs-source) |
 | `docs_source_request_duration_seconds` | histogram | `provider`, `op` | How long a docs source takes to answer |
 | `docs_index_runs_total` | counter | `result` (`indexed`, `unchanged`, `error`) | Docs looked at for search, each `index.refresh` (5 minutes by default) |
-| `docs_index` | gauge | `what` (`docs`, `bytes`, `full`) | The search index now: docs searchable, its size of at most 256 MiB, and docs left out because it is full |
+| `docs_index` | gauge | `what` (`docs`, `bytes`, `full`) | The search index now: docs searchable, its size of at most `index.maxSize`, and docs left out because it is full |
+| `docs_pages` | gauge | `what` (`docs`, `bytes`) | The rendered docs kept in memory: how many, and their size |
 | `docs_search_duration_seconds` | histogram | | How long a search takes, permission checks not included |
 | `docs_search_results` | histogram | | How many pages a search finds |
 

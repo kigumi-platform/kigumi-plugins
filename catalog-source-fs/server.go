@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -53,6 +54,7 @@ type server struct {
 	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api    *http.ServeMux
 
+	configured atomic.Bool // apart from mu, which a read of many files holds long
 	// mu serialises reads of path; the fields below belong to the current config.
 	mu       sync.Mutex
 	cfg      *config
@@ -172,6 +174,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	s.mu.Lock()
 	s.cfg, s.lastScan, s.last = c, nil, nil
+	s.configured.Store(true)
 	s.mu.Unlock()
 	if _, err := os.Stat(c.Path); err != nil {
 		slog.Warn("catalog path is not readable yet", "path", c.Path, "err", err)
@@ -272,10 +275,7 @@ func etagMatches(header, etag string) bool {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	configured := s.cfg != nil
-	s.mu.Unlock()
-	s.health.SetConfigured(configured)
+	s.health.SetConfigured(s.configured.Load())
 	s.health.Write(w)
 }
 

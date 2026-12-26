@@ -91,6 +91,7 @@ type server struct {
 	health       health.Conditions
 	events       *events.Publisher         // nil without core: no change events
 	statuses     *statusStore              // what plugins observe about entities (see status.go)
+	configured   atomic.Bool               // it has a config; idx may be nil while it loads for the first time
 	sourcesReady atomic.Bool               // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated] // what entity validators last said (see validators.go)
 	kick         chan struct{}             // asks the validate loop to run
@@ -371,6 +372,7 @@ func (s *server) applyConfig(raw []byte) error {
 		s.cancel()
 	}
 	s.cur, s.cancel = p, cancel
+	s.configured.Store(true)
 	ticks, stop := s.newTicker(c.Refresh)
 	if s.kick == nil {
 		s.kick = make(chan struct{}, 1)
@@ -457,11 +459,11 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // holding traffic back.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	idx := s.index()
-	s.health.SetConfigured(idx != nil)
+	s.health.SetConfigured(s.configured.Load())
 	if s.stars != nil {
 		s.stars.db.SetCondition(&s.health)
 	}
-	if s.sourcesReady.Load() {
+	if idx != nil && s.sourcesReady.Load() {
 		s.health.Set("SourcesListed", true, "Listed", "")
 	} else {
 		s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources")

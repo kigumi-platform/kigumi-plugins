@@ -212,10 +212,10 @@ func TestSearchRanking(t *testing.T) {
 
 func TestSearchIndexFull(t *testing.T) {
 	x := &searchIndex{}
-	x.put("a/a", &docIndex{size: maxIndexBytes - 10})
+	x.put("a/a", &docIndex{size: defaultIndexMax - 10})
 	x.put("b/b", &docIndex{size: 20})
 	if x.get("b/b") != nil {
-		t.Errorf("a doc past maxIndexBytes is indexed")
+		t.Errorf("a doc past the limit is indexed")
 	}
 	x.put("a/a", &docIndex{size: 10}) // replaced: room again
 	x.put("b/b", &docIndex{size: 20})

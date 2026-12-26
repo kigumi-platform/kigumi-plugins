@@ -19,6 +19,7 @@ type docsMetrics struct {
 	search    prometheus.Observer
 	results   prometheus.Observer
 	index     *prometheus.GaugeVec
+	pages     *prometheus.GaugeVec
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -33,12 +34,14 @@ func (s *server) initMetrics() {
 		search: r.Histogram("search_duration_seconds", "How long a search takes, permission checks not included.",
 			[]float64{.0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1}).WithLabelValues(),
 		results: r.Histogram("search_results", "How many pages a search finds.", []float64{0, 1, 5, 10, 20, 50}).WithLabelValues(),
-		index:   r.Gauge("index", "The search index now, by what: docs (searchable), bytes (of at most 256 MiB) or full (docs left out, the index being full).", "what"),
+		index:   r.Gauge("index", "The search index now, by what: docs (searchable), bytes (of at most index.maxSize) or full (docs left out, the index being full).", "what"),
+		pages:   r.Gauge("pages", "The rendered docs kept in memory, by what: docs or bytes (of at most pages.maxSize, or one doc larger than that).", "what"),
 	}
 	for _, v := range []string{"indexed", "unchanged", "error"} {
 		m.indexed.WithLabelValues(v)
 	}
-	s.metrics, s.index.metrics = m, m
+	s.metrics, s.index.metrics, s.sites.metrics = m, m, m
+	s.sites.setMax(defaultPagesMax) // the gauges, from the start
 	s.index.mu.Lock()
 	s.index.count()
 	s.index.mu.Unlock()

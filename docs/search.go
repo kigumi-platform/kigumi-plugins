@@ -24,14 +24,14 @@ import (
 // as the plugin, of every doc. What a user finds is limited when they search
 // to the docs they may read, so the index itself is never filtered.
 const (
-	maxIndexBytes  = 256 << 20 // what the index keeps of all docs; a doc past it is not searchable
-	maxSnippetText = 16 << 10  // text of a section kept to show around a match
-	maxTokenRunes  = 64        // longer words are not indexed
-	maxQueryRunes  = 200
-	maxQueryTerms  = 16
-	maxPrefixTerms = 64 // words a prefix stands for
-	maxResults     = 50
-	snippetRunes   = 220
+	defaultIndexMax = 256 << 20 // what the index keeps of all docs (config index.maxSize); a doc past it is not searchable
+	maxSnippetText  = 16 << 10  // text of a section kept to show around a match
+	maxTokenRunes   = 64        // longer words are not indexed
+	maxQueryRunes   = 200
+	maxQueryTerms   = 16
+	maxPrefixTerms  = 64 // words a prefix stands for
+	maxResults      = 50
+	snippetRunes    = 220
 
 	// A word of a query with no match also finds the words this many edits
 	// from it (a letter added, left out, changed or two swapped): one for
@@ -388,6 +388,7 @@ type searchIndex struct {
 	size  int64
 	ready bool // every doc was looked at once
 	full  map[string]bool
+	max   int64 // what size may be; 0, defaultIndexMax
 
 	metrics *docsMetrics // nil counts nothing
 }
@@ -398,7 +399,7 @@ func (x *searchIndex) get(key string) *docIndex {
 	return x.docs[key]
 }
 
-// put sets a doc's index, unless the index would grow past maxIndexBytes;
+// put sets a doc's index, unless the index would grow past its limit;
 // then the doc is not searchable.
 func (x *searchIndex) put(key string, d *docIndex) {
 	x.mu.Lock()
@@ -410,9 +411,10 @@ func (x *searchIndex) put(key string, d *docIndex) {
 		x.size -= old.size
 		delete(x.docs, key)
 	}
-	if x.size+d.size > maxIndexBytes {
+	limit := cmp.Or(x.max, defaultIndexMax)
+	if x.size+d.size > limit {
 		if !x.full[key] {
-			slog.Warn("docs search: the index is full; this doc is not searchable", "doc", key, "max", maxIndexBytes)
+			slog.Warn("docs search: the index is full; this doc is not searchable", "doc", key, "max", limit)
 		}
 		x.full[key] = true
 		x.count()
@@ -421,6 +423,24 @@ func (x *searchIndex) put(key string, d *docIndex) {
 	delete(x.full, key)
 	x.docs[key] = d
 	x.size += d.size
+	x.count()
+}
+
+// setMax changes what the index keeps of all docs, and leaves out docs that
+// no longer fit. Those left out are looked at again at the next refresh.
+func (x *searchIndex) setMax(n int64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.max = n
+	for _, k := range slices.Sorted(maps.Keys(x.docs)) {
+		if x.size <= n {
+			break
+		}
+		slog.Warn("docs search: the index is full; this doc is not searchable", "doc", k, "max", n)
+		x.size -= x.docs[k].size
+		delete(x.docs, k)
+		x.full[k] = true
+	}
 	x.count()
 }
 

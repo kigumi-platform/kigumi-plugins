@@ -17,6 +17,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/memlimit"
 )
 
 // Env is the variable core sets to the address a managed plugin serves on.
@@ -40,8 +42,10 @@ func Address(flag string, getenv func(string) string) (string, error) {
 // Open listens on addr: "unix:<path>" for a unix socket, readable by its
 // owner only, else a TCP address. close removes the socket. A socket left
 // at path by a run that crashed is removed first, never anything else.
-// The listener's Addr is where it listens, the port chosen for ":0".
+// As every plugin serves through it, it also has Go keep to the container's
+// memory limit (memlimit). The listener's Addr is where it listens, the port chosen for ":0".
 func Open(addr string) (ln net.Listener, close func(), err error) {
+	memlimit.Follow()
 	path, ok := strings.CutPrefix(addr, "unix:")
 	if !ok {
 		ln, err := net.Listen("tcp", addr)

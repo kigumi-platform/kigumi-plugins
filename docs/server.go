@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,6 +71,7 @@ type settings struct {
 	featured []string            // namespaces whose docs are featured
 	tab      *entitymatch.Match  // the entities with the tab; nil, none
 	refresh  time.Duration       // how often the index looks for changed docs
+	pagesMax int64               // what the sites kept rendered take in all
 	answers  [2]extensionsAnswer // the catalog-entity-ui.v1 answer, for a catalog without and with not
 	withheld sync.Once           // logs that the Docs tab is withheld from a catalog without not
 }
@@ -163,7 +165,11 @@ func (s *server) applyConfig(raw []byte) error {
 		} `json:"entityTab"`
 		Index *struct {
 			Refresh *string `json:"refresh"`
+			MaxSize *string `json:"maxSize"`
 		} `json:"index"`
+		Pages *struct {
+			MaxSize *string `json:"maxSize"`
+		} `json:"pages"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -176,7 +182,22 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
-	st := &settings{refresh: defaultRefresh}
+	st := &settings{refresh: defaultRefresh, pagesMax: defaultPagesMax}
+	indexMax := int64(defaultIndexMax)
+	if in.Index != nil && in.Index.MaxSize != nil {
+		n, err := parseSize(*in.Index.MaxSize)
+		if err != nil {
+			return fmt.Errorf("invalid config: index.maxSize %w", err)
+		}
+		indexMax = n
+	}
+	if in.Pages != nil && in.Pages.MaxSize != nil {
+		n, err := parseSize(*in.Pages.MaxSize)
+		if err != nil {
+			return fmt.Errorf("invalid config: pages.maxSize %w", err)
+		}
+		st.pagesMax = n
+	}
 	if in.Index != nil && in.Index.Refresh != nil {
 		d, err := time.ParseDuration(*in.Index.Refresh)
 		if err != nil || d < minRefresh {
@@ -205,7 +226,26 @@ func (s *server) applyConfig(raw []byte) error {
 		st.answers[i] = extensionsFor(st.tab, withNot)
 	}
 	s.settings.Store(st)
+	s.index.setMax(indexMax)
+	s.sites.setMax(st.pagesMax)
 	return nil
+}
+
+// sizeRE is a size as kigumi.yml has them: 256MB, 1GiB. Units are powers of
+// 1024.
+var sizeRE = regexp.MustCompile(`^([1-9][0-9]{0,5})([MG])i?B$`)
+
+// parseSize reads a size of 1MB or more.
+func parseSize(s string) (int64, error) {
+	m := sizeRE.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("%q: want a size of at least 1MB, such as 256MB or 1GB", s)
+	}
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	if m[2] == "G" {
+		return n << 30, nil
+	}
+	return n << 20, nil
 }
 
 // extensionsFor is the catalog-entity-ui.v1 answer, tabs drawn with the
@@ -347,6 +387,15 @@ func (s *server) manifest() map[string]any {
 					"additionalProperties": false,
 					"properties": map[string]any{
 						"refresh": map[string]any{"type": "string", "default": "5m", "description": "How often search looks for changed docs and indexes them again, as a Go duration of at least 1s"},
+						"maxSize": map[string]any{"type": "string", "pattern": sizeRE.String(), "default": "256MB", "description": "Memory the search index may take. Docs past it are not searchable"},
+					},
+				},
+				"pages": map[string]any{
+					"description":          "The rendered pages kept in memory",
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"maxSize": map[string]any{"type": "string", "pattern": sizeRE.String(), "default": "256MB", "description": "Memory the rendered docs may take. Past it, those not opened for longest are dropped, and rendered again when opened"},
 					},
 				},
 				"entityTab": map[string]any{

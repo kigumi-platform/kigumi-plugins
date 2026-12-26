@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -39,7 +40,13 @@ type sourceDoc struct {
 	editURL  string // where the source says the document is edited; "" for nowhere
 	prec     precedence
 	history  *History
-	node     *yaml.Node
+	raw      json.RawMessage // the document as JSON: kept between loads, so not as the node, which takes ten times the memory
+}
+
+// node is the document as decodeEntity reads one, made anew each time.
+func (d sourceDoc) node() *yaml.Node {
+	n, _ := jsonToNode(d.raw) // parseDocuments read it
+	return n
 }
 
 // sourceState is what the catalog knows about one catalog-source.v1 provider:
@@ -303,12 +310,7 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		probs = append(probs, loadError(name+":"+p.Location, p.Line, p.Message, ""))
 	}
 	for _, it := range out.Items {
-		n, err := jsonToNode(it.Document)
-		if err != nil {
-			probs = append(probs, loadError(name+":"+it.Location, it.Line, "unreadable document: "+err.Error(), ""))
-			continue
-		}
-		if n == nil {
+		if len(it.Document) == 0 || string(it.Document) == "null" {
 			continue
 		}
 		// The page links to it, so it is held to an entity link's rules.
@@ -326,7 +328,7 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		for _, m := range msgs {
 			probs = append(probs, loadWarning(name+":"+it.Location, it.Line, m))
 		}
-		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, h, n})
+		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, h, it.Document})
 	}
 	sort.SliceStable(docs, func(i, j int) bool { return docs[i].location < docs[j].location })
 	return docs, probs, nil
@@ -371,35 +373,42 @@ func jsonToNode(raw json.RawMessage) (*yaml.Node, error) {
 	if v == nil {
 		return nil, nil
 	}
-	var n yaml.Node
-	if err := n.Encode(numbers(v)); err != nil {
-		return nil, err
-	}
-	return &n, nil
+	return nodeOf(v), nil
 }
 
-// numbers replaces JSON numbers by int64 when whole and in range, else
-// float64, the types YAML decoding gives.
-func numbers(v any) any {
+// nodeOf is v, decoded from JSON, as the node its YAML would give. A number
+// is an int when whole and in range, else a float.
+func nodeOf(v any) *yaml.Node {
+	scalar := func(tag, value string) *yaml.Node {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+	}
 	switch x := v.(type) {
 	case map[string]any:
-		for k, val := range x {
-			x[k] = numbers(val)
+		n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: make([]*yaml.Node, 0, 2*len(x))}
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			n.Content = append(n.Content, scalar("!!str", k), nodeOf(x[k]))
 		}
+		return n
 	case []any:
-		for i, val := range x {
-			x[i] = numbers(val)
+		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: make([]*yaml.Node, len(x))}
+		for i, e := range x {
+			n.Content[i] = nodeOf(e)
 		}
+		return n
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
-			return i
+			return scalar("!!int", strconv.FormatInt(i, 10))
 		}
 		if f, err := x.Float64(); err == nil && !math.IsInf(f, 0) {
-			return f
+			return scalar("!!float", strconv.FormatFloat(f, 'g', -1, 64))
 		}
-		return x.String()
+		return scalar("!!str", x.String())
+	case string:
+		return scalar("!!str", x)
+	case bool:
+		return scalar("!!bool", strconv.FormatBool(x))
 	}
-	return v
+	return scalar("!!null", "null")
 }
 
 // buildFromSources decodes every source's documents, in source order then
@@ -440,7 +449,7 @@ func decodeSources(listErr string, sources []*sourceState, kinds *catalogspec.Ki
 			probs = append(probs, loadError(src.name, 0, "source "+src.name+" unavailable: "+src.err, ""))
 		}
 		for _, d := range src.docs {
-			e, msgs := decodeEntity(d.node, kinds)
+			e, msgs := decodeEntity(d.node(), kinds)
 			dd := &decodedDoc{where: src.name + ":" + d.location, doc: d, e: e, msgs: msgs}
 			docs = append(docs, dd)
 			if e == nil {
@@ -482,7 +491,7 @@ func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *cata
 	var ents []*Entity
 	at := map[string]*Entity{} // ref → the entity kept, for the providers' problems
 	for _, dd := range docs {
-		node, e, msgs := dd.doc.node, dd.e, dd.msgs
+		node, e, msgs := dd.doc.node(), dd.e, dd.msgs
 		var refused []refusal
 		if e != nil && dd.kept && d != nil {
 			f := fillIn(node, e, msgs, d.Fills[e.Ref()], kinds, global)

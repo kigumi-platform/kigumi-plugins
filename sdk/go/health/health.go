@@ -116,7 +116,10 @@ func (c *Conditions) ReadyWhen(types ...string) {
 const Configured = "Configured"
 
 // SetConfigured sets Configured: True once the plugin has a config it
-// took, else False, waiting for one.
+// took, even while it still loads what the config names, else False. Core
+// sends the config again and again to a plugin that is neither ready nor
+// Configured, so one that reports its load here would start it over
+// each time: give the load a condition of its own.
 func (c *Conditions) SetConfigured(ok bool) {
 	if ok {
 		c.Set(Configured, true, "Configured", "")

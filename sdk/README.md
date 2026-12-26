@@ -22,6 +22,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | Package | What it does |
 |---|---|
 | [`listener`](docs/running.md#listener) | Serves on the address you are given, and answers container health checks. |
+| [`memlimit`](docs/running.md#memlimit) | Keeps the plugin to its container's memory limit. |
 | [`store`](docs/running.md#store) | Keeps records in SQLite or PostgreSQL. |
 | [`envfile`](docs/running.md#envfile) | Reads the token from a mounted file. |
 | [`health`](docs/running.md#health) | Answers core's health check, with conditions for admins. |
