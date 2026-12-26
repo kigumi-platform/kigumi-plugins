@@ -10,6 +10,8 @@ bin/
 /*/catalog
 /*/registry
 /*/scm
+/*/secrets
+/*/secret-store-vault
 /*/catalog-api-docs
 /*/catalog-defaults
 /*/catalog-fs

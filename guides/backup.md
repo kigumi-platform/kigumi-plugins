@@ -44,6 +44,7 @@ Plugins that aren't listed here keep nothing.
 | `registry` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |
 | `scm` | `events.jsonl`, `events.jsonl.published` | The events of the last day, and how far core has them | Yes, while it runs | Events made and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
+| `secrets` | `seen.json` | What owners were told of their secrets, by name; never a value | No | Owners are told of open problems again |
 | `workflows` | `scm-cursor-since`, `registry-cursor-since`, `cdevents-cursor-since` | Since when each plugin's events start runs | No | Set anew when its cursor is lost too |
 | `workflows` | `trigger-state.json` | The runs Workflow triggers follow, the runs, events and approvals that wait | Yes | What waited starts no runs; pull requests from forks have to be updated to ask again |
 | `workflows` | `scm-cursor` | How far the scm plugin's events were read | Yes | Changes heard while it was lost start no runs; it begins after the newest |

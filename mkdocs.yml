@@ -82,6 +82,7 @@ nav:
           - Overview: event-intake/README.md
           - Incoming webhooks: event-intake/docs/incoming-webhooks.md
   - Secrets:
+      - secrets: secrets/README.md
       - secret-store-vault: secret-store-vault/README.md
   - Docs:
       - docs: docs/README.md

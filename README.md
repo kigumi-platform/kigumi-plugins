@@ -117,6 +117,7 @@ Backstage `catalog-info.yaml` files work as they are.
 
 | Plugin | What it does |
 |---|---|
+| [secrets](secrets/README.md) | Shows which secrets teams have, how they are and what uses them, never their values |
 | [secret-store-vault](secret-store-vault/README.md) | Connects Vault and OpenBao: which secrets a team has and how they are, never their values |
 
 ### Docs
