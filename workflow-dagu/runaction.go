@@ -266,7 +266,7 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 			Params string `json:"params"`
 		} `json:"dagRunDetails"`
 	}
-	if err := s.daguGet(ctx, c, runPath(dag, id), &raw); err != nil {
+	if err := s.daguRun(ctx, c, dag, id, &raw); err != nil {
 		return nil, err
 	}
 	// The entity fields, and the other fields their where takes the value of,

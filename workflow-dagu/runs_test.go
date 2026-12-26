@@ -33,8 +33,9 @@ type fakeRun struct {
 // label, name and id, the answers it gives to reads by path after
 // /api/v1/dag-runs/, the logs it pages, and the actions it is asked for.
 type fakeDagu struct {
-	runs  []fakeRun
-	reads map[string]string
+	runs    []fakeRun
+	reads   map[string]string
+	missing map[string]int // by path as reads, how many more reads are not found
 	// logs are lines by path after /api/v1/dag-runs/ and "|" and the stream.
 	logs map[string][]string
 	seen []*http.Request
@@ -131,6 +132,10 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		body, ok := d.reads[rest]
+		if d.missing[rest] > 0 {
+			d.missing[rest]--
+			ok = false
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return true
@@ -1608,5 +1613,20 @@ func TestListLearnsSkips(t *testing.T) {
 	}
 	if skipped != maxSkipLookups+3 {
 		t.Errorf("%d skipped", skipped)
+	}
+}
+
+// A run that goes on after an approval has no details for a moment, while
+// Dagu's list has it: it is read, not answered as gone. One that stays
+// without them is not found.
+func TestRunBetweenAttempts(t *testing.T) {
+	rw := newRunWorld(t)
+	rw.d.missing = map[string]int{"deploy-receipts/r1": 2}
+	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 200 {
+		t.Errorf("between attempts: %d %s", code, body)
+	}
+	rw.d.missing["deploy-receipts/r1"] = 1000
+	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 404 {
+		t.Errorf("without details: %d %s", code, body)
 	}
 }

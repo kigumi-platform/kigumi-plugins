@@ -178,7 +178,7 @@ func (s *server) runNodes(ctx context.Context, c *config, dag, id string) ([]dag
 			Nodes  []daguNode `json:"nodes"`
 		} `json:"dagRunDetails"`
 	}
-	if err := s.daguGet(ctx, c, runPath(dag, id), &raw); err != nil {
+	if err := s.daguRun(ctx, c, dag, id, &raw); err != nil {
 		return nil, nil, err
 	}
 	return raw.Details.Nodes, parseParams(raw.Details.Params), nil

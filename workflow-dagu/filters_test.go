@@ -57,6 +57,16 @@ func TestRunFilters(t *testing.T) {
 	if code, body := rw.get(runsPath + "?" + rcpt + "&workflow=workflow:default/argo-one"); code != 200 || len(itemsOf(t, body)) != 0 {
 		t.Errorf("another engine's: %d %s", code, body)
 	}
+	// While the catalog has not read every source, one it does not have may
+	// be this engine's: that is not "no runs". One it has is answered.
+	rw.incomplete = true
+	rw.s.workflows.Forget()
+	if code, body := rw.get(runsPath + "?" + rcpt + "&workflow=workflow:default/deploy&workflow=workflow:default/later"); code != http.StatusServiceUnavailable {
+		t.Errorf("a Workflow not loaded yet: %d %s", code, body)
+	}
+	if code, body := rw.get(runsPath + "?" + rcpt + "&workflow=workflow:default/deploy"); code != 200 || len(itemsOf(t, body)) != 2 {
+		t.Errorf("a loaded one meanwhile: %d %s", code, body)
+	}
 	for _, q := range []string{"&workflow=deploy", "&params=1BAD", "&params=A&params=B&params=C&params=D&params=E&params=F&params=G&params=H&params=I&params=J&params=K"} {
 		if code, _ := rw.get(runsPath + "?" + rcpt + q); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, code)

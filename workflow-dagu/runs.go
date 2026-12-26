@@ -497,7 +497,12 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		// Only some Workflows' runs: those of their DAGs, which Dagu's name
 		// filter narrows to when there is one; the runs are filtered again
 		// below, as the filter matches part of a name.
-		dags := s.dagsOf(r.Context(), only)
+		dags, known := s.dagsOf(r.Context(), only)
+		if !known {
+			// Not "no runs": whoever asks may keep the answer.
+			writeError(w, http.StatusServiceUnavailable, "workflows_unavailable", "the catalog has not loaded every Workflow yet")
+			return
+		}
 		if len(dags) == 0 {
 			writeJSON(w, http.StatusOK, ans) // none this engine runs
 			return
@@ -548,7 +553,11 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if len(names) > 0 {
-			info.Params = s.namedParams(r.Context(), c, &runs[i], names)
+			if info.Params, err = s.namedParams(r.Context(), c, &runs[i], names); err != nil {
+				slog.WarnContext(r.Context(), "cannot read a Dagu run's params", "dag", runs[i].Name, "err", err)
+				writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+				return
+			}
 		}
 		// A waiting run's waits are in its details, which Dagu's list
 		// leaves out: read for the first few of the page.
@@ -609,22 +618,31 @@ func runFilters(w http.ResponseWriter, q url.Values) (only, names []string, ok b
 	return only, names, true
 }
 
-// dagsOf are the DAGs of those of the Workflows refs this plugin runs.
-func (s *server) dagsOf(ctx context.Context, refs []string) []string {
-	all, _ := s.workflows.Load(ctx)
-	var out []string
+// dagsOf are the DAGs of those of the Workflows refs this plugin runs. known
+// is false while one of refs may be missing because the catalog has not read
+// every source yet.
+func (s *server) dagsOf(ctx context.Context, refs []string) (dags []string, known bool) {
+	all, complete := s.workflows.Load(ctx)
+	missing := map[string]bool{}
+	for _, ref := range refs {
+		missing[ref] = true
+	}
 	for _, e := range all {
-		dag, _ := e.Spec["workflow"].(string)
-		if slices.Contains(refs, "workflow:"+namespace(&e)+"/"+e.Metadata.Name) && partRE.MatchString(dag) && !slices.Contains(out, dag) {
-			out = append(out, dag)
+		ref := "workflow:" + namespace(&e) + "/" + e.Metadata.Name
+		if !slices.Contains(refs, ref) {
+			continue
+		}
+		delete(missing, ref)
+		if dag, _ := e.Spec["workflow"].(string); partRE.MatchString(dag) && !slices.Contains(dags, dag) {
+			dags = append(dags, dag)
 		}
 	}
-	return out
+	return dags, complete || len(missing) == 0
 }
 
 // namedParams are the params names of run, read from its details when
 // Dagu's list does not have them; nil when it has none of them.
-func (s *server) namedParams(ctx context.Context, c *config, run *dagRun, names []string) map[string]string {
+func (s *server) namedParams(ctx context.Context, c *config, run *dagRun, names []string) (map[string]string, error) {
 	raw := run.Params
 	if raw == "" {
 		var d struct {
@@ -632,8 +650,11 @@ func (s *server) namedParams(ctx context.Context, c *config, run *dagRun, names 
 				Params string `json:"params"`
 			} `json:"dagRunDetails"`
 		}
-		if err := s.daguGet(ctx, c, runPath(run.Name, run.DAGRunID), &d); err != nil {
-			return nil
+		if err := s.daguRun(ctx, c, run.Name, run.DAGRunID, &d); err != nil {
+			if errors.Is(err, errDaguNotFound) {
+				return nil, nil // deleted meanwhile
+			}
+			return nil, err
 		}
 		raw = d.Details.Params
 	}
@@ -647,7 +668,7 @@ func (s *server) namedParams(ctx context.Context, c *config, run *dagRun, names 
 			out[n] = clip(strings.Trim(v, `"`), 1000)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // daguList asks Dagu for runs with the query q.
@@ -914,7 +935,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		} `json:"dagRunDetails"`
 	}
 	base := runPath(dag, id)
-	if err := s.daguGet(r.Context(), c, base, &raw); err != nil {
+	if err := s.daguRun(r.Context(), c, dag, id, &raw); err != nil {
 		daguFailed(w, r, err)
 		return
 	}
@@ -1125,6 +1146,29 @@ func (s *server) daguGet(ctx context.Context, c *config, path string, v any) err
 	}
 	return nil
 }
+
+// daguRun reads the details of a run Dagu's list has. As a run goes on after
+// an approval, Dagu starts a new attempt of it, and until that has a status
+// its details are not found: they are asked for again for a moment.
+func (s *server) daguRun(ctx context.Context, c *config, dag, id string, v any) error {
+	for try := 1; ; try++ {
+		err := s.daguGet(ctx, c, runPath(dag, id), v)
+		if !errors.Is(err, errDaguNotFound) || try == daguRunTries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(daguRunWait):
+		}
+	}
+}
+
+// How often, and how far apart, daguRun asks.
+const (
+	daguRunTries = 5
+	daguRunWait  = 100 * time.Millisecond
+)
 
 // daguRead asks Dagu for path with the configured key, and returns the body
 // of an OK answer, which the caller closes.
