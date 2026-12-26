@@ -682,6 +682,11 @@ func (s *server) daguListPath(ctx context.Context, c *config, path string, q url
 		DAGRuns    []dagRun `json:"dagRuns"`
 		NextCursor string   `json:"nextCursor"`
 	}
+	if !q.Has("fromDate") {
+		// Dagu lists only today's runs unless told from when.
+		q = maps.Clone(q)
+		q.Set("fromDate", "1")
+	}
 	if err := s.daguGet(ctx, c, path+"?"+q.Encode(), &out); err != nil {
 		if errors.Is(err, errDaguNotFound) {
 			err = errors.New("Dagu answered Not Found")

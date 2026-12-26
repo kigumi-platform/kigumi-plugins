@@ -177,6 +177,12 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (d *fakeDagu) list(w http.ResponseWriter, r *http.Request, exact string) {
+	if !r.URL.Query().Has("fromDate") {
+		// Verified against a real Dagu: it then lists only today's runs,
+		// and these are of another day.
+		w.Write([]byte(`{"dagRuns": []}`))
+		return
+	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	var out []map[string]any
