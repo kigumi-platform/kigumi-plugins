@@ -32,7 +32,7 @@ const (
 	jwtIssuer        = "kigumi"
 	jwtLeeway        = 30 * time.Second
 	jwksTimeout      = 2 * time.Second
-	jwksRefetchGap   = 30 * time.Second
+	jwksRefetchGap   = time.Second
 	jwksRetryBackoff = 2 * time.Second
 	maxTokenLife     = 5 * time.Minute
 	maxJWKSBytes     = 1 << 20
@@ -47,9 +47,11 @@ var (
 	ErrUnavailable = errors.New("identity keys unavailable")
 )
 
-// keyStore caches core's Ed25519 public keys by kid. An unknown kid triggers a
-// refetch, at most once per jwksRefetchGap, so a stream of bogus tokens cannot
-// turn into a stream of requests to core. Fetches run outside mu, concurrent
+// keyStore caches core's Ed25519 public keys by kid. Each copy of core has a
+// key of its own, so a kid unknown here may be of one that just started: it
+// triggers a refetch, at most one per jwksRefetchGap, so a stream of bogus
+// tokens cannot turn into a stream of requests to core. A lookup that comes
+// too soon for that waits for the next. Fetches run outside mu, concurrent
 // ones share a single request, and a lookup of a cached key never waits on one.
 // While nothing is cached, a failed fetch is not retried for jwksRetryBackoff.
 type keyStore struct {
@@ -62,6 +64,7 @@ type keyStore struct {
 	lastFetch time.Time // start of the latest fetch
 	downUntil time.Time // no fetch before this while nothing is cached
 	inflight  *keyFetch // the fetch in progress, if any
+	failed    bool      // the latest fetch did
 }
 
 // keyFetch is one JWKS request that every concurrent caller waits on.
@@ -75,46 +78,55 @@ func newKeyStore(url string, client *http.Client) *keyStore {
 }
 
 // key returns the public key for kid, fetching the JWKS when it is unknown.
+// Only a fetch that began after the call can say that core has no such key.
 func (k *keyStore) key(ctx context.Context, kid string) (ed25519.PublicKey, error) {
-	k.mu.Lock()
-	if pub, ok := k.keys[kid]; ok {
-		k.mu.Unlock()
-		return pub, nil
-	}
-	f := k.inflight
-	if f == nil {
-		now := k.now()
-		if len(k.keys) == 0 {
-			if now.Before(k.downUntil) {
-				k.mu.Unlock()
-				return nil, fmt.Errorf("%w: recent fetch failed", ErrUnavailable)
-			}
-		} else if now.Sub(k.lastFetch) < jwksRefetchGap {
+	asked := k.now()
+	for {
+		k.mu.Lock()
+		if pub, ok := k.keys[kid]; ok {
 			k.mu.Unlock()
+			return pub, nil
+		}
+		now, f := k.now(), k.inflight
+		if f == nil && len(k.keys) == 0 && now.Before(k.downUntil) {
+			k.mu.Unlock()
+			return nil, fmt.Errorf("%w: recent fetch failed", ErrUnavailable)
+		}
+		if f == nil && !k.lastFetch.IsZero() && !k.lastFetch.Before(asked) {
+			failed := k.failed
+			k.mu.Unlock()
+			if failed {
+				return nil, fmt.Errorf("%w: cannot fetch core's keys", ErrUnavailable)
+			}
 			return nil, fmt.Errorf("%w: unknown key id", ErrInvalid)
 		}
-		f = &keyFetch{done: make(chan struct{})}
-		k.inflight, k.lastFetch = f, now
+		wait := time.Duration(0)
+		if f == nil {
+			if since := now.Sub(k.lastFetch); len(k.keys) > 0 && since >= 0 && since < jwksRefetchGap {
+				wait = jwksRefetchGap - since
+			} else {
+				f = &keyFetch{done: make(chan struct{})}
+				k.inflight, k.lastFetch = f, now
+				k.mu.Unlock()
+				k.runFetch(f)
+				continue
+			}
+		}
 		k.mu.Unlock()
-		k.runFetch(f)
-	} else {
-		k.mu.Unlock()
+		var next <-chan time.Time
+		var done chan struct{}
+		if f != nil {
+			done = f.done
+		} else {
+			next = time.After(wait)
+		}
 		select {
-		case <-f.done:
+		case <-done:
+		case <-next:
 		case <-ctx.Done():
 			return nil, fmt.Errorf("%w: %v", ErrUnavailable, ctx.Err())
 		}
 	}
-
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if pub, ok := k.keys[kid]; ok {
-		return pub, nil
-	}
-	if len(k.keys) == 0 {
-		return nil, fmt.Errorf("%w: no keys from core", ErrUnavailable)
-	}
-	return nil, fmt.Errorf("%w: unknown key id", ErrInvalid)
 }
 
 // runFetch performs the request for f without holding mu and publishes the
@@ -124,7 +136,8 @@ func (k *keyStore) runFetch(f *keyFetch) {
 	keys, err := k.fetch(context.Background())
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err == nil && len(keys) > 0 {
+	k.failed = err != nil || len(keys) == 0
+	if !k.failed {
 		k.keys = keys
 	} else {
 		slog.Warn("cannot fetch core's identity keys", "url", k.url, "keys", len(keys), "err", err)

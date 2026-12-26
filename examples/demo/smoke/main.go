@@ -1653,7 +1653,7 @@ func auditStore(alice, bob *user) {
 	}
 }
 
-// exportRecords takes a backup of every plugin's records while they run,
+// exportRecords takes a backup of core's and every plugin's records while they run,
 // which core then records.
 func exportRecords(alice *user) {
 	dir, err := os.MkdirTemp("", "kigumi-smoke")
@@ -1678,20 +1678,23 @@ func exportRecords(alice *user) {
 		failed(fmt.Sprintf("kigumi db export: %v: %.500s %.500s", err, stderr.String(), out))
 		return
 	}
-	engine, users := "sqlite", 0
+	engine, core := "sqlite", "file"
 	if os.Getenv("KIGUMI__DATABASE__URL") != "" {
-		engine = "postgres"
+		engine, core = "postgres", "postgres"
 	}
+	records := map[string]int{}
 	for _, p := range a.Plugins {
-		if p.State != "exported" || p.Engine != engine {
-			failed(fmt.Sprintf("kigumi db export: %+v, want exported from %s", p, engine))
+		want := engine
+		if p.Plugin == "kigumi" { // core itself, first in the list
+			want = core
 		}
-		if p.Plugin == "auth-basic" {
-			users = p.Records
+		if p.State != "exported" || p.Engine != want {
+			failed(fmt.Sprintf("kigumi db export: %+v, want exported from %s", p, want))
 		}
+		records[p.Plugin] = p.Records
 	}
-	if len(a.Plugins) < 10 || users < 2 {
-		failed(fmt.Sprintf("kigumi db export: %d plugins, %d records of auth-basic", len(a.Plugins), users))
+	if len(a.Plugins) < 10 || records["auth-basic"] < 2 || records["kigumi"] < 1 {
+		failed(fmt.Sprintf("kigumi db export: %d plugins, records %v", len(a.Plugins), records))
 	}
 	path := "/api/audit/events?type=core.database.export&from=" + url.QueryEscape(since.Format(time.RFC3339))
 	var got struct{ Items []json.RawMessage }

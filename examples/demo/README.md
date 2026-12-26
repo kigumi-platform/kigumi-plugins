@@ -276,7 +276,7 @@ make smoke
 
 It starts the demo, signs in as alice, bob and a guest, uses every plugin and stops the demo. It fails on an unexpected answer, or when a plugin breaks its API contract (`contractCheck: enforce`). The log is in `data/smoke.log`.
 
-`make smoke-postgres`, in this repository, does the same with every plugin's records in PostgreSQL. It starts one in a container, copies the demo's records to it, and at the end back. It needs Podman or Docker.
+`make smoke-postgres`, in this repository, does the same with the records of core and every plugin in PostgreSQL. It starts one in a container, copies the demo's records to it, and at the end back. It needs Podman or Docker.
 
 ## Troubleshooting
 

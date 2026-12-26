@@ -4,7 +4,7 @@ What each plugin keeps on disk, whether to back it up, and what happens if you l
 
 Each plugin has its own folder, `<dataDir>/<plugin>`. `server.dataDir` in kigumi.yml sets `dataDir`, which is `data` by default. For a plugin that core doesn't run, you set the folder with `KIGUMI_DATA_DIR`.
 
-With [PostgreSQL](../../kigumi/docs/configuration/database.md), what is in `store.db` here is in the database instead. Back that up.
+With [PostgreSQL](../../kigumi/docs/configuration/database.md), what is in `store.db` here is in the database instead, and so are core's sessions. Back that up.
 
 Plugins that aren't listed here keep nothing.
 
@@ -45,7 +45,7 @@ Plugins that aren't listed here keep nothing.
 
 ## Make a backup
 
-1. **Export the records.** This takes what is in every `store.db`, or in PostgreSQL, while kigumi runs:
+1. **Export the records.** This takes what is in every `store.db`, and what core knows of people, from files or PostgreSQL, while kigumi runs:
 
     ```sh
     kigumi db export -o records.zip

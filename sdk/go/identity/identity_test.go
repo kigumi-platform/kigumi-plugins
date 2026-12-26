@@ -218,7 +218,7 @@ func TestKeyStoreRefetch(t *testing.T) {
 	if _, err := ks.key(ctx, "b"); !errors.Is(err, ErrInvalid) || core.hits.Load() != 1 {
 		t.Fatalf("err %v hits %d", err, core.hits.Load())
 	}
-	// Core rotates in "b"; after the gap the unknown kid triggers one refetch.
+	// Another copy of core starts with "b"; after the gap the unknown kid triggers one refetch.
 	core.addKey("b")
 	now = now.Add(31 * time.Second)
 	if _, err := ks.key(ctx, "b"); err != nil || core.hits.Load() != 2 {
@@ -227,6 +227,35 @@ func TestKeyStoreRefetch(t *testing.T) {
 	// Still unknown, inside the gap: no request.
 	if _, err := ks.key(ctx, "c"); !errors.Is(err, ErrInvalid) || core.hits.Load() != 2 {
 		t.Fatalf("err %v hits %d", err, core.hits.Load())
+	}
+}
+
+// TestKeyStoreNewCopy has a copy of core start right after a fetch: what it
+// signs is good at once, not refused until the next fetch is due.
+func TestKeyStoreNewCopy(t *testing.T) {
+	core := newFakeCore(t)
+	core.addKey("a")
+	ks := newKeyStore(core.jwksURL(), nil)
+	if _, err := ks.key(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	core.addKey("b")
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if _, err := ks.key(context.Background(), "b"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := core.hits.Load(); n != 2 {
+		t.Errorf("%d requests to core, want one for all who waited", n)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := ks.key(ctx, "c"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a caller that gave up: %v", err)
 	}
 }
 
@@ -258,10 +287,11 @@ func TestKeyStoreFetchFailure(t *testing.T) {
 	if _, err := ks.key(ctx, "a"); err != nil {
 		t.Fatalf("recovery: %v", err)
 	}
-	// With keys cached, a failed refetch for an unknown kid is a plain 401 case.
+	// A failed refetch cannot say that a token is bad: another copy of core
+	// may have signed it.
 	core.setDown(true)
 	ks.lastFetch = time.Time{}
-	if _, err := ks.key(ctx, "zzz"); !errors.Is(err, ErrInvalid) {
+	if _, err := ks.key(ctx, "zzz"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := ks.key(ctx, "a"); err != nil {
