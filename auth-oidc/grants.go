@@ -172,7 +172,7 @@ func (s *server) setKeyCondition(cfg *config) {
 	}
 	s.health.ReadyWhen(health.Configured, records.StoreReady, keyShared)
 	if cfg.KeyFile == "" && errors.Is(s.grants.shared.Err(), shortlived.ErrOtherKey) {
-		s.health.Set(keyShared, false, "OtherKey", "This copy made its own key for refresh tokens, and other running copies have another one. Set keyFile, and give every copy the same file.")
+		s.health.Set(keyShared, false, "OtherKey", "This replica made its own key for refresh tokens, and other running replicas have another one. Set keyFile, and give every replica the same file.")
 		return
 	}
 	s.grants.shared.SetCondition(&s.health)

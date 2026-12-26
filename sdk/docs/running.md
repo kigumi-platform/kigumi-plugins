@@ -81,21 +81,21 @@ err = db.Tx(ctx, func(tx *store.Tx) error {
 
 ### Work for one replica
 
-With PostgreSQL, several copies of a plugin can share its records. Some work must happen once, or in order. `Lead` runs it on one of them:
+A replica is one running copy of your plugin. With PostgreSQL, several replicas can share its records. Some work must happen once, or in order. `Lead` runs it on one of them:
 
 ```go
 go db.Lead(ctx, "send-reminders", func(ctx context.Context) { sendReminders(ctx) })
 ```
 
-When that copy stops, another starts the work. After a crash this takes up to 30 seconds. The function's context ends when the copy loses its turn, so return soon after. What it was doing then can happen twice.
+When that replica stops, another starts the work. After a crash this takes up to 30 seconds. The function's context ends when the replica loses its turn, so return soon after. What it was doing then can happen twice.
 
 Keep what such work remembers in a table. `Mirror` does it for state you hold in memory: `Load` it when the work starts, and `Save` it whole after a change. Only what changed is written.
 
-If the work reports entity status, call the reporter's `Reset` at its end. Otherwise the old copy keeps sending its last status over the new one's.
+If the work reports entity status, call the reporter's `Reset` at its end. Otherwise the old replica keeps sending its last status over the new one's.
 
 ### Keys and commands
 
-- **`Keys`** keeps a key all copies share, such as the one you sign cookies with. It makes the key on first use, and `Replace` makes another. A key that protects records in the same database belongs in a file instead.
+- **`Keys`** keeps a key all replicas share, such as the one you sign cookies with. It makes the key on first use, and `Replace` makes another. A key that protects records in the same database belongs in a file instead.
 - **`EnsureKeyFile`** reads such a key from a file, and makes the file when there is none. **`KeyFile`** only reads it, for a key an administrator gives you. Both refuse a key shorter than 32 bytes.
 - **`Use`** opens the store for a command of your plugin, such as one that adds a user. It works while the plugin runs. People run it with `kigumi plugins exec <plugin> <command>`.
 
@@ -111,21 +111,21 @@ During an upgrade the version before still runs, so make a change in two release
 
 ## `shortlived`
 
-`shortlived` keeps what every copy of your plugin has to know for a while, such as a sign-in under way. In memory, only the copy that made it would know. It uses your [store](#store):
+`shortlived` keeps what every replica of your plugin has to know for a while, such as a sign-in under way. In memory, only the replica that made it would know. It uses your [store](#store):
 
 ```go
 var migrations = store.Join(own, shortlived.Migrations)
 
 flows := shortlived.New(db, "flow", 10000) // at most about 10,000 at once
 err := flows.Put(ctx, state, verifier, 10*time.Minute)
-verifier, ok, err := flows.Take(ctx, state) // one copy gets it, once
+verifier, ok, err := flows.Take(ctx, state) // one replica gets it, once
 ```
 
 - **`Add`** keeps a value unless there is one. Use it to refuse a token that was used before.
-- **`Update`** changes a value while no other copy can.
-- **`Rates`** limits how often something happens, over all copies. While the database is away, each copy counts alone.
+- **`Update`** changes a value while no other replica can.
+- **`Rates`** limits how often something happens, over all replicas. While the database is away, each replica counts alone.
 - **`Failures`** locks a name or an address after too many failures. Call `Begin` before you check a password, so that many guesses at once don't get past the limit.
-- **`SharedKey`** refuses to serve with a key file that isn't the one other copies have.
+- **`SharedKey`** refuses to serve with a key file that isn't the one other replicas have.
 
 After an error, nothing is known. Refuse what must not happen twice, with `503`.
 

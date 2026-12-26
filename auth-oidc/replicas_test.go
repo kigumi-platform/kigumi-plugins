@@ -17,21 +17,21 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
-// openCopy opens a store of its own on the schema at url.
-func openCopy(t *testing.T, url string) *records.DB {
+// openReplica opens a store of its own on the schema at url.
+func openReplica(t *testing.T, url string) *records.DB {
 	t.Helper()
 	return (&storetest.Env{Engine: records.Postgres, Opts: records.Options{URL: url, Migrations: migrations}}).Open(t)
 }
 
-// atOnce has each copy do something several times at once, and answers how
+// atOnce has each replica do something several times at once, and answers how
 // many got which status.
-func atOnce(copies []*testEnv, do func(*testEnv) *httptest.ResponseRecorder) map[int]int {
+func atOnce(replicas []*testEnv, do func(*testEnv) *httptest.ResponseRecorder) map[int]int {
 	got := map[int]int{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
-			rec := do(copies[i%len(copies)])
+			rec := do(replicas[i%len(replicas)])
 			mu.Lock()
 			defer mu.Unlock()
 			got[rec.Code]++
@@ -41,11 +41,11 @@ func atOnce(copies []*testEnv, do func(*testEnv) *httptest.ResponseRecorder) map
 	return got
 }
 
-// A sign-in started at one copy ends at another, once.
-func TestSignInAcrossCopies(t *testing.T) {
+// A sign-in started at one replica ends at another, once.
+func TestSignInAcrossReplicas(t *testing.T) {
 	url := storetest.Schema(t)
 	env := newTestEnv(t, nil)
-	a, b := env.copyOn(openCopy(t, url), nil), env.copyOn(openCopy(t, url), nil)
+	a, b := env.replicaOn(openReplica(t, url), nil), env.replicaOn(openReplica(t, url), nil)
 	code, state := env.idp.authorize(a.startLogin("L1"), nil, nil)
 	callback := "/oidc/callback?code=" + code + "&state=" + state
 	if rec := b.do("GET", callback, nil); rec.Code != http.StatusSeeOther {
@@ -61,7 +61,7 @@ func TestSignInAcrossCopies(t *testing.T) {
 		t.Errorf("one sign-in finished at both: %v", got)
 	}
 
-	// One that asks for a new sign-in still does at the other copy.
+	// One that asks for a new sign-in still does at the other replica.
 	loc := a.do("GET", "/oidc/login?login=L3&reauth=1", nil).Header().Get("Location")
 	code, state = env.idp.authorize(loc, map[string]any{"auth_time": env.clock().Add(-time.Hour).Unix()}, nil)
 	failed(t, b.do("GET", "/oidc/callback?code="+code+"&state="+state, nil), 403, "did not ask you to sign in again")
@@ -77,16 +77,16 @@ func TestSignInAcrossCopies(t *testing.T) {
 	a.s.flows.kept, b.s.flows.kept = shortlived.New(a.s.db, "few", 2), shortlived.New(b.s.db, "few", 2)
 	a.startLogin("L5")
 	b.startLogin("L6")
-	c := env.copyOn(openCopy(t, url), nil)
+	c := env.replicaOn(openReplica(t, url), nil)
 	c.s.flows.kept = shortlived.New(c.s.db, "few", 2)
 	failed(t, c.do("GET", "/oidc/login?login=L7", nil), 503, "Too many sign-ins")
 }
 
-// A logout token works once, at one copy.
-func TestLogoutAcrossCopies(t *testing.T) {
+// A logout token works once, at one replica.
+func TestLogoutAcrossReplicas(t *testing.T) {
 	url := storetest.Schema(t)
 	env := newTestEnv(t, nil)
-	a, b := env.copyOn(openCopy(t, url), nil), env.copyOn(openCopy(t, url), nil)
+	a, b := env.replicaOn(openReplica(t, url), nil), env.replicaOn(openReplica(t, url), nil)
 	h := a.handle(map[string]any{"sid": "s1"})
 	tok := env.logoutToken(map[string]any{"sid": "s1"}, nil)
 	got := atOnce([]*testEnv{a, b}, func(e *testEnv) *httptest.ResponseRecorder { return e.backchannel(tok) })
@@ -101,14 +101,14 @@ func TestLogoutAcrossCopies(t *testing.T) {
 			t.Errorf("again: %d %s", rec.Code, rec.Body)
 		}
 	}
-	// A copy whose clock is behind takes the token for longer.
+	// A replica whose clock is behind takes the token for longer.
 	env.advance(2*time.Minute + clockSkew) // the token's exp, with leeway
 	if err := b.s.seen.start(t.Context(), jtiOf(t, tok)); !errors.Is(err, errLogoutUsed) {
-		t.Errorf("forgotten while another copy could still take it: %v", err)
+		t.Errorf("forgotten while another replica could still take it: %v", err)
 	}
 }
 
-// A copy that stops with a logout token half done leaves it to be sent
+// A replica that stops with a logout token half done leaves it to be sent
 // again, and what is full or not known is no used token.
 func TestLogoutSentAgain(t *testing.T) {
 	env := newTestEnv(t, nil)
@@ -148,13 +148,13 @@ func jtiOf(t *testing.T, tok string) string {
 	return s
 }
 
-// One refresh token is redeemed once, whichever copies are asked.
-func TestRefreshAcrossCopies(t *testing.T) {
+// One refresh token is redeemed once, whichever replicas are asked.
+func TestRefreshAcrossReplicas(t *testing.T) {
 	url := storetest.Schema(t)
 	key := keyFile(t, "k")
 	env := newTestEnv(t, nil)
 	with := map[string]any{"lookup": true, "keyFile": key}
-	a, b := env.copyOn(openCopy(t, url), with), env.copyOn(openCopy(t, url), with)
+	a, b := env.replicaOn(openReplica(t, url), with), env.replicaOn(openReplica(t, url), with)
 	a.handle(nil)
 	got := atOnce([]*testEnv{a, b}, func(e *testEnv) *httptest.ResponseRecorder {
 		return e.doBody("POST", "/_kigumi/cap/auth.v1/user", `{"sub":"user:default/carol"}`, nil)
@@ -176,7 +176,7 @@ func keyFile(t *testing.T, of string) string {
 	return p
 }
 
-// A copy with a key the others don't know keeps out until that is put right,
+// A replica with a key the others don't know keeps out until that is put right,
 // and touches nobody's refresh token.
 func TestOtherKey(t *testing.T) {
 	url := storetest.Schema(t)
@@ -189,7 +189,7 @@ func TestOtherKey(t *testing.T) {
 		}
 		return m
 	}
-	a := env.copyOn(openCopy(t, url), lookup(map[string]any{"keyFile": good}))
+	a := env.replicaOn(openReplica(t, url), lookup(map[string]any{"keyFile": good}))
 	h := a.handle(nil)
 	health := func(e *testEnv, code int, text string) {
 		t.Helper()
@@ -214,11 +214,11 @@ func TestOtherKey(t *testing.T) {
 	before := grants()
 
 	// b makes a key of its own in its data directory.
-	b := env.copyOn(openCopy(t, url), lookup(nil))
+	b := env.replicaOn(openReplica(t, url), lookup(nil))
 	health(a, 200, `"KeyShared","status":"True"`)
-	health(b, 503, "Set keyFile, and give every copy the same file.")
+	health(b, 503, "Set keyFile, and give every replica the same file.")
 	b.s.configure(t, func() map[string]any { b.cfg["keyFile"] = bad; return b.cfg }())
-	health(b, 503, "Give every copy the same file.")
+	health(b, 503, "Give every replica the same file.")
 	b.s.checkGrants(t.Context())
 	if _, ok := b.s.health.Get(grantsReadable); ok {
 		t.Error("says that people's grants can't be read")

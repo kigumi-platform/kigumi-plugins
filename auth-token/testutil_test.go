@@ -240,9 +240,9 @@ func (g *rig) setClock(s *server) {
 	s.sleep = func(d time.Duration) { g.core.mu.Lock(); g.core.slept = append(g.core.slept, d); g.core.mu.Unlock() }
 }
 
-// copies are two copies of the plugin on one PostgreSQL schema, with g's
+// replicas are two replicas of the plugin on one PostgreSQL schema, with g's
 // core and clock and the config given.
-func (g *rig) copies(config string) (a, b *rig) {
+func (g *rig) replicas(config string) (a, b *rig) {
 	g.t.Helper()
 	url := storetest.Schema(g.t)
 	one := func() *rig {

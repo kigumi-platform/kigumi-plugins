@@ -18,9 +18,9 @@ import (
 )
 
 // ErrOtherKey is a replica whose key file is not the one the others have.
-var ErrOtherKey = errors.New("other running copies have another key")
+var ErrOtherKey = errors.New("other running replicas have another key")
 
-var errNotChecked = fmt.Errorf("%w: the key was not compared with the other copies' yet", store.ErrUnavailable)
+var errNotChecked = fmt.Errorf("%w: the key was not compared with the other replicas' yet", store.ErrUnavailable)
 
 // How long a replica counts as running after it was last heard of, and how
 // often each is heard of. Variables for tests.
@@ -46,12 +46,12 @@ type SharedKey struct {
 	id   string // this replica
 
 	mu   sync.Mutex
-	keys *copyKeys // this replica's; nil before Set
+	keys *replicaKeys // this replica's; nil before Set
 	err  error
 }
 
-// copyKeys are the fingerprints of a replica's keys.
-type copyKeys struct {
+// replicaKeys are the fingerprints of a replica's keys.
+type replicaKeys struct {
 	Current string   `json:"current"`
 	Known   []string `json:"known"` // the current one included
 }
@@ -70,7 +70,7 @@ func fingerprint(key []byte) string {
 // still accepts, and compares them with the other replicas'. The answer is
 // Err's.
 func (k *SharedKey) Set(ctx context.Context, current []byte, accepted ...[]byte) error {
-	keys := &copyKeys{Current: fingerprint(current), Known: []string{fingerprint(current)}}
+	keys := &replicaKeys{Current: fingerprint(current), Known: []string{fingerprint(current)}}
 	for _, a := range accepted {
 		keys.Known = append(keys.Known, fingerprint(a))
 	}
@@ -111,9 +111,9 @@ func (k *SharedKey) SetCondition(c *health.Conditions) {
 	case err == nil:
 		c.Set("KeyShared", true, "Same", "")
 	case errors.Is(err, ErrOtherKey):
-		c.Set("KeyShared", false, "OtherKey", "This copy's key file isn't the one other running copies have. Give every copy the same file.")
+		c.Set("KeyShared", false, "OtherKey", "This replica's key file isn't the one other running replicas have. Give every replica the same file.")
 	default:
-		c.Set("KeyShared", false, "NotChecked", "Can't compare the key with other copies' yet. It's tried again.")
+		c.Set("KeyShared", false, "NotChecked", "Can't compare the key with other replicas' yet. It's tried again.")
 	}
 }
 
@@ -173,13 +173,13 @@ func (k *SharedKey) check(ctx context.Context) error {
 		err = fmt.Errorf("%w: %w", errNotChecked, err)
 	}
 	if errors.Is(err, ErrOtherKey) && !errors.Is(before, ErrOtherKey) {
-		slog.ErrorContext(ctx, "this copy's key file isn't the one other running copies have, so it serves nothing; give every copy the same file", "key", k.name)
+		slog.ErrorContext(ctx, "this replica's key file isn't the one other running replicas have, so it serves nothing; give every replica the same file", "key", k.name)
 	}
 	k.err = err
 	return err
 }
 
-func (k *SharedKey) compare(ctx context.Context, mine *copyKeys) error {
+func (k *SharedKey) compare(ctx context.Context, mine *replicaKeys) error {
 	if k.db.Engine() == store.SQLite {
 		return nil
 	}
@@ -201,7 +201,7 @@ func (k *SharedKey) compare(ctx context.Context, mine *copyKeys) error {
 			if err := scan(&v); err != nil {
 				return err
 			}
-			var theirs copyKeys
+			var theirs replicaKeys
 			if err := json.Unmarshal([]byte(v), &theirs); err != nil {
 				return err
 			}

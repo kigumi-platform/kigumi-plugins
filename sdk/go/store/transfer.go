@@ -308,7 +308,7 @@ func (d *DB) stopped(ctx context.Context, tx *sql.Tx) error {
 	}
 }
 
-var errRunning = errors.New("the plugin is running: stop kigumi, and every copy of the plugin, first")
+var errRunning = errors.New("the plugin is running: stop kigumi, and every replica of the plugin, first")
 
 // export writes the store's records to w, all as they were at one moment,
 // and answers how many.

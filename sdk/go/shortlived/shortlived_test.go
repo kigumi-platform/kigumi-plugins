@@ -328,7 +328,7 @@ func TestSharedKey(t *testing.T) {
 		<-done
 		for end := time.Now().Add(5 * time.Second); c.Err() != nil; time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(end) {
-				t.Fatal("still waits for copies that stopped:", c.Err())
+				t.Fatal("still waits for replicas that stopped:", c.Err())
 			}
 		}
 		cstop()

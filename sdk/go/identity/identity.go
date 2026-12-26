@@ -47,7 +47,7 @@ var (
 	ErrUnavailable = errors.New("identity keys unavailable")
 )
 
-// keyStore caches core's Ed25519 public keys by kid. Each copy of core has a
+// keyStore caches core's Ed25519 public keys by kid. Each replica of core has a
 // key of its own, so a kid unknown here may be of one that just started: it
 // triggers a refetch, at most one per jwksRefetchGap, so a stream of bogus
 // tokens cannot turn into a stream of requests to core. A lookup that comes

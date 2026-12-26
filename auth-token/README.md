@@ -148,15 +148,15 @@ With no `keyFile`, the plugin makes `token.key` in its data directory on first s
 
 The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. The key itself never goes in `kigumi.yml`, which ends up in git, CI logs and support bundles.
 
-### Several copies
+### Several replicas
 
-Copies of the plugin that share a PostgreSQL database need the same key, so set `keyFile`. Without it, each copy makes a key of its own.
+Replicas of the plugin that share a PostgreSQL database need the same key, so set `keyFile`. Without it, each replica makes a key of its own.
 
-A copy whose key the running ones don't have is not ready, and answers `503` for every token. `kigumi plugins status auth-token` shows its condition `KeyShared` as false. The other copies go on. Give it the right file, and it starts to serve.
+A replica whose key the running ones don't have is not ready, and answers `503` for every token. `kigumi plugins status auth-token` shows its condition `KeyShared` as false. The other replicas go on. Give it the right file, and it starts to serve.
 
 ### Rotating the key
 
-With one copy:
+With one replica:
 
 1. Write a new key file, and list the old one under `previousKeyFiles`:
 
@@ -169,10 +169,10 @@ With one copy:
 2. Wait until `maxLifetimeDays` has passed. Each token moves to the new key the first time it is used, so by then every token in force has moved or expired.
 3. Remove the old key from `previousKeyFiles` and delete it.
 
-With several copies, each must know the new key before any of them uses it:
+With several replicas, each must know the new key before any of them uses it:
 
-1. Add the new key to `previousKeyFiles` on every copy. `keyFile` stays the old one.
-2. Once all copies have it, make the new key `keyFile` and list the old one in `previousKeyFiles`. You can do this one copy at a time.
+1. Add the new key to `previousKeyFiles` on every replica. `keyFile` stays the old one.
+2. Once all replicas have it, make the new key `keyFile` and list the old one in `previousKeyFiles`. You can do this one replica at a time.
 3. Wait and remove the old key, as above.
 
 A token stops working when the key it was made under is gone. `kigumi plugins status auth-token` then shows `TokenKeys` with how many tokens that affects.
@@ -240,7 +240,7 @@ Exchanged tokens have their own two `exchange` metrics. `auth_token_tokens_ended
 
 ## Security
 
-- **Protect the plugin's records.** They hold token hashes, owners and dates, in `store.db` in the data directory or in [PostgreSQL](../../kigumi/docs/configuration/database.md). Nobody can call the API with a copy of it. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
+- **Protect the plugin's records.** They hold token hashes, owners and dates, in `store.db` in the data directory or in [PostgreSQL](../../kigumi/docs/configuration/database.md). Nobody can call the API with a replica of it. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
 - **Tokens can't make tokens.** Only someone who signed in some other way can make or revoke them on these pages. So a leaked token can't outlast its own expiry.
 - **Making a token needs a recent sign-in.** A stolen browser session can't become a lasting credential.
 - **Requests from other sites are refused.** Making and revoking work only from kigumi's own pages, or from outside a browser. The plugin checks `Sec-Fetch-Site` or `Origin`. The endpoint for [reporting a leaked token](docs/leaks.md) has no such check.

@@ -78,7 +78,7 @@ var (
 	// waits for its schema. Answer 503 with the code store_unavailable.
 	ErrUnavailable = errors.New("the database is unavailable")
 	// ErrInUse is a SQLite file another running plugin has.
-	ErrInUse = errors.New("the SQLite file is in use by another running copy of the plugin; to run several, use PostgreSQL")
+	ErrInUse = errors.New("the SQLite file is in use by another running replica of the plugin; to run several, use PostgreSQL")
 	// ErrNoRows is Row finding none.
 	ErrNoRows = sql.ErrNoRows
 )

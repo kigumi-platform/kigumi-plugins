@@ -163,7 +163,7 @@ func TestGrants(t *testing.T) {
 	})
 }
 
-// Two copies of the plugin asked about one user at once never spend one
+// Two replicas of the plugin asked about one user at once never spend one
 // refresh token twice.
 func TestRefreshOnce(t *testing.T) {
 	env := newTestEnv(t, map[string]any{"lookup": true})
@@ -179,7 +179,7 @@ func TestRefreshOnce(t *testing.T) {
 	wg.Wait()
 }
 
-// A copy without the key says so in its health.
+// A replica without the key says so in its health.
 func TestGrantsReadable(t *testing.T) {
 	env := newTestEnv(t, map[string]any{"lookup": true})
 	env.handle(nil)
@@ -216,7 +216,7 @@ func TestStoreDown(t *testing.T) {
 	defer db.Close()
 	for _, lookup := range []bool{true, false} {
 		code, state := env.idp.authorize(env.startLogin("L9"), nil, nil)
-		down := env.copyOn(db, map[string]any{"lookup": lookup})
+		down := env.replicaOn(db, map[string]any{"lookup": lookup})
 		body := `{"sub":"user:default/carol","externalId":"` + h + `"}`
 		for _, p := range []string{"session", "logout", "user"} {
 			if p == "user" && !lookup {

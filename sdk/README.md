@@ -24,7 +24,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | [`listener`](docs/running.md#listener) | Serves on the address you are given, and answers container health checks. |
 | [`memlimit`](docs/running.md#memlimit) | Keeps the plugin to its container's memory limit. |
 | [`store`](docs/running.md#store) | Keeps records in SQLite or PostgreSQL. |
-| [`shortlived`](docs/running.md#shortlived) | Shares sign-ins under way, limits and used tokens between copies of your plugin. |
+| [`shortlived`](docs/running.md#shortlived) | Shares sign-ins under way, limits and used tokens between replicas of your plugin. |
 | [`envfile`](docs/running.md#envfile) | Reads the token from a mounted file. |
 | [`health`](docs/running.md#health) | Answers core's health check, with conditions for admins. |
 | [`core`](docs/running.md#core) | Calls core and other plugins, and tells "down" from "not there". |
@@ -52,7 +52,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 
 | Package | What it does |
 |---|---|
-| [`catalog`](docs/catalog.md#catalog) | Reads entities, hears their changes and reports status on them, the same from every copy (`catalog/observed`). |
+| [`catalog`](docs/catalog.md#catalog) | Reads entities, hears their changes and reports status on them, the same from every replica (`catalog/observed`). |
 | [`entitymatch`](docs/catalog.md#entitymatch) | Selects entities by kind, owner, labels and more. |
 | [`entitytemplate`](docs/catalog.md#entitytemplate) | Fills templates such as `{namespace}/{name}`. |
 | [`celx`](docs/catalog.md#celx) | Adds the CEL functions that kigumi's expressions share. |

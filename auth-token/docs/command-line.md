@@ -87,9 +87,9 @@ A tool that tries it then gets `400`, and `/tokens/device` tells people it is tu
 | Token lifetime | `cliLogin.maxLifetimeDays`; asking for more is `400` |
 | Lifetime when the tool asks for none | The shorter of `defaultLifetimeDays` and `cliLogin.maxLifetimeDays` |
 
-An IPv6 address counts by its /64. The limits count over all copies of the plugin.
+An IPv6 address counts by its /64. The limits count over all replicas of the plugin.
 
-Logins waiting are kept in the plugin's database, so they survive a restart, and any copy can finish them. The id, the user code and the one-time code are kept only as hashes.
+Logins waiting are kept in the plugin's database, so they survive a restart, and any replica can finish them. The id, the user code and the one-time code are kept only as hashes.
 
 ## How it is protected
 

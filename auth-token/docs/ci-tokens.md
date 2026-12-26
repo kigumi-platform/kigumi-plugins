@@ -221,7 +221,7 @@ The platform's token must:
 
 Then the account must exist, and one of its rules must accept the token.
 
-The plugin remembers exchanged tokens in its database until they expire. So a restart or another copy of the plugin doesn't accept one again. While the database is away, every exchange gets `503`.
+The plugin remembers exchanged tokens in its database until they expire. So a restart or another replica of the plugin doesn't accept one again. While the database is away, every exchange gets `503`.
 
 ## See and revoke CI tokens
 

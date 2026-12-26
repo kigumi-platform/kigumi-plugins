@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Copies of the plugin on one database: what one starts another finishes,
+// Replicas of the plugin on one database: what one starts another finishes,
 // what works once works once at all of them together.
 
 func (g *rig) lookup(w who, code string) int {
@@ -31,8 +31,8 @@ func at(a, b *rig, n int, do func(i int, g *rig)) {
 	wg.Wait()
 }
 
-func TestCopiesLoopback(t *testing.T) {
-	a, b := newRig(t).copies(`{}`)
+func TestReplicasLoopback(t *testing.T) {
+	a, b := newRig(t).replicas(`{}`)
 	a.s.logins.now, b.s.logins.now = nil, nil // by the database's clock
 	p := newPKCE("two")
 	st := a.start(startBody(flowLoopback, p, "laptop-7", ""), "192.0.2.7")
@@ -88,9 +88,9 @@ func TestCopiesLoopback(t *testing.T) {
 	}
 }
 
-func TestCopiesDevice(t *testing.T) {
+func TestReplicasDevice(t *testing.T) {
 	g := newRig(t)
-	a, b := g.copies(`{}`)
+	a, b := g.replicas(`{}`)
 	p := newPKCE("dev2")
 	st := a.start(startBody(flowDevice, p, "box", ""), "192.0.2.7")
 	want := func(c *rig, code string) {
@@ -136,8 +136,8 @@ func TestCopiesDevice(t *testing.T) {
 	}
 }
 
-func TestCopiesLoginLimits(t *testing.T) {
-	a, b := newRig(t).copies(`{}`)
+func TestReplicasLoginLimits(t *testing.T) {
+	a, b := newRig(t).replicas(`{}`)
 	p := newPKCE("lim2")
 	var started, busy atomic.Int32
 	at(a, b, maxLoginsPerAddr+6, func(_ int, g *rig) {
@@ -173,16 +173,16 @@ func TestCopiesLoginLimits(t *testing.T) {
 	}
 }
 
-func TestCopiesExchange(t *testing.T) {
+func TestReplicasExchange(t *testing.T) {
 	g := newIssuerRig(t, "")
-	a, b := g.copies(fmt.Sprintf(`{"federation":{"issuers":[{"issuer":%q,"name":"ci","audience":%q}]}}`, g.iss.URL, testAudience))
+	a, b := g.replicas(fmt.Sprintf(`{"federation":{"issuers":[{"issuer":%q,"name":"ci","audience":%q}]}}`, g.iss.URL, testAudience))
 	exchange := func(c *rig, sub, account string) (int, string) {
 		body, _ := json.Marshal(map[string]string{"subjectToken": sub, "serviceAccount": account})
 		rec := c.do("POST", exchangePath, string(body), nil, nil)
 		return rec.Code, errCode(t, rec)
 	}
 	sub := g.subject(nil)
-	// Refused for its account, it may be tried again, at any copy.
+	// Refused for its account, it may be tried again, at any replica.
 	if c, e := exchange(a, sub, "serviceaccount:default/none"); c != 400 || e != "invalid_grant" {
 		t.Fatalf("no account: %d %s", c, e)
 	}
@@ -232,9 +232,9 @@ func TestLoginStoreDown(t *testing.T) {
 	}
 }
 
-// A copy with a key of its own serves nothing, and the others go on. A key
-// is changed one copy at a time, with tokens and logins working at each.
-func TestCopiesKey(t *testing.T) {
+// A replica with a key of its own serves nothing, and the others go on. A key
+// is changed one replica at a time, with tokens and logins working at each.
+func TestReplicasKey(t *testing.T) {
 	g := newRig(t)
 	file := func(c string) string {
 		f := filepath.Join(g.dir, c)
@@ -252,7 +252,7 @@ func TestCopiesKey(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(map[string]string{"keyFile": old})
-	a, b := g.copies(string(raw))
+	a, b := g.replicas(string(raw))
 	tok, _ := a.create(alice, `{}`)
 	p := newPKCE("key")
 
@@ -273,10 +273,10 @@ func TestCopiesKey(t *testing.T) {
 		t.Errorf("create with another key: %d %s", rec.Code, rec.Body)
 	}
 	if rec := a.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 200 || a.authenticate("Bearer "+tok) != alice.sub {
-		t.Errorf("the copy with the right key: %d %s", rec.Code, rec.Body)
+		t.Errorf("the replica with the right key: %d %s", rec.Code, rec.Body)
 	}
 
-	// Each step at one copy, then the other, each copy making a token and
+	// Each step at one replica, then the other, each replica making a token and
 	// a login that the other takes.
 	step := func(name string) {
 		t.Helper()

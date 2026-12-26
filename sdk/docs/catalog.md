@@ -76,7 +76,7 @@ st.Clear(ref)                // when the plugin no longer acts on it
 - **`Report`** changes only the conditions you give it. The others stay.
 - **`Report`, `Remove` and `Clear` never block.** `Run` sends changes, tries again while the catalog is away, and sends everything again every two minutes (`WithStatusResend`), since the catalog keeps status in memory.
 
-**When several copies of your plugin run,** each sends its whole set of conditions. If all copies work a condition out from the catalog, they agree. If only one copy sees it, such as how the last delivery went, report it with `catalog/observed`. It keeps the condition in your [store](running.md#store), one for each entity, so every copy reports the same:
+**When several replicas of your plugin run,** each sends its whole set of conditions. If all replicas work a condition out from the catalog, they agree. If only one replica sees it, such as how the last delivery went, report it with `catalog/observed`. It keeps the condition in your [store](running.md#store), one for each entity, so every replica reports the same:
 
 ```go
 var migrations = store.Join(own, observed.Migrations)

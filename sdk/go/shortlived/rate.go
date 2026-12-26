@@ -65,7 +65,7 @@ func (r *Rates) Take(ctx context.Context, key string, n, perMinute int) (wait ti
 		return wait
 	}
 	if r.alone == nil {
-		slog.WarnContext(ctx, "the rate limit can't be shared with other copies right now; this one counts alone", "limit", r.values.kind, "err", err)
+		slog.WarnContext(ctx, "the rate limit can't be shared with other replicas right now; this one counts alone", "limit", r.values.kind, "err", err)
 		r.alone = map[string]bucket{}
 	}
 	now := time.Now()

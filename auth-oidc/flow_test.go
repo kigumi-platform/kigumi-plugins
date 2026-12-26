@@ -78,9 +78,9 @@ func (s *server) configure(t *testing.T, cfg map[string]any) {
 	}
 }
 
-// copyOn returns another copy of the plugin, at the same provider and core,
+// replicaOn returns another replica of the plugin, at the same provider and core,
 // with its records in db and a data directory of its own.
-func (e *testEnv) copyOn(db *records.DB, extra map[string]any) *testEnv {
+func (e *testEnv) replicaOn(db *records.DB, extra map[string]any) *testEnv {
 	e.t.Helper()
 	c := &testEnv{t: e.t, idp: e.idp, core: e.core, dir: e.t.TempDir(), cfg: maps.Clone(e.cfg)}
 	maps.Copy(c.cfg, extra)

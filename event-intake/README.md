@@ -76,7 +76,7 @@ A tool can send events in two ways:
 | Type | When |
 |---|---|
 | `cdevents.event.create` | Events were sent. It has the events taken, and how many were refused and why. |
-| `cdevents.webhook.refuse` | An incoming webhook refused requests: at most one a minute for each webhook and address, from each copy of the plugin. |
+| `cdevents.webhook.refuse` | An incoming webhook refused requests: at most one a minute for each webhook and address, from each replica of the plugin. |
 | `event-intake.payload.read` | Someone opened **Details** of a request to an incoming webhook. |
 
 Requests to an incoming webhook are recorded as its service account.

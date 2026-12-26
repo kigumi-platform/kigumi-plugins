@@ -228,7 +228,7 @@ func TestStoreKeys(t *testing.T) {
 			t.Error("moved token not found under the new key alone")
 		}
 
-		// Under a key that comes after this one, as another copy already uses.
+		// Under a key that comes after this one, as another replica already uses.
 		add(t, s, rec("b", "user:default/alice", *now, time.Hour), 5)
 		s.setKeys(t.Context(), []hmacKey{old, testKey("new")})
 		if _, err := s.use(t.Context(), "tok-b", client{}); err != nil {

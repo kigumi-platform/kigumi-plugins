@@ -218,7 +218,7 @@ func TestKeyStoreRefetch(t *testing.T) {
 	if _, err := ks.key(ctx, "b"); !errors.Is(err, ErrInvalid) || core.hits.Load() != 1 {
 		t.Fatalf("err %v hits %d", err, core.hits.Load())
 	}
-	// Another copy of core starts with "b"; after the gap the unknown kid triggers one refetch.
+	// Another replica of core starts with "b"; after the gap the unknown kid triggers one refetch.
 	core.addKey("b")
 	now = now.Add(31 * time.Second)
 	if _, err := ks.key(ctx, "b"); err != nil || core.hits.Load() != 2 {
@@ -230,9 +230,9 @@ func TestKeyStoreRefetch(t *testing.T) {
 	}
 }
 
-// TestKeyStoreNewCopy has a copy of core start right after a fetch: what it
+// TestKeyStoreNewReplica has a replica of core start right after a fetch: what it
 // signs is good at once, not refused until the next fetch is due.
-func TestKeyStoreNewCopy(t *testing.T) {
+func TestKeyStoreNewReplica(t *testing.T) {
 	core := newFakeCore(t)
 	core.addKey("a")
 	ks := newKeyStore(core.jwksURL(), nil)
@@ -287,7 +287,7 @@ func TestKeyStoreFetchFailure(t *testing.T) {
 	if _, err := ks.key(ctx, "a"); err != nil {
 		t.Fatalf("recovery: %v", err)
 	}
-	// A failed refetch cannot say that a token is bad: another copy of core
+	// A failed refetch cannot say that a token is bad: another replica of core
 	// may have signed it.
 	core.setDown(true)
 	ks.lastFetch = time.Time{}

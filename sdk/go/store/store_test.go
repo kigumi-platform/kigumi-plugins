@@ -230,7 +230,7 @@ func TestSQLiteFile(t *testing.T) {
 	}
 	db.Exec(context.Background(), `INSERT INTO things (id, n) VALUES ('a', 1)`)
 	if _, err := store.Open(context.Background(), opts); !errors.Is(err, store.ErrInUse) {
-		t.Errorf("a second copy: %v", err)
+		t.Errorf("a second replica: %v", err)
 	}
 	opts.Tool = true
 	tool, err := store.Open(context.Background(), opts)
@@ -251,7 +251,7 @@ func TestSQLiteFile(t *testing.T) {
 	db.Close()
 	opts.Tool = false
 	if db, err = store.Open(context.Background(), opts); err != nil {
-		t.Fatalf("after the first copy ended: %v", err)
+		t.Fatalf("after the first replica ended: %v", err)
 	}
 	db.Close()
 	if _, err := store.Open(context.Background(), store.Options{DataDir: t.TempDir(), Tool: true, Migrations: ms(v1)}); !errors.Is(err, os.ErrNotExist) {

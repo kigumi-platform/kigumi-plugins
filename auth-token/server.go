@@ -658,7 +658,7 @@ func (s *server) tend(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// tokenKeys is the condition of tokens under a key this copy of the plugin
+// tokenKeys is the condition of tokens under a key this replica of the plugin
 // does not have.
 const tokenKeys = "TokenKeys"
 

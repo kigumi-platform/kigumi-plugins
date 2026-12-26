@@ -7,7 +7,7 @@ The plugin signs users in through the provider and hands each sign-in to kigumi,
 ## The sign-in flow
 
 1. **kigumi starts it** at `/_kigumi/login`. It gives the browser a login cookie and sends it to the plugin's `/oidc/login?login=<id>`. Without a login id, the plugin sends the browser back to kigumi to get one.
-2. **The plugin sends the browser to the provider,** with a fresh `state`, `nonce` and PKCE challenge (S256). It keeps them in its [records](#records) with the login id, so any copy of the plugin can finish the sign-in.
+2. **The plugin sends the browser to the provider,** with a fresh `state`, `nonce` and PKCE challenge (S256). It keeps them in its [records](#records) with the login id, so any replica of the plugin can finish the sign-in.
 3. **The provider sends the browser back** to `/oidc/callback`. The plugin looks up the `state`, which works once and for 10 minutes.
 4. **The plugin redeems the code** at the token endpoint, with the PKCE verifier and the client credentials. It [checks the ID token](#id-token-checks), who [may sign in](../README.md#who-may-sign-in), and that the user name [isn't another account's](../README.md#one-account-per-user-name).
 5. **It hands the user to kigumi** (`POST /_kigumi/login/tickets`), with a random handle for the sign-in and the latest time the session can end (`sessionTTL`).
@@ -15,7 +15,7 @@ The plugin signs users in through the provider and hands each sign-in to kigumi,
 
 So a callback URL from another browser (login CSRF) fails, and so does a replayed one.
 
-At most about 10,000 sign-ins can be in progress at once, over all copies.
+At most about 10,000 sign-ins can be in progress at once, over all replicas.
 
 ### ID token checks
 
@@ -75,7 +75,7 @@ With back-channel logout, the provider posts a logout token to `/oidc/backchanne
 - a `sub` or a `sid`, and a `jti`
 - no `nonce`, so an ID token can't pass for a logout token
 
-Each `jti` is accepted once, over all copies. A token without `exp` works for 10 minutes after its `iat`. A refused token gets `400 {"error": "invalid_request"}`. A token that another copy is working on gets `503`, so the provider can send it again.
+Each `jti` is accepted once, over all replicas. A token without `exp` works for 10 minutes after its `iat`. A refused token gets `400 {"error": "invalid_request"}`. A token that another replica is working on gets `503`, so the provider can send it again.
 
 The plugin then ends the matching sign-ins, and asks kigumi to end their sessions. If kigumi can't be told, a session ends at its next check, within a minute.
 
@@ -91,9 +91,9 @@ The plugin keeps its records in `store.db` in the data directory, or in [Postgre
 | User names | Which account at the provider each user name belongs to. |
 | Refresh tokens | With `lookup`, one per user, encrypted with AES-256-GCM. Each is bound to its user. |
 
-The key for refresh tokens is never in the database. It is `keyFile`, or `grants.key` in the data directory. So a copy of the database alone gives nobody the tokens. Copies of the plugin compare a fingerprint of the key in the database, and one with [another key](../README.md#the-key-for-refresh-tokens) is not ready.
+The key for refresh tokens is never in the database. It is `keyFile`, or `grants.key` in the data directory. So a copy of the database alone gives nobody the tokens. Replicas of the plugin compare a fingerprint of the key in the database, and one with [another key](../README.md#the-key-for-refresh-tokens) is not ready.
 
-A refresh token is used by one copy of the plugin at a time. Many providers replace it on each use, and take a second use for theft.
+A refresh token is used by one replica of the plugin at a time. Many providers replace it on each use, and take a second use for theft.
 
 ### When the database is away
 

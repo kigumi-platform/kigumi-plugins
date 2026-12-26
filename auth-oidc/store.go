@@ -17,7 +17,7 @@ var migrationFiles embed.FS
 
 var migrations = records.Join(records.MustLoad(migrationFiles, "migrations"), shortlived.Migrations)
 
-// grantsReadable is the condition of refresh tokens under a key this copy
+// grantsReadable is the condition of refresh tokens under a key this replica
 // of the plugin does not have.
 const grantsReadable = "GrantsReadable"
 
