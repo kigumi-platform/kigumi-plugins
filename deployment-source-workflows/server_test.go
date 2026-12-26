@@ -43,9 +43,13 @@ type world struct {
 	runs         map[string][]map[string]any // by the entity they are found through
 	// engineDown is a status dagu answers with.
 	engineDown int
-	engineAsks []url.Values
-	published  []string // events published, "type subject to"
-	badCaller  []string // engine calls not made as the service account
+	// incomplete says the catalog has not read every source; it then has
+	// only the first partWorkflows Workflows.
+	incomplete    bool
+	partWorkflows int
+	engineAsks    []url.Values
+	published     []string // events published, "type subject to"
+	badCaller     []string // engine calls not made as the service account
 }
 
 var entities = map[string]string{
@@ -144,7 +148,11 @@ func (wd *world) core(w http.ResponseWriter, r *http.Request) {
 	case p == "/_kigumi/providers/workflow.v1":
 		fmt.Fprint(w, `{"items": [{"name": "dagu", "title": "Dagu", "status": "ready"}]}`)
 	case p == "/_kigumi/cap/catalog.v1/entities":
-		fmt.Fprintf(w, `{"items": [%s], "total": %d, "complete": true}`, strings.Join(workflows, ","), len(workflows))
+		have := workflows
+		if wd.incomplete {
+			have = have[len(have)-wd.partWorkflows:]
+		}
+		fmt.Fprintf(w, `{"items": [%s], "total": %d, "complete": %t}`, strings.Join(have, ","), len(have), !wd.incomplete)
 	case strings.HasPrefix(p, "/_kigumi/cap/catalog.v1/entities/"):
 		parts := strings.Split(strings.TrimPrefix(p, "/_kigumi/cap/catalog.v1/entities/"), "/")
 		ref := parts[0] + ":" + parts[1] + "/" + parts[2]
@@ -475,6 +483,24 @@ func TestDeploymentsDropped(t *testing.T) {
 	wd.s.answers.put("x", &answer{}, time.Now(), []string{"y"}, nil, gen)
 	if _, ok := wd.s.answers.get("x", time.Now(), time.Minute); ok {
 		t.Error("kept an answer made across a drop")
+	}
+}
+
+// An answer made while the catalog has not read every source may miss
+// deployments, so it is not kept for cacheTTL even while changes are heard.
+func TestPartialAnswerIsNotKept(t *testing.T) {
+	wd := newWorld(t)
+	wd.incomplete, wd.partWorkflows = true, 3 // spoof, but not deploy yet
+	now := time.Now()
+	if _, ans := wd.get(t, "alice", "entity=instance:default/receipts-prod"); ans.Current != nil {
+		t.Fatalf("current %+v without its Workflow", ans.Current)
+	}
+	key := "instance:default/receipts-prod\x0020\x00"
+	if ans, ok := wd.s.answers.get(key, now, time.Hour); !ok || !ans.partial {
+		t.Fatalf("kept as %+v, %v", ans, ok)
+	}
+	if _, ok := wd.s.answers.get(key, now.Add(fallbackTTL+time.Second), time.Hour); ok {
+		t.Error("a partial answer is kept for the TTL")
 	}
 }
 

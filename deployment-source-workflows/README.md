@@ -66,7 +66,7 @@ The Workflow's `targets` must select the entity. Otherwise the run is nobody's d
 
 A new deployment shows in about a second. The plugin keeps an answer for everyone who may see it, and drops it when a run, entity or Workflow behind it changes. Open Deployments tabs then update.
 
-`cacheTTL` limits how long an answer is kept, in case a change was missed. While the plugin can't hear changes, such as while core restarts, it keeps none longer than 15 seconds. Its condition `Watching` on the Status page then shows that. An answer with warnings is never kept.
+`cacheTTL` limits how long an answer is kept, in case a change was missed. While the plugin can't hear changes, such as while core restarts, it keeps none longer than 15 seconds. Its condition `Watching` on the Status page then shows that. The same 15 seconds hold for an answer made while the catalog was still loading. An answer with warnings is never kept.
 
 ## Configuration
 

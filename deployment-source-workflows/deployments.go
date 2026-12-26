@@ -93,6 +93,11 @@ type answer struct {
 	Items      []deployment `json:"items"`
 	NextCursor string       `json:"nextCursor,omitempty"`
 	Warnings   []string     `json:"warnings,omitempty"`
+
+	// partial says something could not be read, so a deployment may be
+	// missing: it is kept no longer than fallbackTTL, as nothing tells when
+	// it can be read again.
+	partial bool
 }
 
 type sourceInfo struct {
@@ -232,7 +237,7 @@ func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, l
 	if !complete && len(wfs) == 0 {
 		return nil, nil, nil, http.StatusServiceUnavailable, errors.New("the catalog has not read its Workflows yet")
 	}
-	ans := &answer{Source: sourceInfo{Title: "Workflows"}, Items: []deployment{}}
+	ans := &answer{Source: sourceInfo{Title: "Workflows"}, Items: []deployment{}, partial: !complete}
 	streams := s.streams(ref, full, wfs)
 	if len(streams) == 0 {
 		return ans, nil, nil, 0, nil
@@ -272,6 +277,7 @@ func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, l
 		}
 	}
 	ans.Warnings = unique(m.failed)
+	ans.partial = ans.partial || a.partial
 	if len(ans.Items) == 0 && ans.Current == nil && len(m.down) == len(engines(streams)) {
 		return nil, nil, nil, http.StatusBadGateway, errors.New("no workflow engine could be reached: " + strings.Join(ans.Warnings, "; "))
 	}
@@ -398,6 +404,7 @@ type attribution struct {
 	byRef   map[string]*deployWorkflow
 	read    map[string]*readEntity
 	selects map[string]bool
+	partial bool // an entity, or whether a Workflow is for it, could not be read
 }
 
 func (a *attribution) entity(ref string) json.RawMessage {
@@ -407,6 +414,7 @@ func (a *attribution) entity(ref string) json.RawMessage {
 	full, err := a.s.catalog().ReadAsPlugin(a.ctx, ref)
 	if err != nil && !errors.Is(err, catalog.ErrNotFound) {
 		slog.WarnContext(a.ctx, "cannot read an entity a deployment may be for", "entity", ref, "err", err)
+		a.partial = true
 	}
 	a.read[ref] = &readEntity{full: full}
 	return full
@@ -423,7 +431,12 @@ func (a *attribution) targets(w *deployWorkflow, ref string, full json.RawMessag
 	ok := false
 	if e, err := entitymatch.FromJSON(full); err == nil {
 		for _, m := range w.Targets {
-			if hit, err := a.s.catalog().Selects(a.ctx, m, e); err == nil && hit {
+			hit, err := a.s.catalog().Selects(a.ctx, m, e)
+			if err != nil {
+				slog.WarnContext(a.ctx, "cannot tell whether a deploy workflow is for an entity", "workflow", w.Ref, "entity", ref, "err", err)
+				a.partial = true
+			}
+			if err == nil && hit {
 				ok = true
 				break
 			}
@@ -765,6 +778,9 @@ func (c *answerCache) get(key string, now time.Time, ttl time.Duration) (*answer
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.m[key]
+	if ok && v.ans.partial {
+		ttl = min(ttl, fallbackTTL)
+	}
 	if !ok || !now.Before(v.at.Add(ttl)) {
 		return nil, false
 	}
