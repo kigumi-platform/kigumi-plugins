@@ -51,7 +51,6 @@ paths:
         "404":
           description: No such entity, or one without workflows (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}:
     parameters:
@@ -171,7 +170,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/triggers/activity:
     parameters:
@@ -213,7 +211,6 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503":
           description: Triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -248,7 +245,6 @@ paths:
                   canApprove: { type: boolean }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/triggers/approvals/{id}:
     parameters:
@@ -292,7 +288,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/gate:
     parameters:
@@ -370,7 +365,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/runs:
     parameters:
@@ -435,7 +429,6 @@ paths:
                           fields:
                             type: object
                             additionalProperties: { type: string }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs:
     get:
@@ -488,7 +481,6 @@ paths:
           description: A malformed entity (bad_entity), limit (bad_limit), cursor (bad_cursor) or status (bad_status).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}:
     parameters:
@@ -513,7 +505,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}/log:
     parameters:
@@ -540,7 +531,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}/log/file:
     parameters:
@@ -570,7 +560,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}/steps/{step}/outputs:
     parameters:
@@ -599,7 +588,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}/actions:
     parameters:
@@ -640,7 +628,6 @@ paths:
           description: The body is not JSON (bad_content_type).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /runs/{engine}/{id}/waits/{step}:
     parameters:
@@ -683,7 +670,6 @@ paths:
           description: The body is not JSON (bad_content_type).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   parameters:

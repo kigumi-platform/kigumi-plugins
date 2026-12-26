@@ -248,7 +248,7 @@ func (c *ociClient) authenticate(ctx context.Context, challenge, scope string) e
 		ExpiresIn   int    `json:"expires_in"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&t); err != nil || cmpOr(t.Token, t.AccessToken) == "" {
-		return &errRegistry{status: http.StatusBadGateway, err: errors.New("no token")}
+		return &errRegistry{status: http.StatusServiceUnavailable, err: errors.New("no token")}
 	}
 	life := time.Duration(max(t.ExpiresIn, 60)) * time.Second
 	c.mu.Lock()
@@ -273,7 +273,7 @@ func (c *ociClient) tags(ctx context.Context, name string) (tags []string, trunc
 		link := res.Header.Get("Link")
 		res.Body.Close()
 		if err != nil {
-			return nil, false, &errRegistry{status: http.StatusBadGateway, err: err}
+			return nil, false, &errRegistry{status: http.StatusServiceUnavailable, err: err}
 		}
 		tags = append(tags, page.Tags...)
 		next = nextPage(link)
@@ -340,7 +340,7 @@ func (c *ociClient) manifest(ctx context.Context, name, ref string) (*manifest, 
 	}
 	var m manifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, &errRegistry{status: http.StatusBadGateway, err: err}
+		return nil, &errRegistry{status: http.StatusServiceUnavailable, err: err}
 	}
 	if m.MediaType == "" {
 		m.MediaType = strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0])

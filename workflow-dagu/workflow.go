@@ -145,11 +145,11 @@ func (s *server) entityOf(ctx context.Context, identity, ref string) (*entity, j
 		return nil, nil, http.StatusNotFound, errors.New("no such entity")
 	case err != nil:
 		slog.WarnContext(ctx, "cannot read an entity", "err", err)
-		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be read")
+		return nil, nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be read")
 	}
 	var e entity
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return nil, nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
+		return nil, nil, http.StatusServiceUnavailable, errors.New("malformed answer from the catalog")
 	}
 	return &e, raw, 0, nil
 }
@@ -353,11 +353,11 @@ func (s *server) describe(ctx context.Context, c *call) (*described, int, error)
 	status, _, err := s.dagu(ctx, c.cfg, http.MethodGet, "/api/v1/dags/"+url.PathEscape(c.dag), nil, &ans)
 	switch {
 	case err != nil:
-		return nil, http.StatusBadGateway, errors.New("Dagu is unreachable")
+		return nil, http.StatusServiceUnavailable, errors.New("Dagu is unreachable")
 	case status == http.StatusNotFound:
 		return nil, http.StatusNotFound, fmt.Errorf("Dagu has no workflow %s", c.dag)
 	case status != http.StatusOK:
-		return nil, http.StatusBadGateway, fmt.Errorf("Dagu answered %s", http.StatusText(status))
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("Dagu answered %s", http.StatusText(status))
 	}
 	out := slices.DeleteFunc(ans.DAG.ParamDefs, func(f field) bool { return f.Name == "" })
 	if out == nil {
@@ -514,7 +514,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "Dagu is unreachable", "dag", c.dag, "err", err)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu is unreachable")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu is unreachable")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
 		attrs := []any{"dag", c.dag, "run", req.ID, "by", startedBy(c.identity)}
 		if len(resolved.Limited) > 0 {
@@ -530,10 +530,10 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		slog.WarnContext(r.Context(), "Dagu refused the plugin's key", "status", status)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu refused the plugin's key")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu refused the plugin's key")
 	default:
 		slog.WarnContext(r.Context(), "Dagu refused the run", "dag", c.dag, "status", status, "msg", msg)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu answered "+http.StatusText(status))
 	}
 }
 

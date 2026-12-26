@@ -260,7 +260,7 @@ func (s *server) handleTriggerActivity(w http.ResponseWriter, r *http.Request, i
 		return
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return
 	}
 	ev := s.evaluator

@@ -79,5 +79,5 @@ A run is never sent to Dagu unchecked.
 |---|---|
 | 422 `invalid_values` | A value isn't one the user may give. The answer names the field. |
 | 422 `bad_fields` | The Workflow's fields don't fit the DAG, such as an entity field that isn't text |
-| 502 | The catalog or a picker doesn't answer, or the picker can't name values |
+| 503 `upstream_error` | The catalog or a picker doesn't answer, or the picker can't name values |
 | 503 `permission_unavailable` | Permissions can't be checked |

@@ -127,4 +127,4 @@ The policy sees `context.trigger`, `context.labels` and `context.entities`. A pe
 
 Send `run` or `trigger`, not both. `label` goes only with `trigger`. With either, `entity` can name up to 20 entities by full ref, which the caller must be able to read.
 
-When permissions can't be checked, or nobody can say where the secrets are, the answer is 503. When the catalog or the engine doesn't answer, it is 502. `--on-error` decides then.
+When permissions can't be checked, nobody can say where the secrets are, or the catalog or the engine doesn't answer, the answer is 503. `--on-error` decides then.

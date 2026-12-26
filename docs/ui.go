@@ -205,11 +205,11 @@ func (s *server) docFailed(w http.ResponseWriter, v *view, d *doc, err error) {
 			s.message(w, http.StatusServiceUnavailable, v, "Couldn't load this documentation", se.msg+". Try again in a moment.")
 			return
 		}
-		s.message(w, http.StatusBadGateway, v, "Couldn't load this documentation", "Its source returned an error: "+se.msg)
+		s.message(w, http.StatusServiceUnavailable, v, "Couldn't load this documentation", "Its source returned an error: "+se.msg)
 		return
 	}
 	slog.Error("docs", "err", err)
-	s.message(w, http.StatusBadGateway, v, "Couldn't load this documentation", "Its pages are unavailable right now. Try again in a moment.")
+	s.message(w, http.StatusServiceUnavailable, v, "Couldn't load this documentation", "Its pages are unavailable right now. Try again in a moment.")
 }
 
 // docPage serves the page, folder or file at rest, relative to the doc.
@@ -379,7 +379,7 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 	c, err := s.fetchFile(r.Context(), d.provider, d.entity.spec("source"), d.site.root+rel)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read a doc file", "path", rel, "err", err)
-		http.Error(w, "the file cannot be read", http.StatusBadGateway)
+		http.Error(w, "the file cannot be read", http.StatusServiceUnavailable)
 		return
 	}
 	if isImage(rel) || r.URL.Query().Has("raw") || len(c.Body) > maxCodeBytes || !utf8.Valid(c.Body) || bytes.IndexByte(c.Body, 0) >= 0 {
@@ -568,7 +568,7 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	items, err := s.listDocs(r.Context(), identity)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "docs list", "err", err)
-		s.message(w, http.StatusBadGateway, v, "Docs", "The catalog is unavailable right now. Try again in a moment.")
+		s.message(w, http.StatusServiceUnavailable, v, "Docs", "The catalog is unavailable right now. Try again in a moment.")
 		return
 	}
 	q := r.URL.Query()

@@ -538,7 +538,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list Dagu runs", "err", err)
-		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 		return
 	}
 	s.learnSkips(r.Context(), c, runs)
@@ -555,7 +555,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		if len(names) > 0 {
 			if info.Params, err = s.namedParams(r.Context(), c, &runs[i], names); err != nil {
 				slog.WarnContext(r.Context(), "cannot read a Dagu run's params", "dag", runs[i].Name, "err", err)
-				writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+				writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 				return
 			}
 		}
@@ -727,7 +727,7 @@ func (s *server) ownRun(w http.ResponseWriter, r *http.Request, sc *runScope, da
 	if has {
 		if run, has, err = s.daguHasRun(r.Context(), sc.cfg, q, dag, id); err != nil {
 			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", dag, "err", err)
-			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+			writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 			return nil, false
 		}
 	}
@@ -950,7 +950,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.info(r.Context(), c, &d.dagRun, perms)
 	if !ok {
 		// Dagu answered another run than the one asked for.
-		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "malformed answer from Dagu")
 		return
 	}
 	ans := runDetail{runInfo: info, Params: parseParams(d.Params), Error: clip(d.Error, maxError), Refresh: c.hint()}
@@ -1138,7 +1138,7 @@ func daguFailed(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.WarnContext(r.Context(), "cannot read from Dagu", "err", err)
-	writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+	writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 }
 
 // daguGet reads path from Dagu into v.

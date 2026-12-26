@@ -43,7 +43,6 @@ paths:
         "404":
           description: No such entity, or one without the Docs tab (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /docs/{namespace}/{name}/page:
     parameters:
@@ -90,7 +89,6 @@ paths:
         "404":
           description: No such doc or page, or a doc the user may not read (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /search:
     get:
@@ -137,7 +135,6 @@ paths:
         "404":
           description: No such doc, or one the user may not read (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   responses:

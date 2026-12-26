@@ -402,7 +402,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	}
 	member, err := s.member(r, c, sub)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "account_unavailable", "cannot look up the service account now")
+		writeError(w, http.StatusServiceUnavailable, "account_unavailable", "cannot look up the service account now")
 		return
 	}
 	if member {

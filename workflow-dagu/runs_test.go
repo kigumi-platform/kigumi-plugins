@@ -701,13 +701,13 @@ func TestRunErrors(t *testing.T) {
 	}
 	rw.noPerm = false
 	rw.d.failList = 500
-	if code, body := rw.get(runsPath + "?" + rcpt); code != 502 {
+	if code, body := rw.get(runsPath + "?" + rcpt); code != 503 {
 		t.Errorf("Dagu down, list: %d %s", code, body)
 	}
-	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 502 {
+	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 503 {
 		t.Errorf("Dagu down, run: %d %s", code, body)
 	}
-	if code, body := rw.act("deploy-receipts~r1", actionBody("delete")); code != 502 {
+	if code, body := rw.act("deploy-receipts~r1", actionBody("delete")); code != 503 {
 		t.Errorf("Dagu down, action: %d %s", code, body)
 	}
 	rw.d.failList = 0
@@ -1047,11 +1047,11 @@ func TestRunActions(t *testing.T) {
 		t.Errorf("Dagu refuses: %d %s", code, body)
 	}
 	rw.d.refuse["/retry"] = 401
-	if code, body := rw.act("deploy-receipts~f1", actionBody("retry")); code != 502 {
+	if code, body := rw.act("deploy-receipts~f1", actionBody("retry")); code != 503 {
 		t.Errorf("Dagu refuses the key: %d %s", code, body)
 	}
 	rw.d.refuse["/retry"] = 500
-	if code, body := rw.act("deploy-receipts~f1", actionBody("retry")); code != 502 {
+	if code, body := rw.act("deploy-receipts~f1", actionBody("retry")); code != 503 {
 		t.Errorf("Dagu fails: %d %s", code, body)
 	}
 	delete(rw.d.refuse, "/retry")
@@ -1322,7 +1322,7 @@ func TestRunActionPickerFields(t *testing.T) {
 	params("TIER=gold REGION=eu-west-1")
 	rw.pickerAns = 503
 	for _, action := range []string{"rerun", "retry"} {
-		if code, body := act(action); code != 502 || len(rw.d.acted) != 0 {
+		if code, body := act(action); code != 503 || len(rw.d.acted) != 0 {
 			t.Errorf("%s, picker down: %d %s", action, code, body)
 		}
 	}

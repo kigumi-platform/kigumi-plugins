@@ -192,7 +192,7 @@ func TestLoginCoreFailures(t *testing.T) {
 		t.Errorf("gone: %d %s", r.Code, r.Header().Get("Location"))
 	}
 	r := env.login("alice", "wonderland1", "down", nil)
-	if r.Code != http.StatusBadGateway || !strings.Contains(r.Body.String(), "Sign-in is unavailable") || !strings.Contains(r.Body.String(), `name="login" value="down"`) {
+	if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "Sign-in is unavailable") || !strings.Contains(r.Body.String(), `name="login" value="down"`) {
 		t.Errorf("core failing: %d %s", r.Code, r.Body)
 	}
 	// Core that cannot take sign-ins yet: unavailable, try again, no
@@ -203,7 +203,7 @@ func TestLoginCoreFailures(t *testing.T) {
 		t.Errorf("core busy: %d %v %s", r.Code, r.Header(), r.Body)
 	}
 	env.s.core = ""
-	if r := env.login("alice", "wonderland1", "L1", nil); r.Code != http.StatusBadGateway {
+	if r := env.login("alice", "wonderland1", "L1", nil); r.Code != http.StatusServiceUnavailable {
 		t.Errorf("no core: %d", r.Code)
 	}
 }

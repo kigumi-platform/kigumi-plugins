@@ -102,9 +102,9 @@ func (s *server) entity(ctx context.Context, identity, ref string) (e *catalogEn
 	case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrForbidden):
 		return nil, http.StatusNotFound, errors.New("no such entity")
 	case errors.As(err, &ans):
-		return nil, http.StatusBadGateway, fmt.Errorf("the catalog answered %d", ans.Status)
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("the catalog answered %d", ans.Status)
 	}
-	return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
+	return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 }
 
 // calls is the client of core and of other plugins' capabilities.
@@ -288,7 +288,7 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	providers, err := s.providers(r.Context())
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list deployment sources", "err", err)
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
+		writeError(w, http.StatusServiceUnavailable, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -337,7 +337,7 @@ func (s *server) handleEnvironments(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.rows(r.Context(), identity, e)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list deployment sources", "err", err)
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
+		writeError(w, http.StatusServiceUnavailable, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -426,7 +426,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		present := false
 		providers, err := s.providers(r.Context())
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
+			writeError(w, http.StatusServiceUnavailable, "sources_unavailable", "the deployment sources couldn't be listed")
 			return
 		}
 		if len(providers) > 0 {

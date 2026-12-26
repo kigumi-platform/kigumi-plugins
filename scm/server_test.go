@@ -573,7 +573,7 @@ func TestRepositoryReads(t *testing.T) {
 	}
 	g.ghDown = true
 	g.mu.Unlock()
-	if rec := g.do("GET", base+"/branches?limit=5", "alice", nil, ""); rec.Code != http.StatusBadGateway {
+	if rec := g.do("GET", base+"/branches?limit=5", "alice", nil, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("GitHub down: %d %s", rec.Code, rec.Body)
 	}
 	// No status credential.

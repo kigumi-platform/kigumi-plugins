@@ -43,7 +43,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /images:
     get:
@@ -83,7 +82,7 @@ components:
         400 bad_request or bad_cursor; 401 without a user; 403 forbidden
         without registry.tag.read; 404 not_found for a Repository the user
         can't read or the registry doesn't have, no_registry for one on no
-        configured registry; 502 registry_error; 503 registry_unavailable,
+        configured registry; 503 registry_error, registry_unavailable,
         catalog_unavailable or not_configured.
       content:
         application/json:

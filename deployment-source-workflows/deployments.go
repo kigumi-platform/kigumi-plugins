@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -21,6 +22,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
+
+var errNoEngine = errors.New("no workflow engine could be reached")
 
 const (
 	defaultLimit = 20
@@ -196,9 +199,12 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	gen := s.answers.generation()
 	ans, refs, code, err := s.deployments(r.Context(), ref, full, limit, cursor == "", pos)
 	if err != nil {
-		errCode := map[int]string{http.StatusBadRequest: "bad_cursor", http.StatusBadGateway: "source_unavailable"}[code]
-		if errCode == "" {
-			errCode = "unavailable"
+		errCode := "unavailable"
+		switch {
+		case code == http.StatusBadRequest:
+			errCode = "bad_cursor"
+		case errors.Is(err, errNoEngine):
+			errCode = "source_unavailable"
 		}
 		writeError(w, code, errCode, err.Error())
 		return
@@ -279,7 +285,7 @@ func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, l
 	ans.Warnings = unique(m.failed)
 	ans.partial = ans.partial || a.partial
 	if len(ans.Items) == 0 && ans.Current == nil && len(m.down) == len(engines(streams)) {
-		return nil, nil, nil, http.StatusBadGateway, errors.New("no workflow engine could be reached: " + strings.Join(ans.Warnings, "; "))
+		return nil, nil, nil, http.StatusServiceUnavailable, fmt.Errorf("%w: %s", errNoEngine, strings.Join(ans.Warnings, "; "))
 	}
 	return ans, a, streams, 0, nil
 }

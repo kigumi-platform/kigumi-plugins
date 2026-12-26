@@ -181,7 +181,7 @@ func (s *server) listWorkflows(w http.ResponseWriter, r *http.Request, identity 
 	}
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return nil, false
 	}
 	return out, true
@@ -291,7 +291,7 @@ func (s *server) workflowEntity(w http.ResponseWriter, r *http.Request, identity
 		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
 	case err != nil || code != http.StatusOK:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code, "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 	case !nameRE.MatchString(e.Spec.Engine):
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
 	default:
@@ -322,7 +322,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, enginePath(e, ns, name), nil)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
+		writeError(w, http.StatusServiceUnavailable, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	if code != http.StatusOK {
@@ -338,7 +338,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
 		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "malformed answer from the workflow engine")
+		writeError(w, http.StatusServiceUnavailable, "engine_error", "malformed answer from the workflow engine")
 		return
 	}
 	entityFields, err := e.entityFields()
@@ -451,7 +451,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, n
 	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
+		writeError(w, http.StatusServiceUnavailable, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	if code == http.StatusCreated {
@@ -501,9 +501,20 @@ func (s *server) linkRun(ctx context.Context, identity, engine, ns, name string,
 
 // relay passes on an answer of the engine, which is JSON.
 func relay(w http.ResponseWriter, code int, body []byte) {
+	code = passed(code)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	w.Write(body)
+}
+
+// passed is the status another plugin's answer is passed on with. Its 502 or
+// 504, or core's for it, would count as this plugin failing, and core would
+// stop calling it for the engines that work too. The body still says why.
+func passed(code int) int {
+	if code == http.StatusBadGateway || code == http.StatusGatewayTimeout {
+		return http.StatusServiceUnavailable
+	}
+	return code
 }
 
 // calls is the client of core and of other plugins' capabilities.

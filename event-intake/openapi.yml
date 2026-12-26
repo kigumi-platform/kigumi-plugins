@@ -38,7 +38,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /received/{id}:
     get:
       operationId: getReceived
@@ -71,7 +71,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   schemas:
@@ -115,8 +114,8 @@ components:
     Error:
       description: >
         400 bad_entity, bad_request or bad_cursor; 401 without a user; 403
-        forbidden without the permission; 404 not_found; 502
-        catalog_unavailable or permission_unavailable; 503
+        forbidden without the permission; 404 not_found; 503
+        catalog_unavailable, permission_unavailable or
         audit_unavailable.
       content:
         application/json:

@@ -166,7 +166,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 	case err != nil:
 		slog.WarnContext(ctx, "cannot read the catalog", "err", err)
 		s.gateErrors.WithLabelValues("catalog").Inc()
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return
 	}
 	var e entity
@@ -218,7 +218,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		case err != nil:
 			slog.WarnContext(ctx, "workflow engine is unreachable", "engine", e.Spec.Engine, "err", err)
 			s.gateErrors.WithLabelValues("engine").Inc()
-			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
+			writeError(w, http.StatusServiceUnavailable, "engine_error", "the workflow engine is unreachable")
 			return
 		case code == http.StatusNotFound:
 			writeError(w, http.StatusNotFound, "not_found", "the engine has no such run of this workflow")
@@ -226,7 +226,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		case code != http.StatusOK:
 			slog.WarnContext(ctx, "the workflow engine cannot tell of a run", "engine", e.Spec.Engine, "status", code)
 			s.gateErrors.WithLabelValues("engine").Inc()
-			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot tell of the run")
+			writeError(w, http.StatusServiceUnavailable, "engine_error", "the workflow engine cannot tell of the run")
 			return
 		}
 		if run.StartedBy != "" {
@@ -254,13 +254,13 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read the catalog", "err", err)
 			s.gateErrors.WithLabelValues("catalog").Inc()
-			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+			writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 			return
 		}
 		// As the catalog names it, not as the caller spelled it.
 		canonical, ok := workflowfields.EntityRef(got)
 		if !ok {
-			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog answered something that is not an entity for "+eref)
+			writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog answered something that is not an entity for "+eref)
 			return
 		}
 		entities = append(entities, authz.Entity(canonical))

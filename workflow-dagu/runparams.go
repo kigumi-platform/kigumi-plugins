@@ -108,11 +108,11 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
 	case err != nil:
 		slog.WarnContext(ctx, "cannot read an entity", "err", err)
-		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
+		return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 	}
 	var e entity
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
+		return nil, http.StatusServiceUnavailable, errors.New("malformed answer from the catalog")
 	}
 	return &target{ref, &e, raw}, 0, nil
 }

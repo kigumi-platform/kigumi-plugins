@@ -41,7 +41,7 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	}
 	providers, err := s.providers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
+		writeError(w, http.StatusServiceUnavailable, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	targets := append([]string{ref}, e.related("hasInstance")...)

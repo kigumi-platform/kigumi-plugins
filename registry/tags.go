@@ -190,15 +190,15 @@ func (s *server) registryFailed(w http.ResponseWriter, r *http.Request, reg *reg
 	switch {
 	case errors.As(err, &ae):
 		result = "refused"
-		writeError(w, http.StatusBadGateway, "registry_error", "AWS refused ECR's authorization token: check registries."+reg.ID+".read and the plugin's AWS credentials")
+		writeError(w, http.StatusServiceUnavailable, "registry_error", "AWS refused ECR's authorization token: check registries."+reg.ID+".read and the plugin's AWS credentials")
 	case errors.As(err, &re) && re.status == http.StatusNotFound:
 		result = "not_found"
 		writeError(w, http.StatusNotFound, "not_found", "the registry has no such repository")
 	case errors.As(err, &re) && (re.status == http.StatusUnauthorized || re.status == http.StatusForbidden):
 		result = "refused"
-		writeError(w, http.StatusBadGateway, "registry_error", "the registry refused the read ("+strconv.Itoa(re.status)+"): check registries."+reg.ID+".read")
+		writeError(w, http.StatusServiceUnavailable, "registry_error", "the registry refused the read ("+strconv.Itoa(re.status)+"): check registries."+reg.ID+".read")
 	case errors.As(err, &re) && re.status != 0:
-		writeError(w, http.StatusBadGateway, "registry_error", "the registry answered "+strconv.Itoa(re.status))
+		writeError(w, http.StatusServiceUnavailable, "registry_error", "the registry answered "+strconv.Itoa(re.status))
 	default:
 		result = "unreachable"
 		writeError(w, http.StatusServiceUnavailable, "registry_unavailable", "the registry can't be reached right now")

@@ -252,7 +252,7 @@ func classify(err error) error {
 			return &srcError{http.StatusNotFound, "source_not_found", "the repository or its ref cannot be read: " + msg}
 		}
 	}
-	return &srcError{http.StatusBadGateway, "source_unreachable", "the repository cannot be fetched: " + msg}
+	return &srcError{http.StatusServiceUnavailable, "source_unreachable", "the repository cannot be fetched: " + msg}
 }
 
 // gitEnv runs git cut off from the host's git setup: no system or user

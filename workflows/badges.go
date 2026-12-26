@@ -58,7 +58,7 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	}
 	engs, err := s.engines(r.Context(), identity)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines couldn't be listed")
+		writeError(w, http.StatusServiceUnavailable, "engine_error", "the workflow engines couldn't be listed")
 		return
 	}
 	var runs []map[string]any

@@ -268,7 +268,7 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "Dagu decision failed", "dag", dag, "run", id, "err", err)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu is unreachable")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu is unreachable")
 		return
 	case status == http.StatusBadRequest && strings.Contains(msg, "not waiting"), status == http.StatusConflict, status == http.StatusNotFound:
 		writeError(w, http.StatusConflict, "not_waiting", "The run isn't waiting at "+clip(stepName, 100)+" any more.")
@@ -281,7 +281,7 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 		// resumes it once it can.
 		slog.WarnContext(r.Context(), "Dagu kept the approval but couldn't resume the run", "dag", dag, "run", id)
 	case status < 200 || status >= 300:
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu answered "+http.StatusText(status))
 		return
 	}
 	slog.InfoContext(r.Context(), "run wait decided", "entity", sc.ref, "dag", dag, "run", id, "step", stepName, "decision", req.Decision)
@@ -294,7 +294,7 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	info, ok := s.info(r.Context(), c, now, perms)
 	if !ok {
-		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "malformed answer from Dagu")
 		return
 	}
 	writeJSON(w, http.StatusOK, info)

@@ -509,11 +509,11 @@ func TestPartialAnswerIsNotKept(t *testing.T) {
 func TestDeploymentsFailures(t *testing.T) {
 	wd := newWorld(t)
 	wd.engineDown = http.StatusInternalServerError
-	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusBadGateway {
+	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusServiceUnavailable {
 		t.Errorf("engine down: %d", code)
 	}
 	wd.engineDown = http.StatusForbidden
-	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusBadGateway {
+	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusServiceUnavailable {
 		t.Errorf("account may not read runs: %d", code)
 	}
 }

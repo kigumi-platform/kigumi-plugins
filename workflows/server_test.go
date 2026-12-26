@@ -242,7 +242,7 @@ func TestListCatalogDown(t *testing.T) {
 	wd := newWorld(t)
 	wd.catalogDown = true
 	rec := wd.call("GET", apiPath, "", "")
-	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "catalog_error") {
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "catalog_error") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
@@ -826,5 +826,19 @@ func TestEntityListTargetsAskTheCatalog(t *testing.T) {
 	wd.queryCode, wd.queryAns = http.StatusServiceUnavailable, `{"error": {"code": "provider_unavailable", "message": "down"}}`
 	if n := listed(); n != 0 {
 		t.Errorf("the catalog cannot answer: %d listed", n)
+	}
+}
+
+// TestPassed checks that an engine's failure, or core's for it, isn't passed
+// on as one of this plugin's, which core would cut off for every engine.
+func TestPassed(t *testing.T) {
+	for code, want := range map[int]int{502: 503, 504: 503, 503: 503, 500: 500, 409: 409, 201: 201} {
+		for _, body := range []string{`{"error":{"code":"plugin_timeout","message":"slow"}}`, "plain"} {
+			rec := httptest.NewRecorder()
+			pass(rec, code, []byte(body))
+			if rec.Code != want || strings.HasPrefix(body, "{") && rec.Body.String() != body {
+				t.Errorf("%d %s: passed on as %d %s, want %d", code, body, rec.Code, rec.Body, want)
+			}
+		}
 	}
 }

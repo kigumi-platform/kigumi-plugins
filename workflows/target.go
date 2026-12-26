@@ -193,12 +193,12 @@ func (s *server) readTarget(w http.ResponseWriter, r *http.Request, identity, re
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 	case code == http.StatusNotFound:
 		writeError(w, http.StatusNotFound, "not_found", "no such entity")
 	case code != http.StatusOK || json.Unmarshal(body, &t) != nil:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 	default:
 		return &t, true
 	}

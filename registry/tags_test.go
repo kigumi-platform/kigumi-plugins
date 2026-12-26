@@ -273,7 +273,7 @@ func TestTagsRefused(t *testing.T) {
 	dir := secretsDir(t, map[string]string{"lab-read": "wrong"})
 	g.configure(fmt.Sprintf(`{"secretsDir": %q, "registries": [{"id": "lab", "type": "distribution", "host": %q, "read": {"source": "token", "token": {"file": "lab-read"}}, "caFile": %q}]}`, dir, f.host(), f.caFile(t)))
 	rec := g.do("GET", labPath, "alice", nil, "")
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "registry_error") || strings.Contains(rec.Body.String(), "wrong") {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "registry_error") || strings.Contains(rec.Body.String(), "wrong") {
 		t.Fatalf("a refused read: %d %s", rec.Code, rec.Body)
 	}
 	// An untrusted certificate is a registry that can't be reached.

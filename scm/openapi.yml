@@ -41,7 +41,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /branches:
     get:
@@ -75,7 +74,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   responses:
@@ -84,7 +82,7 @@ components:
         400 bad_request or bad_cursor; 401 without a user; 403 forbidden
         without scm.pullrequest.read; 404 not_found for a Repository the
         user can't read or the host doesn't have, no_host for one on no
-        configured host; 502 host_error; 503 host_unavailable,
+        configured host; 503 host_error, host_unavailable,
         catalog_unavailable or not_configured.
       content:
         application/json:

@@ -213,7 +213,7 @@ func TestDeployments(t *testing.T) {
 		t.Errorf("no user: %d", rec.Code)
 	}
 	wd.noList = true
-	if rec := wd.get("/api/deployments/deployments?ref=instance:default/receipts-prod", "alice"); rec.Code != 502 {
+	if rec := wd.get("/api/deployments/deployments?ref=instance:default/receipts-prod", "alice"); rec.Code != 503 {
 		t.Errorf("no list: %d %s", rec.Code, rec.Body)
 	}
 }

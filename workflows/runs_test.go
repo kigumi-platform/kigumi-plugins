@@ -498,7 +498,7 @@ func TestRunPassThrough(t *testing.T) {
 	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "no such run") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
-	if rec := get("/a/plain?entity=" + runsEntity); rec.Code != 502 || !strings.Contains(rec.Body.String(), "engine_error") {
+	if rec := get("/a/plain?entity=" + runsEntity); rec.Code != 503 || !strings.Contains(rec.Body.String(), "engine_error") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 	rec = get("/a/r1?entity=" + runsEntity)

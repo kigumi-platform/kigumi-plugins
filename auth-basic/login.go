@@ -176,7 +176,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", u.Username, "err", err)
-		s.renderLogin(w, r, http.StatusBadGateway, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
+		s.renderLogin(w, r, http.StatusServiceUnavailable, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
 		return
 	}
 	slog.InfoContext(r.Context(), "signed in", "user", u.Username)

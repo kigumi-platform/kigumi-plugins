@@ -134,8 +134,9 @@ func (s *server) repoFor(w http.ResponseWriter, r *http.Request, perm string) (*
 	return c, h, p, ref
 }
 
-// hostFailed answers a call to the host that failed: 502 for an answer
-// it should not have given, 503 for one it could not.
+// hostFailed answers a call to the host that failed: host_error for an
+// answer it should not have given, host_unavailable for none. Both are 503:
+// core takes a 502 for scm failing, and would cut off the other hosts.
 func hostFailed(w http.ResponseWriter, r *http.Request, h *host, res *scm.Response, err error) {
 	slog.WarnContext(r.Context(), "git host call failed", "host", h.ID, "err", err)
 	if res != nil && res.Status == http.StatusNotFound {
@@ -143,7 +144,7 @@ func hostFailed(w http.ResponseWriter, r *http.Request, h *host, res *scm.Respon
 		return
 	}
 	if res != nil {
-		writeError(w, http.StatusBadGateway, "host_error", "the git host answered "+strconv.Itoa(res.Status))
+		writeError(w, http.StatusServiceUnavailable, "host_error", "the git host answered "+strconv.Itoa(res.Status))
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "host_unavailable", "the git host can't be reached right now")

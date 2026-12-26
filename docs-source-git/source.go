@@ -147,7 +147,7 @@ func (r *repo) addresses(ctx context.Context) ([]netip.Addr, error) {
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 	if err != nil || len(ips) == 0 {
-		return nil, &srcError{http.StatusBadGateway, "source_unreachable", "cannot resolve " + name}
+		return nil, &srcError{http.StatusServiceUnavailable, "source_unreachable", "cannot resolve " + name}
 	}
 	if r.rule.wildcard() {
 		for _, a := range ips {

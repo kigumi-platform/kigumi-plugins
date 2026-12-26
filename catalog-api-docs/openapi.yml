@@ -43,7 +43,6 @@ paths:
         "422":
           description: The entity has no definition (no_definition), or not a valid OpenAPI one (invalid_definition).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /apis:
     get:
@@ -87,7 +86,6 @@ paths:
         "404":
           description: No such entity, or it has no APIs tab (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /definition:
     get:
@@ -121,7 +119,6 @@ paths:
         "422":
           description: The API has no definition (no_definition).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   responses:

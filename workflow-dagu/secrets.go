@@ -66,7 +66,7 @@ func (s *server) secretsHold(w http.ResponseWriter, r *http.Request, c *config, 
 		return false
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read a run's workflow", "err", err)
-		writeError(w, http.StatusBadGateway, "upstream_error", "the run's workflow cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "upstream_error", "the run's workflow cannot be read")
 		return false
 	}
 	now, ok := s.locateSecrets(w, r, e)

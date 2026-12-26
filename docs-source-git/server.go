@@ -127,7 +127,7 @@ func writeSrcError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.WarnContext(r.Context(), "docs source unreachable", "err", err)
-	writeError(w, http.StatusBadGateway, "source_unreachable", err.Error())
+	writeError(w, http.StatusServiceUnavailable, "source_unreachable", err.Error())
 }
 
 // ---- config ----

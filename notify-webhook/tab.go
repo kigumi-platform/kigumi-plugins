@@ -95,12 +95,12 @@ func (s *server) subscriptionFor(w http.ResponseWriter, r *http.Request, perm st
 		writeError(w, http.StatusNotFound, "not_found", "no such event subscription")
 		return "", false
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "catalog_unavailable", "the catalog is unavailable right now")
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
 		return "", false
 	}
 	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: perm, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "permission_unavailable", "permissions can't be checked right now")
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
 		return "", false
 	}
 	if !allowed {

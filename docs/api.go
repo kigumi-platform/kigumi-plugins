@@ -66,7 +66,7 @@ func (s *server) entityOf(w http.ResponseWriter, r *http.Request, identity, ref 
 		return nil, false
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return nil, false
 	}
 	return e, true
@@ -90,7 +90,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		docs, err := s.listDocs(r.Context(), identity)
 		if err != nil {
 			slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+			writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 			return
 		}
 		refs := e.tabRefs()
@@ -124,7 +124,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return
 	}
 	prefix := mountPrefix(r)
@@ -163,11 +163,11 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 			writeError(w, http.StatusServiceUnavailable, errSourceDown, se.msg)
 			return
 		}
-		writeError(w, http.StatusBadGateway, "source_error", se.msg)
+		writeError(w, http.StatusServiceUnavailable, "source_error", se.msg)
 		return
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read pages", "err", err)
-		writeError(w, http.StatusBadGateway, "source_error", "the pages cannot be read right now")
+		writeError(w, http.StatusServiceUnavailable, "source_error", "the pages cannot be read right now")
 		return
 	}
 	at := r.URL.Query().Get("path")
@@ -225,7 +225,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request, identity s
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return
 	}
 	if name != "" {

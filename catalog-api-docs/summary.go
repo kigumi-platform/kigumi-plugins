@@ -136,9 +136,9 @@ func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (e
 	case errors.Is(err, core.ErrNotFound):
 		return nil, http.StatusNotFound, errors.New("no such entity")
 	case errors.As(err, &ans):
-		return nil, http.StatusBadGateway, fmt.Errorf("the catalog answered %d", ans.Status)
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("the catalog answered %d", ans.Status)
 	}
-	return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
+	return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 }
 
 // summarize reads an OpenAPI document, YAML or JSON.

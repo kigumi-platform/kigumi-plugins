@@ -403,7 +403,7 @@ func (s *server) readableWorkflow(w http.ResponseWriter, r *http.Request, identi
 		return "", false
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_error", "the catalog cannot be read")
 		return "", false
 	case s.evaluator == nil:
 		writeError(w, http.StatusServiceUnavailable, "triggers_off", "repository triggers are off: the plugin has no data directory")

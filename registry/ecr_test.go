@@ -158,7 +158,7 @@ func TestECRTags(t *testing.T) {
 	a.mu.Unlock()
 	f.basic.Store("ecr-pass-3")
 	rec = g.do("GET", ecrPath+"?limit=8", "alice", nil, "")
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "registries.ecr.read") || strings.Contains(rec.Body.String(), "ecr-pass") {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "registries.ecr.read") || strings.Contains(rec.Body.String(), "ecr-pass") {
 		t.Fatalf("refused token: %d %s", rec.Code, rec.Body)
 	}
 }

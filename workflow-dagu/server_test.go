@@ -657,7 +657,7 @@ func TestRepeatedSubmit(t *testing.T) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 	wd.startMsg = `{"message":"singleton: already running"}`
-	if rec := wd.call("POST", startPath, goodStart); rec.Code != 502 {
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 503 {
 		t.Errorf("another conflict: %d", rec.Code)
 	}
 }
@@ -669,7 +669,7 @@ func TestDaguRefuses(t *testing.T) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 	wd.startAns = 403
-	if rec := wd.call("POST", startPath, goodStart); rec.Code != 502 {
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 503 {
 		t.Errorf("%d", rec.Code)
 	}
 }
@@ -1144,7 +1144,7 @@ func TestStartEntityFields(t *testing.T) {
 
 	// A catalog that cannot answer is not an entity that is not there.
 	wd.started, wd.catalogAns = nil, 500
-	if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 502 || len(wd.started) != 0 {
+	if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 503 || len(wd.started) != 0 {
 		t.Errorf("catalog down: %d %s", rec.Code, rec.Body)
 	}
 
@@ -1565,7 +1565,7 @@ func TestStartPickerFields(t *testing.T) {
 	// A picker that cannot answer, or cannot name values, refuses the run.
 	for _, ans := range []int{503, 404} {
 		wd.started, wd.pickerAns = nil, ans
-		if rec := start(wd, `{"NAME": "abc", "REGION": "eu-west-1"}`); rec.Code != 502 || len(wd.started) != 0 {
+		if rec := start(wd, `{"NAME": "abc", "REGION": "eu-west-1"}`); rec.Code != 503 || len(wd.started) != 0 {
 			t.Errorf("picker %d: %d %s", ans, rec.Code, rec.Body)
 		}
 	}

@@ -307,7 +307,7 @@ func TestPageURLs(t *testing.T) {
 		{"/docs/kigumi-system/handbook", 301, "/docs/kigumi-system/handbook/"},
 		{"/docs/default/secret/", 404, "don&#39;t have access"},
 		{"/docs/default/nothing/", 404, "don&#39;t have access"},
-		{"/docs/default/broken/", 502, "no docs source handles svn"},
+		{"/docs/default/broken/", 503, "no docs source handles svn"},
 		{"/docs/Bad/x/", 404, "Page not found."},
 	} {
 		rec := wd.get(tc.path)

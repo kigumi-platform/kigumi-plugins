@@ -53,7 +53,7 @@ func TestPresence(t *testing.T) {
 		{"component:default/pay", user, 200, `{"items":{"apis":{"present":true}}}`},
 		{"component:default/lonely", user, 200, `{"items":{"apis":{"present":false}}}`},
 		{"component:default/missing", user, 404, ""},
-		{"api:default/fails", user, 502, ""},
+		{"api:default/fails", user, 503, ""},
 		{"pay", user, 400, ""},
 		{"component:default/pay", nil, 503, ""},
 	} {
@@ -92,7 +92,7 @@ func TestAPIsAPI(t *testing.T) {
 		{"pay", user, 400},
 		{"component:default/missing", user, 404},
 		{"api:default/pets", user, 404}, // no APIs tab
-		{"component:default/broken", user, 502},
+		{"component:default/broken", user, 503},
 	} {
 		if rec := get(s, "/apis?ref="+tt.ref, tt.hdr...); rec.Code != tt.status {
 			t.Errorf("%s: %d %s", tt.ref, rec.Code, rec.Body)
@@ -121,7 +121,7 @@ func TestDefinitionAPI(t *testing.T) {
 		{"component:default/pay", user, 404}, // not an API
 		{"api:default/missing", user, 404},
 		{"api:default/empty", user, 422},
-		{"api:default/fails", user, 502},
+		{"api:default/fails", user, 503},
 	} {
 		if rec := get(s, "/definition?ref="+tt.ref, tt.hdr...); rec.Code != tt.status {
 			t.Errorf("%s: %d %s", tt.ref, rec.Code, rec.Body)

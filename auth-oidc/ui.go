@@ -180,7 +180,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc login: discovery failed", "err", err)
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider is unreachable. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
 	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg), reauth: r.URL.Query().Get("reauth") == "1"}
@@ -193,7 +193,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	challenge := sha256.Sum256([]byte(f.verifier))
 	authURL, err := url.Parse(m.AuthorizationEndpoint)
 	if err != nil {
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider is misconfigured.", "")
+		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is misconfigured.", "")
 		return
 	}
 	q := authURL.Query()
@@ -275,7 +275,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc callback: discovery failed", "err", err)
 		result = "idp_unreachable"
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider is unreachable. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
 	tr, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
@@ -283,7 +283,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
 		result = "exchange_failed"
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "")
+		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider did not accept the sign-in.", "")
 		return
 	}
 	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.nonce)
@@ -369,7 +369,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
 		result = "core_unavailable"
-		renderError(w, r, http.StatusBadGateway, "Sign-in is unavailable right now. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
 	}
 	if cfg.Lookup {

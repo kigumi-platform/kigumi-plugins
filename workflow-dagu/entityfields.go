@@ -74,7 +74,7 @@ func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *ca
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "cannot read entity fields", "err", err)
-		writeError(w, http.StatusBadGateway, "upstream_error", "the catalog is unreachable")
+		writeError(w, http.StatusServiceUnavailable, "upstream_error", "the catalog is unreachable")
 		return nil, false
 	}
 	var targetRaw json.RawMessage
@@ -84,7 +84,7 @@ func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *ca
 	picked, pickerProblems, err := s.checkPickers(ctx, pickerFields, values, c.identity, targetRaw)
 	if err != nil {
 		slog.WarnContext(ctx, "cannot check picker fields", "err", err)
-		writeError(w, http.StatusBadGateway, "upstream_error", "a field's values can't be checked right now: "+err.Error())
+		writeError(w, http.StatusServiceUnavailable, "upstream_error", "a field's values can't be checked right now: "+err.Error())
 		return nil, false
 	}
 	maps.Copy(problems, pickerProblems)

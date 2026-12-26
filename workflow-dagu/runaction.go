@@ -125,7 +125,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			return
 		case err != nil:
 			slog.WarnContext(r.Context(), "cannot check the run's fields", "dag", dag, "run", id, "err", err)
-			writeError(w, http.StatusBadGateway, "upstream_error", "the run's fields cannot be checked")
+			writeError(w, http.StatusServiceUnavailable, "upstream_error", "the run's fields cannot be checked")
 			return
 		}
 		for _, ref := range fields.Refs {
@@ -160,7 +160,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.daguCall(r.Context(), c, act.method, runPath(dag, id)+act.path, "application/json", body)
 	if err != nil {
 		slog.WarnContext(r.Context(), "Dagu action failed", "dag", dag, "action", req.Action, "err", err)
-		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 		return
 	}
 	defer resp.Body.Close()
@@ -177,11 +177,11 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		return
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		slog.WarnContext(r.Context(), "Dagu refused the plugin's key", "status", status)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu refused the plugin's key")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu refused the plugin's key")
 		return
 	default:
 		slog.WarnContext(r.Context(), "Dagu action failed", "dag", dag, "action", req.Action, "status", status)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "Dagu answered "+http.StatusText(status))
 		return
 	}
 	slog.InfoContext(r.Context(), "Dagu run action done", "entity", sc.ref, "dag", dag, "run", id, "action", req.Action)
@@ -213,7 +213,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	}
 	info, ok := s.info(r.Context(), c, now, perms)
 	if !ok {
-		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")
+		writeError(w, http.StatusServiceUnavailable, "dagu_error", "malformed answer from Dagu")
 		return
 	}
 	s.kickRuns()

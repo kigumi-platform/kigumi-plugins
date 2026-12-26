@@ -414,7 +414,7 @@ func TestCoreFailures(t *testing.T) {
 	if rec := env.signInAs("gone", nil, nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/_kigumi/login?provider=auth-oidc&next=%2F" {
 		t.Errorf("gone: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	failed(t, env.signInAs("down", nil, nil), http.StatusBadGateway, "unavailable")
+	failed(t, env.signInAs("down", nil, nil), http.StatusServiceUnavailable, "unavailable")
 	// Core that cannot take sign-ins yet: briefly unavailable, no session.
 	rec := env.signInAs("busy", nil, nil)
 	failed(t, rec, http.StatusServiceUnavailable, "briefly unavailable. Try again shortly")
@@ -422,7 +422,7 @@ func TestCoreFailures(t *testing.T) {
 		t.Errorf("busy: %v", rec.Header())
 	}
 	env.s.core = ""
-	failed(t, env.signIn(nil, nil), http.StatusBadGateway, "unavailable")
+	failed(t, env.signIn(nil, nil), http.StatusServiceUnavailable, "unavailable")
 	// None of them left a sign-in behind.
 	b, _ := os.ReadFile(filepath.Join(env.dir, signinsFileName))
 	if strings.TrimSpace(string(b)) != "{}" {
@@ -514,7 +514,7 @@ func TestPKCEMismatch(t *testing.T) {
 	g.challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // not this verifier's
 	env.idp.codes[code] = g
 	env.idp.mu.Unlock()
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil), 502, "did not accept")
+	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil), 503, "did not accept")
 	if e := env.idp.tokenErrors; len(e) != 1 || e[0] != "invalid_grant" {
 		t.Fatalf("token errors %v", e)
 	}
@@ -537,7 +537,7 @@ func TestClientAuthentication(t *testing.T) {
 	// A wrong secret fails at the token endpoint.
 	env = newTestEnv(t, nil)
 	env.idp.secret = "rotated"
-	failed(t, env.signIn(nil, nil), 502, "did not accept")
+	failed(t, env.signIn(nil, nil), 503, "did not accept")
 }
 
 func TestUsernameClaim(t *testing.T) {
@@ -579,11 +579,11 @@ func TestProviderErrorPage(t *testing.T) {
 func TestDiscoveryFailures(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.idp.issuer = "https://other.example"
-	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "is unreachable")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 503, "is unreachable")
 	// Unreachable provider.
 	env = newTestEnv(t, nil)
 	env.idp.srv.Close()
-	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "is unreachable")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 503, "is unreachable")
 }
 
 // discovered is env's ProviderDiscovered condition; the plugin stays ready
@@ -864,7 +864,7 @@ func TestNothingSecretLogged(t *testing.T) {
 	logoutTok := env.logoutToken(map[string]any{"nonce": "x"}, nil)
 	env.backchannel(logoutTok)
 	env.idp.secret = "other" // the next exchange fails
-	failed(t, env.signIn(nil, nil), 502, "did not accept")
+	failed(t, env.signIn(nil, nil), 503, "did not accept")
 	env.idp.secret = "s3cret-value"
 	failed(t, env.signIn(map[string]any{"nonce": "x"}, nil), 401, "verified")
 

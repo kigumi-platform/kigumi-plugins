@@ -135,12 +135,12 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such entity")
 		return
 	case err != nil:
-		writeError(w, http.StatusBadGateway, "catalog_unavailable", "the catalog is unavailable right now")
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
 		return
 	}
 	e, err := entitymatch.FromJSON(raw)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "catalog_unavailable", "the catalog answered an entity that can't be read")
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog answered an entity that can't be read")
 		return
 	}
 	items := map[string]any{}
@@ -148,7 +148,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		if ok, _ := s.catalog.Selects(r.Context(), *c.tab, e); ok {
 			present, err := s.readable(r, c, identity, ref, raw)
 			if err != nil {
-				writeError(w, http.StatusBadGateway, "permission_unavailable", "permissions can't be checked right now")
+				writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
 				return
 			}
 			p := map[string]bool{"present": present}
@@ -163,7 +163,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 			}
 			yes, err := s.readable(r, c, identity, repo, repoRaw)
 			if err != nil {
-				writeError(w, http.StatusBadGateway, "permission_unavailable", "permissions can't be checked right now")
+				writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
 				return
 			}
 			if present = yes; present {
