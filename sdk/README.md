@@ -42,6 +42,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | [`audit`](docs/security.md#audit) | Records what the plugin did in the audit trail. |
 | [`credential`](docs/security.md#credential) | Describes a credential in the plugin's config. |
 | [`teamsecret`](docs/security.md#teamsecret) | Reads the secrets that teams name in their entities. |
+| [`secretstore`](docs/security.md#secretstore) | Connects a secret backend, such as Vault, without reading a value. |
 | [`oidc`](docs/security.md#oidc) | Checks signed tokens from an identity provider. |
 
 **[The catalog](docs/catalog.md)**

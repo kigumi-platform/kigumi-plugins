@@ -113,6 +113,12 @@ Backstage `catalog-info.yaml` files work as they are.
 | [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, and shows images and tags |
 | [event-intake](event-intake/README.md) | Takes in events from CI, deploy, test and incident tools |
 
+### Secrets
+
+| Plugin | What it does |
+|---|---|
+| [secret-store-vault](secret-store-vault/README.md) | Connects Vault and OpenBao: which secrets a team has and how they are, never their values |
+
 ### Docs
 
 TechDocs sites with `mkdocs.yml` work as they are.

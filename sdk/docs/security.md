@@ -197,3 +197,36 @@ if err == nil {
 - **Keys** are kept for an hour (`KeysTTL`). A token with an unknown key fetches them again, at most every 10 seconds (`MinRefetch`), so made-up tokens can't flood the provider. When a fetch fails, the old keys stay.
 - **`CheckEndpoint`** refuses a provider's URL unless it is https, or http to this host.
 - **`oidctest`** makes keys and signed tokens for your tests.
+
+## `secretstore`
+
+Provides `secret-store.v1` for a plugin that connects a secret backend. You write a `Backend`, which asks the backend. The package does the rest: it reads the `SecretStore`, holds it to the administrator's limits, checks paths and answers the contract.
+
+```go
+p := secretstore.NewProvider(core, token, client)
+p.Routes(mux)
+
+// at each config
+c := secretstore.Connection{
+	Name: "vault", Type: "vault", Title: "Vault",
+	Parameters: []secretstore.Parameter{{Name: "mount", Pattern: mountRE, Required: true}},
+	Allow:      rules, // []secretstore.Rule
+	Backend:    backend,
+}
+if err := c.Check(); err != nil {
+	return err
+}
+p.Set([]secretstore.Connection{c})
+```
+
+| `Backend` | What you answer |
+|---|---|
+| `Ready` | Whether your sign-in works for the store, and can't read values. Nothing else is asked until it does. |
+| `Lookup` | How each secret is: found, missing, deleted. |
+| `List` | The folders and secrets directly in a folder. |
+| `Location` | Where a tool finds a secret. Don't ask the backend. |
+| `Place`, `FolderURL` | Where the store is, for people. |
+
+- **Return `NotReady(reason, message)`** for what someone must fix. People read the message, so never put the backend's own answer in it.
+- **Return any other error** when the backend is down. It is answered as unavailable, never as a missing secret.
+- **`Rule`** has the owners, paths and parameters a store can have. A store must fit all of one rule.
