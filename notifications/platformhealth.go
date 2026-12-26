@@ -182,9 +182,11 @@ func (st *healthStatus) problems() map[string]healthProblem {
 	}
 	add(healthSubjectCore, st.Core.Conditions)
 	for _, it := range st.Items {
-		if it.Status != "ready" {
+		// A degraded plugin waits for a provider: what is wrong there is
+		// told of the provider, or by this one's own Dependencies condition.
+		if it.Status != "ready" && it.Status != "degraded" {
 			sev := "danger"
-			if it.Status == "degraded" || it.Status == "starting" {
+			if it.Status == "starting" {
 				sev = "warning"
 			}
 			p := healthProblem{Subject: it.Name, Type: healthStatusType, Reason: strings.ToUpper(it.Status[:1]) + it.Status[1:],

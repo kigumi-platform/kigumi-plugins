@@ -127,7 +127,7 @@ func TestPlatformHealthRoutes(t *testing.T) {
 	if len(got) != 2 || got["audit: ChainIntact is False"] != "danger" || got["core: AuditSinksCurrent is False"] != "warning" {
 		t.Errorf("audit group: %v", got)
 	}
-	// Admins take Healthy at danger: catalog's degraded is a warning.
+	// Admins take Healthy: a degraded catalog is healthy itself.
 	if n := g.healthInbox(alice); len(n) != 0 {
 		t.Errorf("admins: %v", n)
 	}
@@ -152,7 +152,7 @@ func TestPlatformHealthRoutes(t *testing.T) {
 // can match.
 func TestPlatformHealthOneNoticeAPlugin(t *testing.T) {
 	g := healthRig(t, `[{"to":["group:default/admins"]}]`)
-	g.status(`[{"name":"catalog","status":"degraded","message":"a source is down","conditions":[
+	g.status(`[{"name":"catalog","status":"unhealthy","message":"a source is down","conditions":[
 		{"type":"SourcesListed","status":"False","reason":"SourceDown","message":"catalog-source-git: fetch failed"}]}]`, `[]`)
 	g.tick(0)
 	g.tick(2 * time.Minute)
@@ -161,7 +161,7 @@ func TestPlatformHealthOneNoticeAPlugin(t *testing.T) {
 		t.Fatalf("%v", n)
 	}
 	body := n[0]["body"].(string)
-	if !strings.Contains(body, "- degraded: a source is down") || !strings.Contains(body, "- SourcesListed is False (SourceDown): catalog-source-git: fetch failed") {
+	if !strings.Contains(body, "- unhealthy: a source is down") || !strings.Contains(body, "- SourcesListed is False (SourceDown): catalog-source-git: fetch failed") {
 		t.Errorf("body %q", body)
 	}
 	labels, _ := json.Marshal(n[0]["labels"])

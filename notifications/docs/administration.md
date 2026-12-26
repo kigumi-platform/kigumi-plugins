@@ -130,8 +130,8 @@ platformHealth:
 | Severity | Problem |
 |---|---|
 | `danger` | A plugin that is unhealthy or stopped, or a false condition of severity `Error`. |
-| `warning` | A plugin that is degraded or still starting, or a false condition of severity `Warning`. |
-| Not told | A false condition of severity `Info`. |
+| `warning` | A plugin that is still starting, or a false condition of severity `Warning`. |
+| Not told | A false condition of severity `Info`. A plugin that is degraded: it waits for another one, which is told about instead. |
 
 ### When people are told
 
@@ -139,7 +139,7 @@ The plugin reads kigumi's status every 30 seconds.
 
 - **A problem** is told once it has lasted `delay`, 2 minutes by default. A shorter one is never told.
 - **While it lasts,** a reminder comes every `remindEvery`, 4 hours by default.
-- **If it gets worse,** such as from degraded to unhealthy, they are told at once.
+- **If it gets worse,** such as from starting to unhealthy, they are told at once.
 - **When it is over,** they are told once it has been gone for `delay`.
 
 There is one notification per plugin, with all its problems and a link to the Status page. It replaces the earlier one in each inbox. A restart tells nothing twice.

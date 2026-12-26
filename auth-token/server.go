@@ -410,7 +410,7 @@ func (s *server) manifest() map[string]any {
 		// Asked about requests with an Authorization header; its pages are
 		// for signed-in users, not a way to sign in.
 		// It hands over service accounts too: their tokens act as the account.
-		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false, "serviceAccounts": true},
+		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false, "serviceAccounts": true, "bearerPrefixes": []string{tokenPrefix}},
 		"permissions": []map[string]string{
 			{"name": s.createPermission(), "description": "Make API tokens; without a permission plugin everyone may"},
 			{"name": s.cliPermission(), "description": "Approve command-line sign-ins (kigumi auth login); without a permission plugin everyone may"},

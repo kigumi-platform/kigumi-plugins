@@ -214,7 +214,7 @@ func (s *server) manifest() map[string]any {
 		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
 		// anonymous: core asks this plugin about requests no other provider
 		// recognised; in mode optional it answers guest only with its cookie.
-		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{cookieName}, "anonymous": true},
+		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{cookieName}, "anonymous": true, "bearerPrefixes": []string{}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

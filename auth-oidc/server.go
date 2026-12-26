@@ -508,7 +508,7 @@ func (s *server) manifest() map[string]any {
 		},
 		// Core keeps the sessions; the plugin signs users in, hears of
 		// sign-outs to end them at the provider, and answers session checks.
-		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true, "reauth": true},
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true, "reauth": true, "bearerPrefixes": []string{}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
