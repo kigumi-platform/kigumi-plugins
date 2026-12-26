@@ -148,6 +148,10 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if perm == workflowruns.PermRunStart && !s.secretsHold(w, r, c, identity, labelMap(run.Labels), dag, id) {
+		return
+	}
+
 	var body io.Reader
 	if act.body != nil {
 		b, _ := json.Marshal(act.body(req, id)) // a map of strings or bools

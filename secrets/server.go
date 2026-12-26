@@ -93,7 +93,7 @@ func newServer(token, coreURL string, sn *seen) *server {
 	s.health.ReadyWhen(health.Configured)
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
-	s.mux.HandleFunc("GET /_kigumi/health", func(w http.ResponseWriter, r *http.Request) { s.health.Write(w) })
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", s.metrics.reg.Handler())
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/secrets.v1/stores", s.listStores)
@@ -187,8 +187,12 @@ func (s *server) applyConfig(raw []byte) error {
 	// connects backends, and who decides.
 	s.backends.reset()
 	s.authz.Reset()
-	s.health.SetConfigured(true)
 	return nil
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.health.SetConfigured(s.cfg.Load() != nil)
+	s.health.Write(w)
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {

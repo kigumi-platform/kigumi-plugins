@@ -5,6 +5,7 @@ For people who write the Dagu DAGs behind kigumi Workflows. The [quick start](..
 | You want to | Read |
 |---|---|
 | Tell the DAG who started it, and for what | [Run params](#run-params) |
+| Read a secret in a step | [Secrets](#secrets) |
 | Create files from templates | [Templates](#templates) |
 | Have someone approve a step | [Ask for an approval](#ask-for-an-approval) |
 | Let kigumi hold back scheduled runs | [Ask the run gate](#ask-the-run-gate) |
@@ -22,6 +23,7 @@ Declare a param with one of these names, and the plugin fills it in. It never sh
 | `KIGUMI_ENTITY` | The entity it was started from, such as `component:default/payments`. Else empty. |
 | `KIGUMI_VALUES` | [The whole form as JSON](#the-form-as-json) |
 | `KIGUMI_TRIGGER` | [What started it](#what-a-trigger-sends), for a run that a trigger started |
+| `KIGUMI_SECRETS` | [Where the Workflow's secrets are kept](#secrets), never their values |
 | `TRACEPARENT` | [The trace](#traces) of the request that started it |
 
 Declare each as an optional string:
@@ -60,6 +62,61 @@ Only the trigger's service account can start such a run. The run's trigger is `r
 `TRACEPARENT` is the [W3C](https://www.w3.org/TR/trace-context/) trace of the request that started the run. Tools that use OpenTelemetry read it by themselves, so a step's spans join kigumi's trace. It is empty when there is no trace, and for runs that Dagu starts, such as on a schedule.
 
 A DAG with Dagu's own tracing (`otel:`) gives its steps Dagu's trace instead. Look at both in your collector: whether Dagu continues kigumi's trace is up to Dagu.
+
+## Secrets
+
+Name the secrets a run needs in the Workflow. Each is in a `SecretStore` that the Workflow's owner owns or shares:
+
+```yaml
+kind: Workflow
+spec:
+  secrets:
+    gitToken: {store: payments-prod, key: github, property: token}
+```
+
+The run is told where each one is, as JSON. kigumi never has the value:
+
+```json
+{"gitToken": {"type": "vault", "address": "https://vault.example.com", "mount": "secret", "path": "teams/payments/prod/github", "property": "token"}}
+```
+
+The step then reads the secret itself, with its team's own sign-in to Vault.
+
+**For runs that people and triggers start,** declare the param `KIGUMI_SECRETS`:
+
+```yaml
+params:
+  - name: KIGUMI_SECRETS
+    type: string
+    default: ""
+steps:
+  - name: push
+    script: |
+      where() { printf '%s' "$KIGUMI_SECRETS" | jq -r ".gitToken.$1"; }
+      GIT_TOKEN=$(vault kv get -mount="$(where mount)" -field="$(where property)" "$(where path)")
+      export GIT_TOKEN
+      ./push.sh
+```
+
+**For a DAG with a schedule,** have the [run gate](#ask-the-run-gate) write them to a file. That works for all its runs:
+
+```yaml
+schedule: "0 2 * * *"
+preconditions:
+  - condition: kigumi workflow gate default/receipts-backup --run "$DAG_NAME~$DAG_RUN_ID" --on-error deny --secrets-file secrets.json
+steps:
+  - name: backup
+    script: |
+      where() { jq -r ".gitToken.$1" "$DAG_RUN_WORK_DIR/secrets.json"; }
+```
+
+Dagu runs the gate in the run's own work directory, so each run has its own file.
+
+- **A run that needs its secrets doesn't start without them.** When the owner can't use a store, or the `secrets` plugin is down, the start is refused and says why.
+- **A secret that isn't in its store yet** doesn't stop the run. The step fails when it reads it.
+- **When a secret has moved,** an old run can't be retried or run again. Start a new one. The same goes for a run that was itself run again, as Dagu doesn't keep which workflow it is from.
+- **Keep the value in the step.** Don't print it, and don't give the step an `output` that holds it: Dagu keeps both.
+- **A run's page doesn't show `KIGUMI_SECRETS`.** Dagu's own page does.
 
 ## Templates
 

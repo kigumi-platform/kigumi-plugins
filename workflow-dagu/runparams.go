@@ -15,6 +15,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 )
 
 // A DAG may declare params with these names to be told about its run, such
@@ -31,9 +32,12 @@ const (
 	// run, under OpenTelemetry's name for a trace carried in the
 	// environment, so a step's OpenTelemetry-aware tool joins its trace.
 	paramTrace = "TRACEPARENT"
+	// paramSecrets is where the Workflow's spec.secrets are kept, as one
+	// JSON object by name, {} for none; never a value.
+	paramSecrets = workflowsecrets.Param
 )
 
-var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues, paramTrigger, paramTrace}
+var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues, paramTrigger, paramTrace, paramSecrets}
 
 // formFields are the fields the user fills: all but the run params.
 func formFields(fields []field) []field {

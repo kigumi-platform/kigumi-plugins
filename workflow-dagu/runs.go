@@ -1035,9 +1035,16 @@ var paramNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // spaces. A value with a space cannot be told from the next pair, so they
 // are read only when every word is a NAME=value pair of a name seen once;
 // otherwise the whole line is the one param "params", for display. No
-// params are none.
+// params are none. KIGUMI_SECRETS is left out: reading a run doesn't show
+// where secrets are, which takes secrets.secret.discover on their store.
 func parseParams(s string) map[string]string {
 	fields := strings.Fields(s)
+	if n := len(fields); n > 0 {
+		fields = slices.DeleteFunc(fields, func(f string) bool { return strings.HasPrefix(f, paramSecrets+"=") })
+		if len(fields) < n {
+			s = strings.Join(fields, " ")
+		}
+	}
 	if len(fields) == 0 {
 		return nil
 	}

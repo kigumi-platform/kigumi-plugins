@@ -10,6 +10,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with the Workflows
@@ -97,6 +98,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			p.fields = formFields(d.fields)
+			p.described = d
 		case code == http.StatusNotFound:
 			p.missing = err.Error()
 		default:
@@ -133,6 +135,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 // cannot be asked.
 type dagParams struct {
 	fields        []field
+	described     *described
 	missing, down string
 }
 
@@ -217,6 +220,11 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 			if !p.has(name) {
 				add("warning", "spec.prefill."+name, "the DAG has no param "+name+", so nothing is filled in")
 			}
+		}
+	}
+	if len(workflowsecrets.Names(e.Spec)) > 0 {
+		if msg := p.described.untoldSecrets(e); msg != "" {
+			add("warning", "spec.secrets", msg)
 		}
 	}
 	steps, _ := e.Spec["steps"].([]any)

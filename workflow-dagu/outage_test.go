@@ -17,8 +17,9 @@ import (
 func TestOutages(t *testing.T) {
 	wd := newWorld(t)
 	watching(t, wd)
-	wd.dag = `{"dag": {"paramDefs": [{"name": "NAME", "type": "string", "required": true}, {"name": "REGION", "type": "string"}]}}`
-	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {"REGION": {"picker": {"source": "regions/regions", "params": {"cloud": "aws"}}}}, "engine":`, 1)
+	wd.dag = `{"dag": {"paramDefs": [{"name": "NAME", "type": "string", "required": true}, {"name": "REGION", "type": "string"}, {"name": "KIGUMI_SECRETS", "type": "string"}]}}`
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {"REGION": {"picker": {"source": "regions/regions", "params": {"cloud": "aws"}}}}, `+withGit, 1)
+	wd.secrets = gitLocation
 	wd.regions = map[string]string{"eu-west-1": ""}
 	faults, url := coretest.Break(t, contracts, wd.s.core)
 	wd.s.core, wd.s.authz.Core, wd.s.catalog.Core, wd.s.pickers.Core = url, url, url, url
@@ -38,6 +39,8 @@ func TestOutages(t *testing.T) {
 		extensionCapability: {Request: start, Same: started},
 		// A value nobody can check is not taken.
 		"picker.v1": {Request: start, Same: started, Missing: http.StatusUnprocessableEntity},
+		// A run that needs its secrets doesn't start without them.
+		"secrets.v1": {Request: start, Same: started, Missing: http.StatusServiceUnavailable},
 		"notify.v1": {Request: start, Same: started, Before: func() {
 			n++ // a run that finished, to tell of
 			wd.runs = runs(run("create-service", fmt.Sprintf("done-%d", n), "failed", "default/alice", -time.Minute))

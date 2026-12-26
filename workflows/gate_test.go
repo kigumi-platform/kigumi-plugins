@@ -25,6 +25,9 @@ type gateWorld struct {
 	*world
 	suspend string            // new-service's spec.suspend, JSON; "" none
 	runs    map[string]string // the engine's runs by id, JSON
+	// secrets is what secrets.v1 answers of the Workflow's one secret, JSON;
+	// "" for a Workflow without.
+	secrets string
 	// rules answer workflows.gate.use and workflow.run.start: allowed, and
 	// the rule; a permission not there is default-deny.
 	rules map[string][2]string
@@ -46,7 +49,19 @@ func newGateWorld(t *testing.T) *gateWorld {
 			if gw.suspend != "" {
 				e = strings.Replace(e, `"engine":`, `"suspend": `+gw.suspend+`, "engine":`, 1)
 			}
+			if gw.secrets != "" {
+				e = strings.Replace(e, `"engine":`, `"secrets": {"git": {"store": "secretstore:default/a", "key": "github"}}, "engine":`, 1)
+			}
 			w.Write([]byte(e))
+		case r.URL.Path == "/_kigumi/cap/secrets.v1/locations":
+			if r.Header.Get("X-Kigumi-Identity") != "" || r.URL.Query().Get("entity") != "workflow:default/new-service" {
+				t.Errorf("secrets asked for %s", r.URL.RawQuery)
+			}
+			if gw.secrets == "down" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return true
+			}
+			w.Write([]byte(gw.secrets))
 		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
 			if gw.permDown {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -342,5 +357,48 @@ func TestFormSuspend(t *testing.T) {
 		if rec.Code != 200 || got != want {
 			t.Errorf("%s: %d %s", spec, rec.Code, got)
 		}
+	}
+}
+
+const gateLocations = `{"items": [{"field": "spec.secrets.git", "name": "git", "location": {"type": "vault", "path": "teams/a/github"}}]}`
+
+// TestGateSecrets: a run that may go on is told where its secrets are when
+// it asks, and doesn't go on when nobody can say or it can't use them.
+func TestGateSecrets(t *testing.T) {
+	gw := newGateWorld(t)
+	admitted := gw.reporting(t)
+	q := url.Values{"trigger": {"schedule"}, "secrets": {"true"}}
+	if code, ans := gw.ask(t, q); code != 200 || ans["allowed"] != true || fmt.Sprint(ans["secrets"]) != "map[]" {
+		t.Errorf("none: %d %v", code, ans)
+	}
+	gw.secrets = gateLocations
+	if code, ans := gw.ask(t, q); code != 200 || fmt.Sprint(ans["secrets"]) != "map[git:map[path:teams/a/github type:vault]]" {
+		t.Errorf("%d %v", code, ans)
+	}
+	if code, ans := gw.ask(t, url.Values{"trigger": {"schedule"}}); code != 200 || ans["secrets"] != nil {
+		t.Errorf("not asked for: %d %v", code, ans)
+	}
+	gw.runs["create-service~r1"] = `{"id": "create-service~r1", "status": "running", "title": "x", "actions": [], "trigger": "manual", "startedBy": "user:default/alice"}`
+	if code, ans := gw.ask(t, url.Values{"run": {"create-service~r1"}, "secrets": {"true"}}); code != 200 || ans["reason"] != "StartedInKigumi" || ans["secrets"] == nil {
+		t.Errorf("started in kigumi: %d %v", code, ans)
+	}
+	gw.secrets = `{"items": [{"field": "spec.secrets.git", "name": "git", "reason": "The store isn't ready."}]}`
+	if code, ans := gw.ask(t, q); code != 200 || ans["allowed"] != false || ans["reason"] != "SecretsUnusable" || ans["message"] != "secret git: The store isn't ready." || ans["secrets"] != nil {
+		t.Errorf("unusable: %d %v", code, ans)
+	}
+	if c := admitted("A schedule run was skipped"); c.Status != "False" || c.Reason != "SecretsUnusable" {
+		t.Errorf("%+v", c)
+	}
+	gw.secrets = "down"
+	if code, ans := gw.ask(t, q); code != 503 || !strings.Contains(fmt.Sprint(ans), "secrets_unavailable") {
+		t.Errorf("down: %d %v", code, ans)
+	}
+	// One that may not go on is told nothing of its secrets.
+	gw.rules[permRunStart] = [2]string{"false", "policy/freeze"}
+	if code, ans := gw.ask(t, q); code != 200 || ans["reason"] != "Denied" || ans["secrets"] != nil {
+		t.Errorf("denied: %d %v", code, ans)
+	}
+	if code, _ := gw.ask(t, url.Values{"trigger": {"schedule"}, "secrets": {"yes"}}); code != 400 {
+		t.Errorf("bad secrets: %d", code)
 	}
 }

@@ -62,6 +62,24 @@ For [picker fields](../../guides/workflow-fields.md#workflow-picker-fields), use
 
 `Resolve` checks the permission on every value, as the user, all in one call. `Field.Check` makes the question. Your form's picker should use it too, so the form and the engine ask the same. A denied value gets the problem `workflowfields.Denied`.
 
+## `workflowsecrets`
+
+For a workflow engine. It finds where the secrets in a Workflow's `spec.secrets` are kept, with `secrets.v1`. There is never a value.
+
+```go
+locations, err := workflowsecrets.Locate(ctx, calls, "workflow:default/deploy", workflow.Spec)
+var unusable *workflowsecrets.Unusable
+switch {
+case errors.As(err, &unusable): // 422 secrets_unusable: err says which secret, and why
+case err != nil:                // 503 secrets_unavailable: workflowsecrets.Unavailable(err)
+}
+params[workflowsecrets.Param] = locations.Param() // KIGUMI_SECRETS
+```
+
+- **Check first that the person may start the run.** `Locate` asks as your plugin, since it is the Workflow's owner who has to be able to use the secrets.
+- **Don't start the run on an error.** It needs its secrets.
+- **Don't show the param on the run's page.** Where secrets are takes a permission of its own.
+
 ## `workflowruns`
 
 For workflow engines. Every engine then checks an action with the same permission and context, so one policy covers them all:

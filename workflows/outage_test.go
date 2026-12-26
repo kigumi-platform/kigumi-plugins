@@ -42,10 +42,13 @@ func TestOutages(t *testing.T) {
 
 	// Whether an engine may start a run now.
 	gw := newGateWorld(t)
+	gw.secrets = gateLocations
 	faults, url = coretest.Break(t, contracts, gw.s.core)
 	gw.s.core, gw.s.authz.Core = url, url
 	coretest.Outages(t, contracts, gw.s, faults, map[string]plugintest.Outage{
 		"permission.v1": {Request: ask("GET", apiPath+"/default/new-service/gate?trigger=schedule", ""), Before: gw.s.authz.Reset},
+		// A run that needs its secrets doesn't go on without them.
+		"secrets.v1": {Request: ask("GET", apiPath+"/default/new-service/gate?trigger=schedule&secrets=true", ""), Missing: http.StatusServiceUnavailable},
 	})
 
 	// What triggers read and tell of in the background: the pages work.

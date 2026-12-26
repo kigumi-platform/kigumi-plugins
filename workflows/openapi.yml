@@ -338,6 +338,14 @@ paths:
           style: form
           explode: true
           schema: { type: array, maxItems: 50, items: { type: string, maxLength: 1000 } }
+        - name: secrets
+          in: query
+          description: >
+            Also tell where the Workflow's spec.secrets are kept, never their
+            values. A run whose secrets cannot be used may not go on
+            (SecretsUnusable), and 503 secrets_unavailable is nobody being
+            able to tell now.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Whether the run may go on, and why.
@@ -348,11 +356,15 @@ paths:
                 required: [allowed, reason, message, trigger]
                 properties:
                   allowed: { type: boolean }
-                  reason: { type: string, enum: [StartedInKigumi, Allowed, Suspended, Denied] }
+                  reason: { type: string, enum: [StartedInKigumi, Allowed, Suspended, Denied, SecretsUnusable] }
                   message: { type: string, maxLength: 500, description: Why, for the run's log and its team. }
                   trigger: { type: string, description: What started the run, as workflow.v1 says; may be empty for a run started in kigumi whose engine does not say. }
                   rule: { type: string, description: The rule that decided, as the permission provider names it, such as policy/change-freeze#0. }
                   until: { type: string, format: date-time, description: When a suspended Workflow's scheduled runs go on again. }
+                  secrets:
+                    type: object
+                    description: With secrets=true and the run allowed, where each secret of spec.secrets is, by name, as secrets.v1's Location.
+                    additionalProperties: { type: object, additionalProperties: { type: string } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }

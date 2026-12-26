@@ -69,6 +69,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 | Package | What it does |
 |---|---|
 | [`picker`](docs/providing.md#picker) | Suggests values for form fields. |
+| [`workflowsecrets`](docs/providing.md#workflowsecrets) | Finds where the secrets a Workflow names are kept, for its runs. |
 | [`workflowfields`](docs/providing.md#workflowfields) | Reads and checks a Workflow's entity and picker fields. |
 | [`workflowruns`](docs/providing.md#workflowruns) | Holds what every workflow engine does alike. |
 | [`notifychannel`](docs/providing.md#notifychannel) | Counts a channel's deliveries. |

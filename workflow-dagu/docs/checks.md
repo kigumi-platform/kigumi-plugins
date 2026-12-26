@@ -14,6 +14,7 @@ The checks use the code that starts runs. A problem shown here is what a run wou
 | `spec.labels.<KEY>` | It holds an entity ref without a pipe, such as `{spec.owner}` for `{spec.owner\|name}`. No run starts. | error |
 | `spec.labels.<KEY>` | It uses `{values.X}`, and the DAG has no param `X`. No run has the label. | warning |
 | `spec.labels.<KEY>` | It uses `{entities.X...}`, and `X` isn't an entity field, takes several, or has `discover`. No run has the label. | warning |
+| `spec.secrets` | The DAG has no param `KIGUMI_SECRETS`, or its schedule starts runs without `--secrets-file` in the [run gate](writing-dags.md#secrets). Those runs aren't told where the secrets are. | warning |
 | `spec.prefill`, `spec.steps` | They name a field the DAG has no param for. It is left out. | warning |
 
 When Dagu can't be asked, the params aren't checked. That is a warning too.

@@ -32,6 +32,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -377,14 +378,14 @@ func (s *server) manifest() map[string]any {
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowWaitUse},
 			// A pull request's check, as the trigger's service account (reportStatus).
 			"scm.v1": {permissions.ScmStatusCreate}},
-		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "cdevents.v1", "notify.v1"},
-		"whenDown": map[string]string{"catalog.v1": "refuse", "workflow.v1": "refuse", "permission.v1": "refuse", "entity-status.v1": "hide", "picker.v1": "hide", "scm.v1": "hide", "registry.v1": "hide", "cdevents.v1": "hide", "notify.v1": "hide"},
+		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "cdevents.v1", "notify.v1", workflowsecrets.Capability},
+		"whenDown": map[string]string{"catalog.v1": "refuse", "workflow.v1": "refuse", "permission.v1": "refuse", "entity-status.v1": "hide", "picker.v1": "hide", "scm.v1": "hide", "registry.v1": "hide", "cdevents.v1": "hide", "notify.v1": "hide", "secrets.v1": "refuse"},
 		// To a Workflow's owners, of a fork's pull request waiting for approval.
 		"notifications": notifyTopics,
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": s.permForkStart(), "description": "Approve the runs a Workflow's repository trigger starts for a pull request from a fork, after reading its change (forks: approve; see README)", "resource": "catalog-entity"},
-			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
+			{"name": s.permGateUse(), "description": "Ask a Workflow's run gate whether a run may go on, by workflow.run.start asked about the caller, and where the Workflow's secrets are kept (see README)", "resource": "catalog-entity"},
 		},
 		"public":    []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},

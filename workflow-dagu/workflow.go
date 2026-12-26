@@ -488,6 +488,15 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "a policy forbids this run")
 		return
 	}
+	// Last, so only who may start the run hears what is wrong with its
+	// secrets.
+	if slices.ContainsFunc(fields, func(f field) bool { return f.Name == paramSecrets }) {
+		locations, ok := s.locateSecrets(w, r, c.entity)
+		if !ok {
+			return
+		}
+		params[paramSecrets] = locations
+	}
 	b, err := json.Marshal(params)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot encode workflow params", "err", err)

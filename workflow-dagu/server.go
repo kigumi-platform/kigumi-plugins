@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -485,8 +486,8 @@ func (s *server) manifest() map[string]any {
 					"description": "A Workflow's schedule was paused or resumed in Dagu; subject is the Workflow. Browsers ask for it again"},
 			},
 		},
-		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1", picker.Capability},
-		"whenDown":      map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse", "catalog-entity-ui.v1": "hide", "notify.v1": "hide", "entity-status.v1": "hide", "picker.v1": "refuse"},
+		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1", picker.Capability, workflowsecrets.Capability},
+		"whenDown":      map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse", "catalog-entity-ui.v1": "hide", "notify.v1": "hide", "entity-status.v1": "hide", "picker.v1": "refuse", "secrets.v1": "refuse"},
 		"notifications": topics,
 		"configSchema": map[string]any{
 			"type":                 "object",

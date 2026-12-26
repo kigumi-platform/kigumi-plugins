@@ -90,6 +90,10 @@ type world struct {
 	regions   map[string]string
 	lookups   []*http.Request
 	pickerAns int
+	// secrets is what secrets.v1 answers of locations, "" for down;
+	// secretsAsked how often it was asked.
+	secrets      string
+	secretsAsked int
 	// ancestors are what the catalog says each entity of catalog is
 	// inside, by its ref, for within.
 	ancestors map[string][]string
@@ -244,6 +248,8 @@ func newWorld(t *testing.T) *world {
 			ans["total"], ans["complete"] = len(items), !wd.incomplete
 			wd.listed++
 			json.NewEncoder(w).Encode(ans)
+		case r.URL.Path == "/_kigumi/cap/secrets.v1/locations":
+			wd.serveSecrets(t, w, r)
 		case r.URL.Path == "/_kigumi/pickers":
 			if r.Header.Get("Authorization") != "Bearer "+testToken || id != testIdentity {
 				t.Errorf("named pickers asked with %q as %q", r.Header.Get("Authorization"), id)

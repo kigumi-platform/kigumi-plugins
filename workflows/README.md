@@ -287,8 +287,8 @@ Core adds these to `/_kigumi/metrics`, with `plugin="workflows"` ([operations](.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
-| `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it couldn't answer, by what failed. The runs go by their `--on-error` |
+| `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`, `SecretsUnusable`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
+| `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`, `secrets`) | Gate questions it couldn't answer, by what failed. The runs go by their `--on-error` |
 | `workflows_trigger_decisions_total` | counter | `reason` (see [the reasons](docs/triggers.md#why-a-change-started-nothing)) | What triggers decided. A rise in a failed reason, such as `AccountNotAllowed` or `StartFailed`, is runs that should have started |
 | `workflows_trigger_events_missed_total` | counter | | Times changes were missed, as their plugin no longer kept them. Start those runs by hand |
 | `workflows_trigger_statuses_total` | counter | `result` (`reported`, `failed`) | Commit statuses reported to the git host. A rise in `failed` is checks missing on pull requests |

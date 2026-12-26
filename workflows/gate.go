@@ -17,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
@@ -61,6 +62,7 @@ const (
 	gateAllowed         = "Allowed"
 	gateSuspended       = "Suspended"
 	gateDenied          = "Denied"
+	gateSecrets         = "SecretsUnusable"
 )
 
 // gateAnswer is the gate's answer.
@@ -71,6 +73,9 @@ type gateAnswer struct {
 	Trigger string `json:"trigger"`
 	Rule    string `json:"rule,omitempty"`
 	Until   string `json:"until,omitempty"`
+	// Secrets is where the Workflow's spec.secrets are, when asked for and
+	// the run may go on.
+	Secrets *workflowsecrets.Locations `json:"secrets,omitempty"`
 }
 
 // suspend is a Workflow's spec.suspend.
@@ -105,8 +110,9 @@ type gateRun struct {
 // handleGate answers whether a run of the Workflow ns/name may go on. It
 // takes run, the run's workflow.v1 id, so its trigger and labels are read
 // from its engine, or trigger, for an engine that cannot say; entity, any
-// number of the entities it touches; and label, key=value pairs, when run
-// is not given.
+// number of the entities it touches; label, key=value pairs, when run is
+// not given; and secrets=true, to be told where the
+// Workflow's secrets are: a run whose secrets can't be used may not go on.
 func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
 	ctx := r.Context()
 	q := r.URL.Query()
@@ -129,6 +135,15 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	case runID != "" && len(q["label"]) > 0:
 		writeError(w, http.StatusBadRequest, "bad_request", "a run's labels are its engine's: give label only with trigger")
+		return
+	}
+	withSecrets := false
+	switch q.Get("secrets") {
+	case "true":
+		withSecrets = true
+	case "", "false":
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "secrets is true or false")
 		return
 	}
 	labels := map[string]string{}
@@ -173,6 +188,30 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	}
 
+	// answer writes ans, with the secrets' locations when they are asked for.
+	answer := func(ans gateAnswer) {
+		if ans.Allowed && withSecrets {
+			var raw struct {
+				Spec map[string]any `json:"spec"`
+			}
+			json.Unmarshal(wf, &raw) // it was read above
+			l, err := workflowsecrets.Locate(ctx, s.calls(), ref, raw.Spec)
+			var unusable *workflowsecrets.Unusable
+			switch {
+			case errors.As(err, &unusable):
+				ans = gateAnswer{Reason: gateSecrets, Trigger: ans.Trigger, Message: err.Error()}
+			case err != nil:
+				slog.WarnContext(ctx, "cannot find where a workflow's secrets are", "workflow", ref, "err", err)
+				s.gateErrors.WithLabelValues("secrets").Inc()
+				writeError(w, http.StatusServiceUnavailable, "secrets_unavailable", workflowsecrets.Unavailable(err))
+				return
+			default:
+				ans.Secrets = &l
+			}
+		}
+		s.answerGate(ctx, w, ref, identity, runID, ans)
+	}
+
 	if runID != "" {
 		run, code, err := s.readGateRun(ctx, identity, e.Spec.Engine, ref, runID)
 		switch {
@@ -191,7 +230,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 			return
 		}
 		if run.StartedBy != "" {
-			s.answerGate(ctx, w, ref, identity, runID, gateAnswer{Allowed: true, Reason: gateStartedInKigumi, Trigger: run.Trigger,
+			answer(gateAnswer{Allowed: true, Reason: gateStartedInKigumi, Trigger: run.Trigger,
 				Message: "Started in kigumi by " + run.StartedBy + ", who was checked then"})
 			return
 		}
@@ -238,7 +277,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		if reason := e.Spec.Suspend.Reason; reason != "" {
 			ans.Message += ": " + reason
 		}
-		s.answerGate(ctx, w, ref, identity, runID, ans)
+		answer(ans)
 		return
 	}
 	cx := map[string]any{"trigger": trigger, "labels": labels}
@@ -264,7 +303,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 	if e.Spec.Suspend != nil && e.Spec.Suspend.Enabled && !until.IsZero() && !suspended {
 		ans.Message += "; its suspend ended at " + timezone.Format(until, timezone.Org()) + ": remove spec.suspend"
 	}
-	s.answerGate(ctx, w, ref, identity, runID, ans)
+	answer(ans)
 }
 
 // readGateRun reads the run runID of the Workflow ref from its engine, as

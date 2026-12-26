@@ -2,6 +2,7 @@ package main
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -41,6 +42,25 @@ func asksGate(cmd, ref string) bool {
 		}
 	}
 	return false
+}
+
+// untoldSecrets says which runs of e aren't told where its secrets are, ""
+// when all are: those started in kigumi are by the param KIGUMI_SECRETS,
+// all of them, scheduled ones too, by the gate's --secrets-file.
+func (d *described) untoldSecrets(e *entity) string {
+	ref := namespace(e) + "/" + e.Metadata.Name
+	for _, p := range d.dag.DAG.Preconditions {
+		if asksGate(p.Condition, ref) && strings.Contains(p.Condition, "--secrets-file") {
+			return ""
+		}
+	}
+	switch {
+	case !slices.ContainsFunc(d.fields, func(f field) bool { return f.Name == paramSecrets }):
+		return "the DAG has no param " + paramSecrets + ", so its runs aren't told where the secrets are"
+	case len(d.dag.DAG.Schedule) > 0:
+		return "runs the DAG's schedule starts aren't told where the secrets are: ask the run gate with --secrets-file"
+	}
+	return ""
 }
 
 func unquote(w string) string { return strings.Trim(w, `"'`) }

@@ -62,6 +62,18 @@ The command ends with one of these codes:
 
 `--on-error` has no default: you choose which way your runs fail. With `allow`, the run goes on when kigumi can't answer. The command tries three times, 5 seconds each.
 
+## Tell a run where its secrets are
+
+A Workflow names the secrets its runs need in `spec.secrets`. A run started in kigumi is told where they are by its engine. A run that the engine starts by itself can ask the gate:
+
+```sh
+kigumi workflow gate default/receipts-backup --run "$RUN_ID" --on-error deny --secrets-file secrets.json
+```
+
+The file has each secret's location by name, never its value. The run's steps read the secrets with their own access.
+
+With `--secrets-file`, a run that can't be told ends with code 1, whatever `--on-error` says. When the Workflow's owner can't use one of the secrets, the run is skipped, and the answer says why.
+
 ## Suspend a schedule
 
 ```yaml
@@ -96,12 +108,13 @@ It is kept in memory, so after a restart it shows with the next answer. Every an
 
 ## How it decides
 
-The command calls `GET /api/workflows/workflows/<namespace>/<name>/gate`. The answer is `{allowed, reason, message, trigger, rule?, until?}`. In order, the gate:
+The command calls `GET /api/workflows/workflows/<namespace>/<name>/gate`. The answer is `{allowed, reason, message, trigger, rule?, until?, secrets?}`. In order, the gate:
 
 1. **Reads the Workflow** as the caller, who needs `workflows.gate.use` on it. Without it the answer is 403.
 2. **Finds what started the run.** With `run`, the id [`workflow.v1`](../../../kigumi/spec/capabilities/workflow.v1/openapi.yml) gives the run, it asks the engine, as the caller (`workflow.run.read`). A run started in kigumi was checked then, and goes on: `StartedInKigumi`.
 3. **Looks at `spec.suspend`,** for a run its schedule started. While it holds, the answer is `Suspended`.
 4. **Asks for `workflow.run.start`** as the caller. The answer is `Allowed` or `Denied`, with the rule that decided, such as `policy/change-freeze#0`.
+5. **Finds the secrets,** when `secrets=true` asks for them. The answer then has `secrets`, or is `SecretsUnusable`.
 
 The policy sees `context.trigger`, `context.labels` and `context.entities`. A person's start has the trigger `manual`, `retry` or `rerun`.
 
@@ -114,4 +127,4 @@ The policy sees `context.trigger`, `context.labels` and `context.entities`. A pe
 
 Send `run` or `trigger`, not both. `label` goes only with `trigger`. With either, `entity` can name up to 20 entities by full ref, which the caller must be able to read.
 
-When permissions can't be checked, the answer is 503. When the catalog or the engine doesn't answer, it is 502. `--on-error` decides then.
+When permissions can't be checked, or nobody can say where the secrets are, the answer is 503. When the catalog or the engine doesn't answer, it is 502. `--on-error` decides then.
