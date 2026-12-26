@@ -194,9 +194,9 @@ func TestCLIDevice(t *testing.T) {
 
 	g.s.applyConfig([]byte(`{"notify":{"cliSignIn":false}}`))
 	st = g.start(startBody(flowDevice, p, "build-box", ""), "198.51.100.4")
-	l, _ := g.s.logins.get(st.LoginID)
+	l, _ := g.s.logins.get(t.Context(), st.LoginID)
 	g.do("POST", "/api/tokens/cli/lookup", `{"userCode":"`+st.UserCode+`"}`, &alice, nil)
-	g.answerAs(alice, l.id, "approve")
+	g.answerAs(alice, l.ID, "approve")
 	if code, _, _ := g.tokenFor(st.LoginID, p, ""); code != 200 {
 		t.Fatal(code)
 	}
@@ -870,14 +870,14 @@ func TestCLILifetimeLimit(t *testing.T) {
 	}
 	// Asked for nothing: the shorter of defaultLifetimeDays and the limit.
 	st := g.start(startBody(flowLoopback, p, "h", ""), "192.0.2.1")
-	l, _ := g.s.logins.get(st.LoginID)
-	if l.days != 14 {
-		t.Errorf("default days %d, want 14", l.days)
+	l, _ := g.s.logins.get(t.Context(), st.LoginID)
+	if l.Days != 14 {
+		t.Errorf("default days %d, want 14", l.Days)
 	}
 	g.s.applyConfig([]byte(`{"defaultLifetimeDays":7,"cliLogin":{"maxLifetimeDays":14}}`))
 	st2 := g.start(startBody(flowLoopback, p, "h", ""), "192.0.2.1")
-	if l, _ := g.s.logins.get(st2.LoginID); l.days != 7 {
-		t.Errorf("default days %d, want 7", l.days)
+	if l, _ := g.s.logins.get(t.Context(), st2.LoginID); l.Days != 7 {
+		t.Errorf("default days %d, want 7", l.Days)
 	}
 	// Lowered since: the card offers no more than the limit, and approving
 	// more is refused.

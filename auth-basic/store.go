@@ -11,13 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = records.MustLoad(migrationFiles, "migrations")
+var migrations = records.Join(records.MustLoad(migrationFiles, "migrations"), shortlived.Migrations)
 
 var (
 	usernameRE = regexp.MustCompile(`^[a-z0-9._@-]{1,64}$`)

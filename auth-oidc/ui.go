@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -82,6 +83,9 @@ func safeCode(c string) string {
 	}
 	return ""
 }
+
+// signInUnavailable is for what is no fault of the person signing in.
+const signInUnavailable = "Sign-in is unavailable right now. Try again in a moment."
 
 // renderError shows a friendly error page in the bare shell. Only fixed
 // messages and well-formed error codes reach the page; details go to the log.
@@ -177,20 +181,29 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.startLogin(w, r.URL.Query().Get("next"))
 		return
 	}
+	if err := s.keyErr(cfg); err != nil {
+		slog.WarnContext(r.Context(), "oidc login refused", "err", err)
+		renderError(w, r, http.StatusServiceUnavailable, signInUnavailable, "")
+		return
+	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc login: discovery failed", "err", err)
 		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
-	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg), reauth: r.URL.Query().Get("reauth") == "1"}
-	state, err := s.flows.put(f)
+	f := flow{Login: login, Verifier: randomToken(32), Nonce: randomToken(32), RedirectURI: s.redirectURI(r, cfg), Created: s.now(), Reauth: r.URL.Query().Get("reauth") == "1"}
+	state, err := s.flows.put(r.Context(), f)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc login refused", "err", err)
-		renderError(w, r, http.StatusServiceUnavailable, "Too many sign-ins are in progress. Try again in a moment.", "")
+		msg := signInUnavailable
+		if errors.Is(err, shortlived.ErrFull) {
+			msg = "Too many sign-ins are in progress. Try again in a moment."
+		}
+		renderError(w, r, http.StatusServiceUnavailable, msg, "")
 		return
 	}
-	challenge := sha256.Sum256([]byte(f.verifier))
+	challenge := sha256.Sum256([]byte(f.Verifier))
 	authURL, err := url.Parse(m.AuthorizationEndpoint)
 	if err != nil {
 		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is misconfigured.", "")
@@ -200,16 +213,16 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	for k, v := range map[string]string{
 		"response_type":         "code",
 		"client_id":             cfg.ClientID,
-		"redirect_uri":          f.redirectURI,
+		"redirect_uri":          f.RedirectURI,
 		"scope":                 strings.Join(cfg.Scopes, " "),
 		"state":                 state,
-		"nonce":                 f.nonce,
+		"nonce":                 f.Nonce,
 		"code_challenge":        b64.EncodeToString(challenge[:]),
 		"code_challenge_method": "S256",
 	} {
 		q.Set(k, v)
 	}
-	if f.reauth {
+	if f.Reauth {
 		// Ask the user to prove again who they are, even with a sign-in at
 		// the provider in force; auth_time then says when they did.
 		q.Set("prompt", "login")
@@ -240,7 +253,20 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	result := "internal"
 	defer func() { s.callbacks.WithLabelValues(result).Inc() }()
 	q := r.URL.Query()
-	f, ok := s.flows.take(q.Get("state"))
+	// Before the state is taken, so that loading the page again can finish
+	// the sign-in at a replica that has the key.
+	err := s.keyErr(cfg)
+	var f flow
+	var ok bool
+	if err == nil {
+		f, ok, err = s.flows.take(r.Context(), q.Get("state"))
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot finish a sign-in", "err", err)
+		result = "store_unavailable"
+		renderError(w, r, http.StatusServiceUnavailable, signInUnavailable, "")
+		return
+	}
 	if !ok {
 		if e := q.Get("error"); e != "" {
 			slog.WarnContext(r.Context(), "oidc callback: provider error without a matching sign-in", "error", safeCode(e))
@@ -278,7 +304,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
-	tr, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
+	tr, err := idp.exchange(r.Context(), m, cfg, code, f.RedirectURI, f.Verifier)
 	raw := tr.IDToken
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
@@ -286,7 +312,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusServiceUnavailable, "The sign-in provider did not accept the sign-in.", "")
 		return
 	}
-	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.nonce)
+	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.Nonce)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: ID token rejected", "err", err)
 		result = "token_invalid"
@@ -301,12 +327,12 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	authTime, hasAuthTime := claims.time("auth_time")
 	switch {
-	case f.reauth && hasAuthTime && authTime.Before(f.created.Add(-clockSkew)):
+	case f.Reauth && hasAuthTime && authTime.Before(f.Created.Add(-clockSkew)):
 		slog.WarnContext(r.Context(), "oidc callback: asked to sign in again, the provider answered with an earlier sign-in", "authTime", authTime)
 		result = "reauth_refused"
 		renderError(w, r, http.StatusForbidden, "The sign-in provider did not ask you to sign in again, so kigumi cannot confirm it's you. Sign out, then sign in again.", "")
 		return
-	case f.reauth && !hasAuthTime:
+	case f.Reauth && !hasAuthTime:
 		// Without auth_time, the provider is trusted to have honoured
 		// prompt=login, as the standard asks.
 		authTime, hasAuthTime = s.now(), true
@@ -322,7 +348,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
 		result = "store_unavailable"
-		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, signInUnavailable, "")
 		return
 	case !ok:
 		slog.WarnContext(r.Context(), "oidc callback: another account at the provider has this user name; release it if it should have it", "user", user)
@@ -345,13 +371,13 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save sign-in", "err", err)
 		result = "store_unavailable"
-		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, signInUnavailable, "")
 		return
 	}
 	if !hasAuthTime {
 		authTime = time.Time{}
 	}
-	to, err := s.handOver(r.Context(), f.login, handle, si, authTime)
+	to, err := s.handOver(r.Context(), f.Login, handle, si, authTime)
 	if err != nil {
 		if _, _, err := s.signins.remove(context.WithoutCancel(r.Context()), handle); err != nil {
 			slog.WarnContext(r.Context(), "cannot drop a sign-in core did not take; it ends by itself", "err", err)
@@ -373,7 +399,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
 		result = "core_unavailable"
-		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is unavailable right now. Try again in a moment.", "")
+		renderError(w, r, http.StatusServiceUnavailable, signInUnavailable, "")
 		return
 	}
 	if cfg.Lookup {
@@ -502,17 +528,29 @@ func (s *server) handleBackchannelLogout(w http.ResponseWriter, r *http.Request)
 		fail("the logout token is not valid", err)
 		return
 	}
-	if !s.seen.first(c.Jti, c.until) {
-		fail("the logout token was used already", errors.New("replayed jti"))
+	later := func(err error) { // the provider may send it again
+		slog.ErrorContext(r.Context(), "back-channel logout: cannot end the sign-ins", "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+	}
+	switch err := s.seen.start(r.Context(), c.Jti); {
+	case errors.Is(err, errLogoutUsed):
+		fail("the logout token was used already", err)
+		return
+	case err != nil:
+		later(err)
 		return
 	}
 	handles, err := s.signins.removeMatching(r.Context(), c.Sub, c.Sid)
 	if err != nil {
-		s.seen.forget(c.Jti) // the provider may send it again
-		slog.ErrorContext(r.Context(), "back-channel logout: cannot end the sign-ins", "err", err)
-		w.Header().Set("Retry-After", "5")
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		s.seen.forget(r.Context(), c.Jti)
+		later(err)
 		return
+	}
+	// Some longer than this replica takes the token: another's clock may
+	// be behind.
+	if err := s.seen.done(r.Context(), c.Jti, c.until.Sub(s.now())+clockSkew); err != nil {
+		slog.WarnContext(r.Context(), "back-channel logout: cannot note that a logout token was used", "err", err)
 	}
 	ended := 0
 	for _, h := range handles {

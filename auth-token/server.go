@@ -30,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -106,7 +107,9 @@ type server struct {
 	audit    *audit.Recorder // records what it does in core's audit trail
 	logins   *logins         // command-line sign-ins waiting for their person
 	issuers  *issuers        // the keys of the issuers token exchange accepts
-	replays  replays         // subject tokens exchanged, against replay
+	// replays are the subject tokens exchanged, until they expire, so each
+	// is exchanged once.
+	replays *shortlived.Values
 
 	// sending counts notifications on their way, so tests can wait.
 	sending sync.WaitGroup
@@ -137,13 +140,14 @@ func newServer(name, token string, db *records.DB, dataDir, core string) *server
 		now:      time.Now,
 		sleep:    time.Sleep,
 	}
-	s.logins = newLogins(func() time.Time { return s.now() })
+	s.logins = &logins{db: db, keys: s.store.hmacKeys}
+	s.replays = shortlived.New(db, "exchanged", maxReplays)
 	// Issuers are other services: allow them longer than core.
 	s.issuers = &issuers{client: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}, now: func() time.Time { return s.now() }}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.health.ReadyWhen(health.Configured, records.StoreReady)
+	s.health.ReadyWhen(health.Configured, records.StoreReady, "KeyShared")
 	s.health.SetSeverity(tokenKeys, health.SeverityWarning)
 	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
@@ -321,7 +325,7 @@ func (s *server) applyConfig(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	s.store.setKeys(keys)
+	s.store.setKeys(context.Background(), keys)
 	s.store.setLimits(time.Duration(c.MaxIdleDays)*day, time.Duration(c.HistoryDays)*day)
 	names := make([]string, len(c.Federation.Issuers))
 	for i, is := range c.Federation.Issuers {
@@ -362,6 +366,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.config() != nil)
 	s.db.SetCondition(&s.health)
+	s.store.shared.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -440,7 +445,7 @@ func (s *server) manifest() map[string]any {
 				"keyFile": map[string]any{"type": "string",
 					"description": "File holding the secret key tokens are hashed with (HMAC-SHA256), at least 32 bytes, such as a mounted secret; unset, a key the plugin makes in its data directory"},
 				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
-					"description": "Files of keys used before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
+					"description": "Files of other keys to accept, such as the one before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
 				"cliLogin": map[string]any{"type": "object", "additionalProperties": false,
 					"description": "How command-line tools, such as kigumi auth login, may sign in as people (cli-login.v1)",
 					"properties": map[string]any{
@@ -591,8 +596,9 @@ func cleanClient(ip, ua string) client {
 // run writes last use down every interval until ctx ends, then a final time.
 // One replica also tends the tokens.
 func (s *server) run(ctx context.Context, interval time.Duration) {
-	var tending sync.WaitGroup
-	tending.Go(func() { s.db.Lead(ctx, "tend", func(ctx context.Context) { s.tend(ctx, interval) }) })
+	var jobs sync.WaitGroup
+	jobs.Go(func() { s.store.shared.Run(ctx) })
+	jobs.Go(func() { s.db.Lead(ctx, "tend", func(ctx context.Context) { s.tend(ctx, interval) }) })
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	flush := func(ctx context.Context) {
@@ -604,7 +610,7 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 		s.checkKeys(ctx)
 		select {
 		case <-ctx.Done():
-			tending.Wait()
+			jobs.Wait()
 			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
 			flush(last)
@@ -615,9 +621,9 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// tend ends unused tokens and deletes those that ended long ago every
-// interval, ends removed service accounts' tokens every accountCheckEvery
-// and tells owners of tokens that stop soon.
+// tend ends unused tokens and deletes tokens and command-line sign-ins that
+// ended long ago every interval, ends removed service accounts' tokens every
+// accountCheckEvery and tells owners of tokens that stop soon.
 func (s *server) tend(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -640,6 +646,9 @@ func (s *server) tend(ctx context.Context, interval time.Duration) {
 				slog.InfoContext(ctx, "API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endUnused, "lastUsed", rec.LastUsed)
 			}
 			s.reportEnded(nil, unused, endUnused, "")
+			if err := s.logins.sweep(ctx); err != nil {
+				slog.WarnContext(ctx, "cannot delete old command-line sign-ins; trying again in a minute", "err", err)
+			}
 		case <-accounts.C:
 			s.checkAccounts(ctx, missing)
 		case <-expiry.C:

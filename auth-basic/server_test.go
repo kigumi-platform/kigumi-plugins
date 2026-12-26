@@ -57,8 +57,8 @@ func newUnconfiguredEnv(t *testing.T) *testEnv {
 	}
 	env := &testEnv{t: t, s: s, now: time.Unix(1_700_000_000, 0)}
 	clock := func() time.Time { return env.now }
-	s.users.now = clock
-	s.addresses.now = clock
+	s.users.failures.SetNow(clock)
+	s.addresses.failures.SetNow(clock)
 	return env
 }
 

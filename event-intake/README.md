@@ -76,7 +76,7 @@ A tool can send events in two ways:
 | Type | When |
 |---|---|
 | `cdevents.event.create` | Events were sent. It has the events taken, and how many were refused and why. |
-| `cdevents.webhook.refuse` | An incoming webhook refused requests: at most one a minute for each webhook and address. |
+| `cdevents.webhook.refuse` | An incoming webhook refused requests: at most one a minute for each webhook and address, from each copy of the plugin. |
 | `event-intake.payload.read` | Someone opened **Details** of a request to an incoming webhook. |
 
 Requests to an incoming webhook are recorded as its service account.
@@ -158,7 +158,7 @@ If nothing applies, the event is `unmatched`. It is also `unmatched` if it names
 In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps:
 
 - **The last day's events,** and which of them kigumi has. The rest are published when the plugin starts.
-- **The latest requests** to each incoming webhook.
+- **The latest requests** to each incoming webhook, and how the last one went.
 
 While the database is down, senders get `503` and should try again.
 

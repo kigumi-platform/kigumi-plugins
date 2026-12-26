@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -162,6 +163,13 @@ func (s *server) fetchSubscriptions(ctx context.Context) ([]*subscription, bool,
 		for _, e := range all {
 			s.reportSubscription(ctx, e)
 		}
+	}
+	if err == nil && complete {
+		live := map[string]bool{}
+		for _, e := range all {
+			live[e.ref()] = true
+		}
+		observed.Only(ctx, s.db, subscriptionKind, live)
 	}
 	return list, complete, err
 }

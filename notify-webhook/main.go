@@ -19,6 +19,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -147,6 +148,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core,
 		s.status = catalog.NewStatusReporter(s.catalog.Core, token)
 		go s.status.Run(ctx)
 		go s.reconcile(ctx, w)
+		go observed.Run(ctx, s.db, s.status)
 		// Events out: the subscriptions, read again at each change, and
 		// the exporter, which queues the events they take and sends them.
 		s.subs.Watch(w, subscriptionKind)

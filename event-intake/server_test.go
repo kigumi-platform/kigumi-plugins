@@ -69,6 +69,7 @@ type rig struct {
 	t    *testing.T
 	s    *server
 	dir  string
+	url  string // PostgreSQL, when set
 	core *httptest.Server
 	now  time.Time
 
@@ -95,12 +96,13 @@ func (g *rig) start(cfg string) {
 	if g.stop != nil {
 		g.stop()
 	}
-	db, err := store.Open(context.Background(), store.Options{DataDir: g.dir, Migrations: migrations})
+	db, err := store.Open(context.Background(), store.Options{DataDir: g.dir, URL: g.url, Migrations: migrations})
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	s := newServer(testToken, g.core.URL, db)
 	s.now = func() time.Time { return g.now }
+	s.limits.SetNow(s.now)
 	s.verify = func(_ context.Context, tok string) (identity.Identity, error) {
 		if tok == "bad" {
 			return identity.Identity{}, errors.New("bad token")

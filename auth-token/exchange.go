@@ -107,13 +107,15 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	verified = sub
 	issuer := sub.issuer.Name
-	switch ok, err := s.replays.take(sub.replay, sub.exp, s.now()); {
+	// Remembered past the last moment any replica takes it, their clocks
+	// being a little apart.
+	switch first, err := s.replays.Add(r.Context(), sub.replay, "", sub.exp.Add(2*clockSkew).Sub(s.now())); {
 	case err != nil:
 		f := &refusal{result: exchangeUnavailable, detail: err.Error(), fault: true}
 		logRefusal(f, issuer, sub.claims)
 		s.writeRefusal(w, f)
 		return
-	case !ok:
+	case !first:
 		f := refuse(exchangeReplay, "exchanged before")
 		logRefusal(f, issuer, sub.claims)
 		s.writeRefusal(w, f)
@@ -123,8 +125,11 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 	// another account.
 	keep := false
 	defer func() {
-		if !keep {
-			s.replays.giveBack(sub.replay)
+		if keep {
+			return
+		}
+		if err := s.replays.Delete(context.WithoutCancel(r.Context()), sub.replay); err != nil {
+			slog.WarnContext(r.Context(), "a platform's token that was refused can't be tried again", "issuer", issuer, "err", err)
 		}
 	}()
 	a, rule, ruleName, f := s.trustedBy(r.Context(), sub, in.ServiceAccount)

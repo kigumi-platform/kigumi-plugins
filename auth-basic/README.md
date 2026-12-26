@@ -88,7 +88,7 @@ The sign-in page and HTTP Basic count failures together, over 15 minutes:
 - A locked sign-in fails just as a wrong password does.
 - A successful sign-in clears the user's failures, never the address's.
 - An IPv6 address counts by its /64.
-- Lockouts are in memory, so restarting the plugin clears them.
+- All copies of the plugin count together, and a restart doesn't end a lockout.
 
 **Behind a proxy,** list the proxy in kigumi's `server.trustedProxies`. Otherwise every caller has the proxy's address, and one attacker locks everyone out.
 

@@ -22,6 +22,8 @@ import (
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const (
@@ -223,14 +225,41 @@ func newRig(t *testing.T) *rig {
 	s := newServer(defaultPluginName, testToken, testDB(t, dir), dir, core.srv.URL)
 	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	core.sign = func(w who) string { w.stale = true; return g.identity(w) }
-	clock := func() time.Time { return g.now }
-	s.now, s.store.now = clock, clock
-	s.sleep = func(d time.Duration) { core.mu.Lock(); core.slept = append(core.slept, d); core.mu.Unlock() }
+	g.setClock(s)
 	if err := s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.flushAudit)
 	return g
+}
+
+// setClock has s go by g's clock, and not wait.
+func (g *rig) setClock(s *server) {
+	clock := func() time.Time { return g.now }
+	s.now, s.store.now, s.logins.now, s.replays.Now = clock, clock, clock, clock
+	s.sleep = func(d time.Duration) { g.core.mu.Lock(); g.core.slept = append(g.core.slept, d); g.core.mu.Unlock() }
+}
+
+// copies are two copies of the plugin on one PostgreSQL schema, with g's
+// core and clock and the config given.
+func (g *rig) copies(config string) (a, b *rig) {
+	g.t.Helper()
+	url := storetest.Schema(g.t)
+	one := func() *rig {
+		db, err := records.Open(g.t.Context(), records.Options{URL: url, Migrations: migrations})
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		g.t.Cleanup(func() { db.Close() })
+		c := &rig{t: g.t, s: newServer(defaultPluginName, testToken, db, g.dir, g.core.srv.URL), core: g.core, key: g.key, dir: g.dir, now: g.now}
+		g.setClock(c.s)
+		if err := c.s.applyConfig([]byte(config)); err != nil {
+			g.t.Fatal(err)
+		}
+		g.t.Cleanup(c.flushAudit)
+		return c
+	}
+	return one(), one()
 }
 
 // flushAudit sends the audit events the plugin queued to the fake core.

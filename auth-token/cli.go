@@ -3,21 +3,17 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -28,8 +24,7 @@ import (
 // Signing a command-line tool in (cli-login.v1): the tool starts a login,
 // the person approves it on this plugin's pages, where they are signed in,
 // and the tool takes the token the approval made, proving with PKCE that
-// the login is its own. Logins are kept in memory only: a restart drops
-// those waiting, and their tools start again.
+// the login is its own. logins.go keeps those waiting.
 
 const (
 	loginTTL         = 10 * time.Minute // how long the person has to approve
@@ -78,238 +73,6 @@ type loginClient struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
 	Host    string `json:"host"`
-}
-
-// login is a command-line sign-in waiting for its person, or approved and
-// waiting for its tool to take the token.
-type login struct {
-	id, flow    string
-	client      loginClient
-	redirectURI string // loopback
-	state       string // loopback
-	challenge   string // BASE64URL(SHA256(codeVerifier))
-	scopes      []string
-	perms       []string
-	days        int
-	from        client // the address and User-Agent that started it
-	created     time.Time
-	expires     time.Time
-	interval    time.Duration
-	lastPoll    time.Time
-	status      string
-	approver    owner  // who approved it, once approved
-	code        string // a loopback login's one-time code, once approved
-	userCode    string // a device login's, as 8 letters
-}
-
-// logins are the command-line sign-ins in progress.
-type logins struct {
-	now func() time.Time
-
-	mu     sync.Mutex
-	byID   map[string]*login
-	byCode map[string]*login
-	fails  map[string][]time.Time // wrong user codes, by who entered them
-}
-
-func newLogins(now func() time.Time) *logins {
-	return &logins{now: now, byID: map[string]*login{}, byCode: map[string]*login{}, fails: map[string][]time.Time{}}
-}
-
-// sweep forgets logins that expired a loginTTL ago, kept till then so a
-// tool asking late hears expired_token, and wrong codes older than
-// lookupWindow; the caller holds mu.
-func (ls *logins) sweep(now time.Time) {
-	for id, l := range ls.byID {
-		if now.Sub(l.expires) > loginTTL {
-			ls.forget(id)
-		}
-	}
-	for sub, at := range ls.fails {
-		if keep := recentFails(at, now); len(keep) == 0 {
-			delete(ls.fails, sub)
-		} else {
-			ls.fails[sub] = keep
-		}
-	}
-}
-
-// forget drops login id; the caller holds mu.
-func (ls *logins) forget(id string) {
-	if l, ok := ls.byID[id]; ok {
-		delete(ls.byCode, l.userCode)
-		delete(ls.byID, id)
-	}
-}
-
-// add keeps l, giving it an id, and for a device login a user code unused
-// by any other, unless too many logins are waiting from its address or in
-// all.
-func (ls *logins) add(l *login) error {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	now := ls.now()
-	ls.sweep(now)
-	all, fromAddr := 0, 0
-	for _, o := range ls.byID {
-		if now.Before(o.expires) {
-			all++
-			if addressKey(o.from.IP) == addressKey(l.from.IP) {
-				fromAddr++
-			}
-		}
-	}
-	if all >= maxLogins || fromAddr >= maxLoginsPerAddr {
-		return errBusy
-	}
-	id, err := randomString(16)
-	if err != nil {
-		return err
-	}
-	l.id = id
-	if l.flow == flowDevice {
-		for {
-			if l.userCode, err = newUserCode(); err != nil {
-				return err
-			}
-			if ls.byCode[l.userCode] == nil {
-				break
-			}
-		}
-		ls.byCode[l.userCode] = l
-	}
-	ls.byID[l.id] = l
-	return nil
-}
-
-// addressKey is what the per-address cap counts logins by: an IPv4
-// address, or an IPv6 address's /64, since one host commonly holds a whole
-// /64 and could otherwise spread its logins over it.
-func addressKey(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ""
-	}
-	if addr = addr.Unmap(); addr.Is4() {
-		return addr.String()
-	}
-	return netip.PrefixFrom(addr, 64).Masked().String()
-}
-
-// get answers login id, or why there is none waiting: errLoginGone,
-// errLoginEnded or errAnswered.
-func (ls *logins) get(id string) (login, error) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	return ls.waiting(ls.byID[id])
-}
-
-// waiting answers l when it waits for its person; the caller holds mu.
-func (ls *logins) waiting(l *login) (login, error) {
-	switch {
-	case l == nil:
-		return login{}, errLoginGone
-	case !ls.now().Before(l.expires):
-		return login{}, errLoginEnded
-	case l.status != loginPending:
-		return login{}, errAnswered
-	}
-	return *l, nil
-}
-
-// lookup answers the device login whose user code is code, for the person
-// sub, counting a code that is none against them, or errLookupLimit once
-// they have entered too many wrong codes lately.
-func (ls *logins) lookup(sub, code string) (login, error) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	now := ls.now()
-	fails := recentFails(ls.fails[sub], now)
-	if len(fails) >= maxLookupFails {
-		return login{}, errLookupLimit
-	}
-	found := ls.byCode[normaliseUserCode(code)]
-	if found == nil {
-		ls.fails[sub] = append(fails, now)
-	}
-	return ls.waiting(found)
-}
-
-// recentFails answers the times in at within lookupWindow of now.
-func recentFails(at []time.Time, now time.Time) []time.Time {
-	var keep []time.Time
-	for _, t := range at {
-		if now.Sub(t) < lookupWindow {
-			keep = append(keep, t)
-		}
-	}
-	return keep
-}
-
-// answer approves login id for by, with the scopes and permissions checked
-// for them, or denies it, and answers it as it is then.
-func (ls *logins) answer(id string, approve bool, by owner, scopes, perms []string, days int) (login, error) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	l := ls.byID[id]
-	if _, err := ls.waiting(l); err != nil {
-		return login{}, err
-	}
-	if !approve {
-		l.status = loginDenied
-		return *l, nil
-	}
-	if l.flow == flowLoopback {
-		code, err := randomString(32)
-		if err != nil {
-			return login{}, err
-		}
-		l.code = code
-	}
-	l.status, l.approver, l.scopes, l.perms, l.days = loginApproved, by, scopes, perms, days
-	return *l, nil
-}
-
-// take answers an approved login to the tool that proves it is its own,
-// forgetting it, or the error code of why not: authorization_pending,
-// slow_down, access_denied, expired_token or invalid_grant. A wrong
-// verifier or code ends the login, and so does every answer but waiting.
-func (ls *logins) take(id, verifier, code string) (login, string) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	now := ls.now()
-	l := ls.byID[id]
-	if l == nil {
-		return login{}, "invalid_grant"
-	}
-	sum := sha256.Sum256([]byte(verifier))
-	want := base64.RawURLEncoding.EncodeToString(sum[:])
-	if subtle.ConstantTimeCompare([]byte(want), []byte(l.challenge)) != 1 {
-		ls.forget(id)
-		return login{}, "invalid_grant"
-	}
-	if !now.Before(l.expires) {
-		ls.forget(id)
-		return login{}, "expired_token"
-	}
-	switch l.status {
-	case loginPending:
-		last := l.lastPoll
-		l.lastPoll = now
-		if !last.IsZero() && now.Sub(last) < l.interval {
-			l.interval += loginInterval
-			return login{}, "slow_down"
-		}
-		return login{}, "authorization_pending"
-	case loginDenied:
-		ls.forget(id)
-		return login{}, "access_denied"
-	}
-	ls.forget(id)
-	if l.flow == flowLoopback && (l.code == "" || subtle.ConstantTimeCompare([]byte(code), []byte(l.code)) != 1) {
-		return login{}, "invalid_grant"
-	}
-	return *l, ""
 }
 
 // randomString answers n random bytes, base64url without padding.
@@ -459,10 +222,10 @@ func (s *server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bad := func(msg string) { writeError(w, http.StatusBadRequest, "bad_request", msg) }
-	l := &login{flow: in.Flow, challenge: in.CodeChallenge, days: min(cfg.DefaultLifetimeDays, cfg.CLILogin.MaxLifetimeDays), status: loginPending, interval: loginInterval,
-		client: loginClient{Name: cleanClientName(in.Client.Name), Host: cleanClientName(in.Client.Host)}}
+	l := &login{Flow: in.Flow, Challenge: in.CodeChallenge, Days: min(cfg.DefaultLifetimeDays, cfg.CLILogin.MaxLifetimeDays), Status: loginPending, Interval: loginInterval,
+		Client: loginClient{Name: cleanClientName(in.Client.Name), Host: cleanClientName(in.Client.Host)}}
 	if v := strings.TrimSpace(in.Client.Version); utf8.RuneCountInString(v) <= maxClientLen && !strings.ContainsFunc(v, unicode.IsControl) {
-		l.client.Version = v
+		l.Client.Version = v
 	}
 	switch in.Flow {
 	case flowLoopback:
@@ -474,7 +237,7 @@ func (s *server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 			bad("a loopback login needs a state of 16 to 256 characters")
 			return
 		}
-		l.redirectURI, l.state = in.RedirectURI, in.State
+		l.RedirectURI, l.State = in.RedirectURI, in.State
 	case flowDevice:
 		if !cfg.CLILogin.Device {
 			bad("device sign-in is turned off here; sign in with the browser flow on a machine with a browser")
@@ -489,7 +252,7 @@ func (s *server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case l.client.Name == "" || l.client.Host == "":
+	case l.Client.Name == "" || l.Client.Host == "":
 		bad("client needs a name and a host of 1 to 64 characters, none of them control characters")
 		return
 	case in.CodeChallengeMethod != "S256" || !challengeRE.MatchString(in.CodeChallenge):
@@ -512,35 +275,34 @@ func (s *server) handleLoginStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.ExpiresInDays != nil {
-		l.days = *in.ExpiresInDays
+		l.Days = *in.ExpiresInDays
 	}
-	if l.days < 1 || l.days > cfg.CLILogin.MaxLifetimeDays {
+	if l.Days < 1 || l.Days > cfg.CLILogin.MaxLifetimeDays {
 		bad("a command-line sign-in's token lasts 1 to " + strconv.Itoa(cfg.CLILogin.MaxLifetimeDays) + " days here (cliLogin.maxLifetimeDays)")
 		return
 	}
-	now := s.now()
-	l.scopes, l.perms = tidy(in.Scopes), tidy(in.Permissions)
-	l.from = cleanClient(r.Header.Get("X-Forwarded-For"), r.Header.Get("User-Agent"))
-	l.created, l.expires = now, now.Add(loginTTL)
-	switch err := s.logins.add(l); {
+	l.Scopes, l.Permissions = tidy(in.Scopes), tidy(in.Permissions)
+	l.From = cleanClient(r.Header.Get("X-Forwarded-For"), r.Header.Get("User-Agent"))
+	switch err := s.logins.add(r.Context(), l); {
 	case errors.Is(err, errBusy):
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many sign-ins are waiting; try again in a few minutes")
 		return
 	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot start a command-line sign-in", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot start a sign-in now; try again")
 		return
 	}
 	prefix := mountPrefix(r)
-	out := map[string]any{"loginId": l.id, "expiresIn": int(loginTTL / time.Second), "interval": int(loginInterval / time.Second)}
-	if l.flow == flowLoopback {
-		out["authorizeUrl"] = prefix + "/cli?login=" + url.QueryEscape(l.id)
+	out := map[string]any{"loginId": l.ID, "expiresIn": int(loginTTL / time.Second), "interval": int(loginInterval / time.Second)}
+	if l.Flow == flowLoopback {
+		out["authorizeUrl"] = prefix + "/cli?login=" + url.QueryEscape(l.ID)
 	} else {
-		code := showUserCode(l.userCode)
+		code := showUserCode(l.UserCode)
 		out["userCode"] = code
 		out["verificationUri"] = prefix + "/device"
 		out["verificationUriComplete"] = prefix + "/device?code=" + code
 	}
-	slog.InfoContext(r.Context(), "command-line sign-in started", "flow", l.flow, "client", l.client.Name, "host", l.client.Host, "from", l.from.IP)
+	slog.InfoContext(r.Context(), "command-line sign-in started", "flow", l.Flow, "client", l.Client.Name, "host", l.Client.Host, "from", l.From.IP)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -575,7 +337,12 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "send loginId and a codeVerifier of 43 to 128 characters")
 		return
 	}
-	l, code := s.logins.take(in.LoginID, in.CodeVerifier, in.Code)
+	l, code, err := s.logins.take(r.Context(), in.LoginID, in.CodeVerifier, in.Code)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot read a command-line sign-in", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot check the sign-in now; try again")
+		return
+	}
 	if code == "invalid_grant" {
 		// A wrong verifier or code, maybe someone else's attempt: who asked
 		// is not known. Waiting and polling too fast are a tool's normal
@@ -586,9 +353,9 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, code, loginErrors[code])
 		return
 	}
-	rec := &record{Name: toolName(l.client), Scopes: l.scopes, Permissions: l.perms, Owner: l.approver, CreatedBy: l.approver,
-		Client: &tool{Kind: toolCLI, Name: l.client.Name, Host: l.client.Host, Flow: l.flow}}
-	tok, err := s.mint(r, cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
+	rec := &record{Name: toolName(l.Client), Scopes: l.Scopes, Permissions: l.Permissions, Owner: l.Approver, CreatedBy: l.Approver,
+		Client: &tool{Kind: toolCLI, Name: l.Client.Name, Host: l.Client.Host, Flow: l.Flow}}
+	tok, err := s.mint(r, cfg, rec, time.Duration(l.Days)*day, sameTool(l.Approver.Sub, l.Client), "via", "cli-login", "flow", l.Flow, "from", l.From.IP)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusBadRequest, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" API tokens already; revoke one on your API tokens page, then sign in again")
@@ -599,12 +366,12 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issued := audit.Event{Type: typeCLIIssue, Outcome: audit.Success, Resource: tokenResource(rec.ID),
-		Actor: &audit.Actor{Type: "user", Sub: l.approver.Sub, Credential: &audit.Credential{Type: "cli"}},
-		Data:  map[string]any{"client": clientName(l.client), "scopes": orEmpty(rec.Scopes)}}
+		Actor: &audit.Actor{Type: "user", Sub: l.Approver.Sub, Credential: &audit.Credential{Type: "cli"}},
+		Data:  map[string]any{"client": clientName(l.Client), "scopes": orEmpty(rec.Scopes)}}
 	if !s.recordIssued(w, r, rec, issued) {
 		return
 	}
-	s.notifyCLISignIn(cfg, *rec, l.from)
+	s.notifyCLISignIn(cfg, *rec, l.From)
 	out := map[string]any{"token": tok, "id": rec.ID, "name": rec.Name, "expires": rec.Expires, "scopes": orEmpty(rec.Scopes),
 		"user": map[string]string{"sub": rec.Owner.Sub, "name": rec.Owner.Name}}
 	if len(rec.Permissions) > 0 {
@@ -696,18 +463,18 @@ type loginReplaces struct {
 
 // itemOfLogin answers l as c, asking from r, sees it.
 func (s *server) itemOfLogin(r *http.Request, c caller, l login) (loginItem, error) {
-	it := loginItem{ID: l.id, Flow: l.flow, Client: l.client, Created: l.created, Expires: l.expires,
-		Scopes: orEmpty(l.scopes), Permissions: orEmpty(l.perms), Days: l.days, MaxDays: l.days}
+	it := loginItem{ID: l.ID, Flow: l.Flow, Client: l.Client, Created: l.Created, Expires: l.Expires,
+		Scopes: orEmpty(l.Scopes), Permissions: orEmpty(l.Permissions), Days: l.Days, MaxDays: l.Days}
 	if cfg := s.config(); cfg != nil {
-		it.MaxDays = min(l.days, cfg.CLILogin.MaxLifetimeDays)
+		it.MaxDays = min(l.Days, cfg.CLILogin.MaxLifetimeDays)
 	}
 	it.YourIP = cleanClient(r.Header.Get("X-Forwarded-For"), "").IP
-	it.SameAddress = it.YourIP != "" && it.YourIP == l.from.IP
-	if l.from.IP != "" {
-		from := l.from
+	it.SameAddress = it.YourIP != "" && it.YourIP == l.From.IP
+	if l.From.IP != "" {
+		from := l.From
 		it.From = &from
 	}
-	same := sameTool(c.id.Sub, l.client)
+	same := sameTool(c.id.Sub, l.Client)
 	// list is newest first: the latest is the one shown.
 	old, err := s.store.list(r.Context(), selection{owner: c.id.Sub, inForce: true, match: same})
 	if err != nil {
@@ -770,27 +537,30 @@ func (s *server) serveCLIAPI(w http.ResponseWriter, r *http.Request, rest string
 	}
 }
 
-// writeLoginError answers why a login is not waiting for its person.
-func writeLoginError(w http.ResponseWriter, err error) {
+// writeLoginError answers why a login is not waiting for its person, or
+// that nobody can tell now.
+func writeLoginError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errLoginEnded):
 		writeError(w, http.StatusGone, "expired", "this sign-in request has expired; run the command again")
 	case errors.Is(err, errAnswered):
 		writeError(w, http.StatusConflict, "answered", "this sign-in request was answered already")
-	default:
+	case errors.Is(err, errLoginGone):
 		writeError(w, http.StatusNotFound, "not_found", "no such sign-in request: it is unknown, or expired a while ago")
+	default:
+		writeStoreError(w, r, err)
 	}
 }
 
 // getLogin answers a loopback login waiting for its person. A device login
 // is found by its user code instead, which the person must enter.
 func (s *server) getLogin(w http.ResponseWriter, r *http.Request, c caller, id string) {
-	l, err := s.logins.get(id)
-	if err == nil && l.flow != flowLoopback {
+	l, err := s.logins.get(r.Context(), id)
+	if err == nil && l.Flow != flowLoopback {
 		err = errLoginGone
 	}
 	if err != nil {
-		writeLoginError(w, err)
+		writeLoginError(w, r, err)
 		return
 	}
 	s.writeLogin(w, r, c, l)
@@ -805,7 +575,7 @@ func (s *server) lookupLogin(w http.ResponseWriter, r *http.Request, c caller) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	l, err := s.logins.lookup(c.id.Sub, in.UserCode)
+	l, err := s.logins.lookup(r.Context(), c.id.Sub, in.UserCode)
 	switch {
 	case errors.Is(err, errLookupLimit):
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many wrong codes; wait a few minutes and try again")
@@ -814,7 +584,7 @@ func (s *server) lookupLogin(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusNotFound, "not_found", "No sign-in waiting with that code")
 		return
 	case err != nil:
-		writeLoginError(w, err)
+		writeLoginError(w, r, err)
 		return
 	}
 	s.writeLogin(w, r, c, l)
@@ -834,28 +604,28 @@ func scopeCovers(req, a string) bool {
 // why not. A list left out (nil) is approved as asked. An empty list is no
 // limit, so it cannot stand for a narrower one.
 func narrowed(asked login, scopes, perms *[]string, days int) string {
-	if scopes != nil && len(asked.scopes) > 0 {
+	if scopes != nil && len(asked.Scopes) > 0 {
 		if len(*scopes) == 0 {
 			return "an empty scope list is full access, more than the tool asked for; leave scopes out to approve them as asked"
 		}
 		for _, a := range *scopes {
-			if !slices.ContainsFunc(asked.scopes, func(req string) bool { return scopeCovers(req, a) }) {
+			if !slices.ContainsFunc(asked.Scopes, func(req string) bool { return scopeCovers(req, a) }) {
 				return "scope " + strconv.Quote(a) + " is more than the tool asked for; you may only narrow what it asked"
 			}
 		}
 	}
-	if perms != nil && len(asked.perms) > 0 {
+	if perms != nil && len(asked.Permissions) > 0 {
 		if len(*perms) == 0 {
 			return "an empty permission list is no limit, more than the tool asked for; leave permissions out to approve them as asked"
 		}
 		for _, p := range *perms {
-			if !slices.Contains(asked.perms, p) {
+			if !slices.Contains(asked.Permissions, p) {
 				return "permission " + strconv.Quote(p) + " is not one the tool asked for; you may only untick some"
 			}
 		}
 	}
-	if days < 1 || days > asked.days {
-		return "the token may last 1 to " + strconv.Itoa(asked.days) + " days, as the tool asked or shorter"
+	if days < 1 || days > asked.Days {
+		return "the token may last 1 to " + strconv.Itoa(asked.Days) + " days, as the tool asked or shorter"
 	}
 	return ""
 }
@@ -879,7 +649,7 @@ func readApproval(w http.ResponseWriter, r *http.Request, l login) (scopes, perm
 			return nil, nil, 0, false
 		}
 	}
-	scopes, perms, days = l.scopes, l.perms, l.days
+	scopes, perms, days = l.Scopes, l.Permissions, l.Days
 	if in.ExpiresInDays != nil {
 		days = *in.ExpiresInDays
 	}
@@ -901,13 +671,13 @@ func readApproval(w http.ResponseWriter, r *http.Request, l login) (scopes, perm
 // permission to, a recent sign-in, and the access approved being theirs.
 // The person may narrow what the tool asked for, never widen it.
 func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, cfg *config, id string, approve bool) {
-	l, err := s.logins.get(id)
+	l, err := s.logins.get(r.Context(), id)
 	if err != nil {
-		writeLoginError(w, err)
+		writeLoginError(w, r, err)
 		return
 	}
 	var scopes, perms []string
-	days := l.days
+	days := l.Days
 	if approve {
 		switch ok, err := s.canSignIn(r, c); {
 		case err != nil:
@@ -932,7 +702,7 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 		if scopes, perms, ok = s.checkAccess(w, r, c, scopes, perms); !ok {
 			return
 		}
-		same := sameTool(c.id.Sub, l.client)
+		same := sameTool(c.id.Sub, l.Client)
 		others, err := s.store.list(r.Context(), selection{owner: c.id.Sub, inForce: true, match: func(r *record) bool { return r.Federated == nil && !same(r) }})
 		if err != nil {
 			writeStoreError(w, r, err)
@@ -943,27 +713,27 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 			return
 		}
 	}
-	l, err = s.logins.answer(id, approve, ownerOf(c.id), scopes, perms, days)
+	l, err = s.logins.answer(r.Context(), id, approve, ownerOf(c.id), scopes, perms, days)
 	if err != nil {
-		writeLoginError(w, err)
+		writeLoginError(w, r, err)
 		return
 	}
 	verb := "denied"
 	if approve {
 		verb = "approved"
 	}
-	slog.InfoContext(r.Context(), "command-line sign-in "+verb, "audit", true, "flow", l.flow, "client", l.client.Name, "host", l.client.Host, "from", l.from.IP, "by", c.id.Sub)
+	slog.InfoContext(r.Context(), "command-line sign-in "+verb, "audit", true, "flow", l.Flow, "client", l.Client.Name, "host", l.Client.Host, "from", l.From.IP, "by", c.id.Sub)
 	s.report(r, audit.Event{Type: s.typeAnswer(), Outcome: audit.Success, Resource: &audit.Resource{Type: "login", ID: id},
-		Data: map[string]any{"answer": verb, "flow": l.flow, "client": clientName(l.client)}})
+		Data: map[string]any{"answer": verb, "flow": l.Flow, "client": clientName(l.Client)}})
 	out := map[string]string{}
 	switch {
-	case l.flow != flowLoopback:
+	case l.Flow != flowLoopback:
 	case approve:
-		u, _ := loopbackRedirect(l.redirectURI)
-		out["redirect"] = withQuery(u, "code", l.code, "state", l.state)
+		u, _ := loopbackRedirect(l.RedirectURI)
+		out["redirect"] = withQuery(u, "code", l.Code, "state", l.State)
 	default:
-		u, _ := loopbackRedirect(l.redirectURI)
-		out["redirect"] = withQuery(u, "error", "access_denied", "state", l.state)
+		u, _ := loopbackRedirect(l.RedirectURI)
+		out["redirect"] = withQuery(u, "error", "access_denied", "state", l.State)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

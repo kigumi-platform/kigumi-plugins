@@ -26,6 +26,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -34,6 +35,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -45,6 +47,7 @@ const (
 	pluginVersion         = "0.1.0"
 	maxBodyBytes          = 1 << 20
 	maxAllowedURLs        = 100
+	maxLimited            = 10000 // destinations with a send budget kept at once
 	defaultTimeout        = 10 * time.Second
 	defaultSendsPerMinute = 60
 	defaultEventsMaxQueue = 10000
@@ -108,15 +111,10 @@ type server struct {
 	allow     allowCache
 	m         eventMetrics
 
-	mu      sync.Mutex
-	cfg     *config            // nil until configured
-	budgets map[string]*budget // each destination's send budget
-}
+	sends *shortlived.Rates // each destination's send budget, PerMinute a minute over all replicas
 
-// budget is a destination's sends: PerMinute a minute, in bursts of as many.
-type budget struct {
-	tokens float64
-	filled time.Time
+	mu  sync.Mutex
+	cfg *config // nil until configured
 }
 
 // The schema of what the plugin keeps.
@@ -124,11 +122,11 @@ type budget struct {
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), sent.Migrations)
+var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), sent.Migrations, shortlived.Migrations, observed.Migrations)
 
 func newServer(token string, db *store.DB) *server {
 	coreHTTP := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent.New(db), db: db, now: time.Now, budgets: map[string]*budget{},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent.New(db), db: db, now: time.Now, sends: shortlived.NewRates(db, "sends", maxLimited),
 		catalog: &catalog.Client{Token: token, HTTP: coreHTTP}, coreToken: token, coreHTTP: coreHTTP}
 	s.client, s.transport = newClient(s.config)
 	s.hooks = newWebhookCache(s)
@@ -257,9 +255,6 @@ func (s *server) applyConfig(raw []byte) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.cfg == nil || s.cfg.PerMinute != c.PerMinute {
-		s.budgets = map[string]*budget{}
-	}
 	s.cfg = c
 	s.mu.Unlock()
 	s.hooks.Forget()
@@ -272,28 +267,6 @@ func (s *server) config() *config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cfg
-}
-
-// take spends one send of the destination's budget: PerMinute a minute,
-// in bursts of as many. When there is none left it answers how long until
-// there is.
-func (s *server) take(c *config, dest string) (bool, time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	b := s.budgets[dest]
-	if b == nil {
-		b = &budget{tokens: float64(c.PerMinute), filled: now}
-		s.budgets[dest] = b
-	}
-	rate := float64(c.PerMinute) / 60
-	b.tokens = min(float64(c.PerMinute), b.tokens+now.Sub(b.filled).Seconds()*rate)
-	b.filled = now
-	if b.tokens < 1 {
-		return false, time.Duration((1 - b.tokens) / rate * float64(time.Second))
-	}
-	b.tokens--
-	return true, 0
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -488,7 +461,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "cannot let a webhook be tried again at once", "delivery", d.ID, "after", sent.Sending.String(), "err", err)
 		}
 	}()
-	if ok, wait := s.take(c, h.Name); !ok {
+	if wait := s.sends.Take(r.Context(), h.Name, 1, c.PerMinute); wait > 0 {
 		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d requests a minute to %s", c.PerMinute, h.Name))
@@ -507,7 +480,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	default:
 		notifychannel.SendingContext(r.Context(), start, notifychannel.Sent)
 	}
-	s.reportDelivery(h, res)
+	s.reportDelivery(r.Context(), h, res)
 	log := []any{"delivery", d.ID, "webhook", h.Ref, "attempt", d.Attempt}
 	switch {
 	case res.retryAfter > 0:
@@ -534,7 +507,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 
 // reportDelivery reports how h's last delivery went, as its Delivering
 // condition on the entity's page: False until one is sent again.
-func (s *server) reportDelivery(h *webhook, res result) {
+func (s *server) reportDelivery(ctx context.Context, h *webhook, res result) {
 	if res.reason == "" {
 		return
 	}
@@ -545,7 +518,7 @@ func (s *server) reportDelivery(h *webhook, res result) {
 	case res.retryAfter > 0:
 		c.Severity = catalog.SeverityWarning // tried again: it may yet go
 	}
-	s.status.Report(h.Ref, c)
+	observed.Report(ctx, s.db, s.status, h.Ref, c)
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {

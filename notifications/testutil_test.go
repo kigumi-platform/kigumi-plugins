@@ -305,11 +305,18 @@ func testDB(t testing.TB, dir string) *records.DB {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	return newRigOn(t, testDB(t, t.TempDir()))
+}
+
+// newRigOn is newRig with the plugin's store db, such as another replica's.
+func newRigOn(t *testing.T, db *records.DB) *rig {
+	t.Helper()
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	core := newFakeCore(t, pub)
-	s := newServer(defaultPluginName, testToken, testDB(t, t.TempDir()), core.srv.URL, "https://kigumi.example.com")
+	s := newServer(defaultPluginName, testToken, db, core.srv.URL, "https://kigumi.example.com")
 	g := &rig{t: t, s: s, core: core, key: key, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	s.now = func() time.Time { return g.now }
+	s.sends.SetNow(s.now)
 	s.started = g.now
 	return g
 }

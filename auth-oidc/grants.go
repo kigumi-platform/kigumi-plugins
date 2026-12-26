@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -32,6 +34,11 @@ const (
 	redeemFor = 45 * time.Second
 	claimFor  = time.Minute
 	claimPoll = 50 * time.Millisecond
+
+	// keyShared is SharedKey's condition, and keyCheckFor how long new
+	// config waits for the key to be compared.
+	keyShared   = "KeyShared"
+	keyCheckFor = 5 * time.Second
 )
 
 // grant is what the plugin keeps of a user's latest sign-in to tell core
@@ -54,6 +61,7 @@ type grant struct {
 // sealKey seals refresh tokens.
 type sealKey struct {
 	id   string // names the key in the database: a hash of it, never the key
+	file []byte // what it was made of, to compare with other replicas'
 	aead cipher.AEAD
 }
 
@@ -68,7 +76,7 @@ func newSealKey(b []byte) sealKey {
 	if err != nil {
 		panic(err)
 	}
-	return sealKey{id: hex.EncodeToString(id[:4]), aead: aead}
+	return sealKey{id: hex.EncodeToString(id[:4]), file: b, aead: aead}
 }
 
 // loadSealKeys answers the current key, then the previous ones: keyFile, or
@@ -102,20 +110,72 @@ type grantStore struct {
 	db  *records.DB
 	now func() time.Time
 
+	// shared says whether the running replicas know each other's keys.
+	shared *shortlived.SharedKey
+
 	mu   sync.RWMutex
 	keys []sealKey // the first seals; none without lookup
 }
 
+// setKeys has the store use keys once they were compared with the other
+// replicas'. Whoever wants a key waits for that.
 func (st *grantStore) setKeys(keys []sealKey) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	had := len(st.keys) > 0
 	st.keys = keys
+	ctx, cancel := context.WithTimeout(context.Background(), keyCheckFor)
+	defer cancel()
+	if len(keys) == 0 {
+		if had {
+			_ = st.shared.Unset(ctx) // else the others forget it in a while
+		}
+		return
+	}
+	var previous [][]byte
+	for _, k := range keys[1:] {
+		previous = append(previous, k.file)
+	}
+	// The plugin's health says how it went, and it is tried again.
+	_ = st.shared.Set(ctx, keys[0].file, previous...)
 }
 
-func (st *grantStore) sealKeys() []sealKey {
+// sealKeys answers the keys, or an error while this replica may not use
+// them: a grant it can't open could be one that only another replica can.
+func (st *grantStore) sealKeys() ([]sealKey, error) {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	return st.keys
+	if len(st.keys) == 0 {
+		return nil, errors.New("no key to encrypt refresh tokens with")
+	}
+	return st.keys, st.shared.Err()
+}
+
+// keyErr is why this replica can't keep refresh tokens now, with lookup. It
+// then signs nobody in: their session and API tokens would not follow the
+// provider.
+func (s *server) keyErr(cfg *config) error {
+	if !cfg.Lookup {
+		return nil
+	}
+	return s.grants.shared.Err()
+}
+
+// setKeyCondition reports whether this replica's key goes with the others'.
+// The whole plugin is not ready without, not lookups alone, so that
+// sign-ins and session checks go to a replica that can follow the provider.
+func (s *server) setKeyCondition(cfg *config) {
+	if cfg == nil || !cfg.Lookup {
+		s.health.Remove(keyShared)
+		s.health.ReadyWhen(health.Configured, records.StoreReady)
+		return
+	}
+	s.health.ReadyWhen(health.Configured, records.StoreReady, keyShared)
+	if cfg.KeyFile == "" && errors.Is(s.grants.shared.Err(), shortlived.ErrOtherKey) {
+		s.health.Set(keyShared, false, "OtherKey", "This copy made its own key for refresh tokens, and other running copies have another one. Set keyFile, and give every copy the same file.")
+		return
+	}
+	s.grants.shared.SetCondition(&s.health)
 }
 
 // aad binds a sealed token to its user, so one cannot be moved to another.
@@ -125,16 +185,15 @@ func aad(user string) []byte { return []byte("kigumi auth-oidc grant\x00" + user
 // them. With claim it does so only while that claim on the grant holds, and
 // ends it: a grant of a sign-in made in between stays.
 func (st *grantStore) put(ctx context.Context, user, subject, refreshToken string, who identity, claim string) error {
-	keys := st.sealKeys()
-	if len(keys) == 0 {
-		return errors.New("no key to encrypt refresh tokens with")
+	keys, err := st.sealKeys()
+	if err != nil {
+		return err
 	}
 	nonce := make([]byte, keys[0].aead.NonceSize())
 	rand.Read(nonce) // never fails; see crypto/rand
 	sealed := keys[0].aead.Seal(nonce, nonce, []byte(refreshToken), aad(user))
 	rec := toJSON(grant{Name: who.Name, Email: who.Email, Timezone: who.Timezone, Groups: who.Groups, IdPGroups: who.IdPGroups})
 	now := records.Nanos(st.now())
-	var err error
 	if claim == "" {
 		_, err = st.db.Exec(ctx, `INSERT INTO grants (person, subject, key_id, sealed, record, updated, claim, claimed) VALUES (?, ?, ?, ?, ?, ?, '', 0)
 			ON CONFLICT (person) DO UPDATE SET subject = excluded.subject, key_id = excluded.key_id, sealed = excluded.sealed, record = excluded.record, updated = excluded.updated, claim = '', claimed = 0`,
@@ -148,6 +207,10 @@ func (st *grantStore) put(ctx context.Context, user, subject, refreshToken strin
 
 // get answers user's grant and its refresh token.
 func (st *grantStore) get(ctx context.Context, user string) (g grant, refreshToken string, ok bool, err error) {
+	keys, err := st.sealKeys()
+	if err != nil {
+		return grant{}, "", false, err
+	}
 	var keyID, rec string
 	var sealed []byte
 	var updated int64
@@ -162,7 +225,7 @@ func (st *grantStore) get(ctx context.Context, user string) (g grant, refreshTok
 		return grant{}, "", false, err
 	}
 	g.Updated = records.Time(updated)
-	for _, k := range st.sealKeys() {
+	for _, k := range keys {
 		n := k.aead.NonceSize()
 		if k.id != keyID || len(sealed) < n {
 			continue
@@ -177,13 +240,21 @@ func (st *grantStore) get(ctx context.Context, user string) (g grant, refreshTok
 
 // claim takes user's grant for this caller to redeem, waiting while another
 // has it, here or in another replica: the provider may rotate a refresh
-// token, and take one that is spent twice for a stolen one. "" is no grant.
+// token, and take one that is spent twice for a stolen one. The database's
+// clock ends a claim, so replicas' own need not agree. "" is no grant.
 func (st *grantStore) claim(ctx context.Context, user string) (string, error) {
 	mine := randomToken(16)
 	for {
-		now := st.now()
-		n, err := st.db.Exec(ctx, `UPDATE grants SET claim = ?, claimed = ? WHERE person = ? AND (claim = '' OR claimed <= ?)`,
-			mine, records.Nanos(now.Add(claimFor)), user, records.Nanos(now))
+		var n int64
+		err := st.db.Tx(ctx, func(tx *records.Tx) error {
+			now, err := tx.Now()
+			if err != nil {
+				return err
+			}
+			n, err = tx.Exec(`UPDATE grants SET claim = ?, claimed = ? WHERE person = ? AND (claim = '' OR claimed <= ?)`,
+				mine, records.Nanos(now.Add(claimFor)), user, records.Nanos(now))
+			return err
+		})
 		if err != nil {
 			return "", err
 		}
@@ -218,8 +289,12 @@ func (st *grantStore) remove(ctx context.Context, user, claim string) (bool, err
 
 // unreadable counts the grants under a key that is not configured.
 func (st *grantStore) unreadable(ctx context.Context) (n int, err error) {
+	keys, err := st.sealKeys()
+	if err != nil {
+		return 0, err
+	}
 	q, args := `SELECT count(*) FROM grants WHERE 1 = 1`, []any{}
-	for _, k := range st.sealKeys() {
+	for _, k := range keys {
 		q, args = q+` AND key_id <> ?`, append(args, k.id)
 	}
 	return n, st.db.Row(ctx, q, args, &n)
@@ -272,7 +347,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	case gone:
 		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 	case refreshFailed:
-		if errors.Is(err, records.ErrUnavailable) {
+		if errors.Is(err, records.ErrUnavailable) || errors.Is(err, shortlived.ErrOtherKey) {
 			writeStoreError(w, r, err)
 			return
 		}

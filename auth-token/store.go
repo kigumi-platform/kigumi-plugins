@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -28,7 +29,6 @@ const (
 
 var (
 	errTooMany  = errors.New("too many tokens")
-	errNoKey    = errors.New("no token key")
 	errNotFound = errors.New("no such token")
 	errEnded    = errors.New("the token has ended")
 )
@@ -158,13 +158,14 @@ func (r *record) idleAt(maxIdle time.Duration) time.Time {
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = records.MustLoad(migrationFiles, "migrations")
+var migrations = records.Join(records.MustLoad(migrationFiles, "migrations"), shortlived.Migrations)
 
 // store keeps the tokens, for every replica. Creating and ending one is
 // written before it is answered; last use is kept here and written by flush.
 type store struct {
-	db  *records.DB
-	now func() time.Time
+	db     *records.DB
+	now    func() time.Time
+	shared *shortlived.SharedKey // whether the other replicas have keys too
 
 	mu   sync.Mutex
 	keys []hmacKey // the current key, then previous ones
@@ -188,21 +189,35 @@ type lastUse struct {
 }
 
 func newStore(db *records.DB) *store {
-	return &store{db: db, now: time.Now, uses: map[string]lastUse{}, history: defaultHistoryDays * day, fedHistory: defaultFederationHistory * day}
+	return &store{db: db, now: time.Now, shared: shortlived.NewSharedKey(db, "token"), uses: map[string]lastUse{}, history: defaultHistoryDays * day, fedHistory: defaultFederationHistory * day}
 }
 
 // setKeys makes keys[0] the key new tokens are hashed with, and the rest
-// keys that tokens made before a rotation may still be under.
-func (s *store) setKeys(keys []hmacKey) {
+// keys that tokens may be under too: those before a rotation, or the one a
+// rotation brings. They are compared with the other replicas' first, so
+// none is used that those do not have; until they agree, hmacKeys fails.
+func (s *store) setKeys(ctx context.Context, keys []hmacKey) {
+	var accepted [][]byte
+	for _, k := range keys[1:] {
+		accepted = append(accepted, k.key)
+	}
+	if err := s.shared.Set(ctx, keys[0].key, accepted...); err != nil && !errors.Is(err, shortlived.ErrOtherKey) { // which Set logs
+		slog.WarnContext(ctx, "cannot compare the token key with other replicas' yet; trying again", "err", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.keys = keys
 }
 
-func (s *store) hmacKeys() []hmacKey {
+// hmacKeys answers the keys, or why nothing may be told by them: a token
+// this replica does not find may be one another replica made.
+func (s *store) hmacKeys() ([]hmacKey, error) {
+	if err := s.shared.Err(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.keys
+	return s.keys, nil
 }
 
 // setLimits sets how long a token may go unused and how long one is kept
@@ -337,35 +352,42 @@ func put(tx *records.Tx, r *record) error {
 	return err
 }
 
-// lookup answers the token tok, ended or not, and which key it is under;
-// errNotFound when there is none.
-func (s *store) lookup(ctx context.Context, tok string) (*record, int, error) {
-	for i, k := range s.hmacKeys() {
-		var r *record
-		err := s.db.Each(ctx, `SELECT `+recordColumns+` FROM tokens WHERE hash = ? AND key_id = ?`, []any{k.sum(tok), k.id}, func(scan func(...any) error) (err error) {
-			r, err = s.scanRecord(scan)
-			return err
-		})
-		if err != nil || r != nil {
-			return r, i, err
-		}
+// lookup answers the token tok, ended or not, and the keys it was looked up
+// by, the current one first; errNotFound when there is none. One query asks
+// for all keys, so a token that another request moves to the current key
+// meanwhile is not missed.
+func (s *store) lookup(ctx context.Context, tok string) (*record, []hmacKey, error) {
+	keys, err := s.hmacKeys()
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil, 0, errNotFound
+	var sums []any
+	for _, k := range keys {
+		sums = append(sums, k.sum(tok))
+	}
+	var r *record
+	err = s.db.Each(ctx, `SELECT `+recordColumns+` FROM tokens WHERE hash IN (?`+strings.Repeat(`, ?`, len(sums)-1)+`)`, sums, func(scan func(...any) error) (err error) {
+		r, err = s.scanRecord(scan)
+		return err
+	})
+	if err == nil && r == nil {
+		err = errNotFound
+	}
+	return r, keys, err
 }
 
 // use answers the token tok when it is one in force, and notes its use,
-// from where when known; else errNotFound or errEnded. A token under a
-// previous key is hashed again under the current one.
+// from where when known; else errNotFound or errEnded. A token under
+// another key is hashed again under the current one.
 func (s *store) use(ctx context.Context, tok string, from client) (record, error) {
-	r, key, err := s.lookup(ctx, tok)
+	r, keys, err := s.lookup(ctx, tok)
 	if err != nil {
 		return record{}, err
 	}
 	if _, ended := s.ended(r); ended {
 		return record{}, errEnded
 	}
-	if key > 0 {
-		cur := s.hmacKeys()[0]
+	if cur := keys[0]; r.Key != cur.id {
 		if _, err := s.db.Exec(ctx, `UPDATE tokens SET hash = ?, key_id = ? WHERE id = ? AND key_id = ?`, cur.sum(tok), cur.id, r.ID, r.Key); err != nil {
 			slog.WarnContext(ctx, "cannot move a token to the current key; its next use tries again", "token", r.ID, "err", err)
 		}
@@ -447,9 +469,9 @@ func (s *store) find(ctx context.Context, tok string) (record, error) {
 // that replace selects (nil for none) end as replaced, by the owner, in the
 // same write, and do not count; create answers them as they were.
 func (s *store) create(ctx context.Context, r *record, tok string, max int, replace func(*record) bool) ([]record, error) {
-	keys := s.hmacKeys()
-	if len(keys) == 0 {
-		return nil, errNoKey
+	keys, err := s.hmacKeys()
+	if err != nil {
+		return nil, err
 	}
 	r.Hash, r.Key = keys[0].sum(tok), keys[0].id
 	b, err := json.Marshal(r)
@@ -702,7 +724,10 @@ func (s *store) sweep(ctx context.Context) ([]record, error) {
 // cannot be used.
 func (s *store) lost(ctx context.Context) (n int, err error) {
 	q, args := `SELECT count(*) FROM tokens WHERE ended = 0 AND expires > ?`, []any{records.Nanos(s.now())}
-	for _, k := range s.hmacKeys() {
+	s.mu.Lock()
+	keys := s.keys
+	s.mu.Unlock()
+	for _, k := range keys {
 		q, args = q+` AND key_id <> ?`, append(args, k.id)
 	}
 	return n, s.db.Row(ctx, q, args, &n)

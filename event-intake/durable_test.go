@@ -3,10 +3,17 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 func (g *rig) eventOf(who, id, entity string, content map[string]any) (int, []result) {
@@ -119,19 +126,98 @@ func TestDuplicateAtOnce(t *testing.T) {
 	}
 }
 
-// A batch larger than a minute's events still goes, and is paid back.
-func TestRateLimitBatch(t *testing.T) {
-	now := time.Now()
-	l := &limiter{now: func() time.Time { return now }, buckets: map[string]*bucket{}}
-	if ok, _ := l.take("a", 50, 10); !ok {
-		t.Fatal("a batch over eventsPerMinute never goes")
+// Replicas count a sender's events together. A batch larger than a minute's
+// events still goes, and is paid back at each of them.
+func TestReplicasRateLimit(t *testing.T) {
+	gs := replicas(t)
+	for _, g := range gs {
+		g.configure(`{"rateLimit":{"eventsPerMinute":2}}`)
 	}
-	if ok, wait := l.take("a", 1, 10); ok || wait < 4*time.Minute || wait > 5*time.Minute {
-		t.Errorf("after it: %v, wait %s", ok, wait)
+	n := 0
+	send := func(g *rig, who string, events int) *httptest.ResponseRecorder {
+		var evs []string
+		for range events {
+			n++
+			evs = append(evs, g.cdevent("taskrun.finished.0.2.0", fmt.Sprint("r", n), map[string]any{}, map[string]any{"kigumiEntity": receipts}))
+		}
+		return g.send(who, "application/json", `{"events":[`+strings.Join(evs, ",")+`]}`)
 	}
-	now = now.Add(5 * time.Minute)
-	if ok, _ := l.take("a", 1, 10); !ok {
-		t.Error("never paid back")
+	for i, want := range []int{200, 200, 429, 429} {
+		if rec := send(gs[i%2], "ci-dev", 1); rec.Code != want || want == 429 && rec.Header().Get("Retry-After") != "31" {
+			t.Errorf("%d: %d %q", i, rec.Code, rec.Header().Get("Retry-After"))
+		}
+	}
+	if rec := send(gs[0], "ci-ops", 6); rec.Code != http.StatusOK {
+		t.Errorf("a batch over eventsPerMinute never goes: %d", rec.Code)
+	}
+	if rec := send(gs[1], "ci-ops", 1); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "151" {
+		t.Errorf("not paid back: %d %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	for _, g := range gs {
+		g.now = g.now.Add(150 * time.Second)
+	}
+	if rec := send(gs[1], "ci-ops", 1); rec.Code != http.StatusOK {
+		t.Errorf("paid back: %d", rec.Code)
+	}
+}
+
+// replicas are two rigs on one PostgreSQL schema.
+func replicas(t *testing.T) []*rig {
+	t.Helper()
+	url := storetest.Schema(t)
+	gs := []*rig{newRig(t), newRig(t)}
+	for _, g := range gs {
+		g.url = url
+		g.start(`{}`)
+	}
+	return gs
+}
+
+// A replica that took no request, or one before another did, reports how
+// the last one went all the same.
+func TestReplicasStatus(t *testing.T) {
+	gs := replicas(t)
+	kept := func(g *rig) string {
+		t.Helper()
+		var mu sync.Mutex
+		got := ""
+		core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			got = string(b)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer core.Close()
+		g.s.status = catalog.NewStatusReporter(core.URL, testToken)
+		go g.s.status.Run(t.Context())
+		if err := observed.Read(t.Context(), g.s.db, g.s.status); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			mu.Lock()
+			v := got
+			mu.Unlock()
+			if v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	for _, g := range gs {
+		g.s.status = catalog.NewStatusReporter("http://127.0.0.1:1", testToken)
+	}
+	gs[0].s.reportReceiving(t.Context(), ghRef, request{Result: statusAccepted})
+	gs[1].s.reportReceiving(t.Context(), ghRef, request{Result: statusUnmatched})
+	for i, g := range gs {
+		if v := kept(g); !strings.Contains(v, `"Unmatched"`) {
+			t.Errorf("replica %d reports %s", i, v)
+		}
+	}
+	gs[0].s.reportHooks(t.Context(), nil)
+	var n int
+	if err := gs[1].s.db.Row(t.Context(), `SELECT count(*) FROM observed`, nil, &n); err != nil || n != 0 {
+		t.Errorf("%d kept of a removed one: %v", n, err)
 	}
 }
 

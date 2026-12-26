@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
@@ -102,8 +103,10 @@ func TestGrants(t *testing.T) {
 		now := time.Unix(1_700_000_000, 0)
 		clock := func() time.Time { return now }
 		old, cur := newSealKey([]byte(strings.Repeat("a", 32))), newSealKey([]byte(strings.Repeat("b", 32)))
-		one := &grantStore{db: db, now: clock, keys: []sealKey{old}}
-		two := &grantStore{db: db, now: clock, keys: []sealKey{cur, old}}
+		one := &grantStore{db: db, now: clock, shared: shortlived.NewSharedKey(db, "one")}
+		two := &grantStore{db: db, now: clock, shared: shortlived.NewSharedKey(db, "two")}
+		one.setKeys([]sealKey{old})
+		two.setKeys([]sealKey{cur, old})
 		put := func(st *grantStore, rt, claim string) {
 			t.Helper()
 			if err := st.put(ctx, "carol", "1", rt, identity{Name: "Carol", Groups: []string{"dev"}}, claim); err != nil {
@@ -206,27 +209,40 @@ func TestGrantsReadable(t *testing.T) {
 func TestStoreDown(t *testing.T) {
 	env := newTestEnv(t, map[string]any{"lookup": true})
 	h := env.handle(nil)
-	code, state := env.idp.authorize(env.startLogin("L9"), nil, nil)
-	env.s.db.Close()
 	db, err := records.Open(t.Context(), records.Options{URL: "postgres://127.0.0.1:1/none", Migrations: migrations})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	env.s.db, env.s.signins.db, env.s.grants.db, env.s.subjects.db = db, db, db, db
-	body := `{"sub":"user:default/carol","externalId":"` + h + `"}`
-	for _, p := range []string{"session", "logout", "user"} {
-		rec := env.doBody("POST", "/_kigumi/cap/auth.v1/"+p, body, nil)
-		if rec.Code != 503 || !strings.Contains(rec.Body.String(), "store_unavailable") {
-			t.Errorf("%s: %d %s", p, rec.Code, rec.Body)
+	for _, lookup := range []bool{true, false} {
+		code, state := env.idp.authorize(env.startLogin("L9"), nil, nil)
+		down := env.copyOn(db, map[string]any{"lookup": lookup})
+		body := `{"sub":"user:default/carol","externalId":"` + h + `"}`
+		for _, p := range []string{"session", "logout", "user"} {
+			if p == "user" && !lookup {
+				continue
+			}
+			rec := down.doBody("POST", "/_kigumi/cap/auth.v1/"+p, body, nil)
+			if rec.Code != 503 || !strings.Contains(rec.Body.String(), "store_unavailable") {
+				t.Errorf("%s: %d %s", p, rec.Code, rec.Body)
+			}
 		}
-	}
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+state, nil), 503, "unavailable")
-	// The provider can send a logout again once the database is back.
-	tok := env.logoutToken(map[string]any{"sid": "x"}, nil)
-	for range 2 {
-		if rec := env.backchannel(tok); rec.Code != 503 {
-			t.Errorf("back-channel logout: %d %s", rec.Code, rec.Body)
+		failed(t, down.do("GET", "/oidc/login?login=L9", nil), 503, "Sign-in is unavailable")
+		callback := "/oidc/callback?code=" + code + "&state=" + state
+		failed(t, down.do("GET", callback, nil), 503, "Sign-in is unavailable")
+		if text := down.do("GET", "/_kigumi/metrics", nil).Body.String(); !strings.Contains(text, `auth_oidc_callbacks_total{result="store_unavailable"} 1`) {
+			t.Error("not counted as store_unavailable")
+		}
+		// The provider can send a logout again once the database is back.
+		tok := env.logoutToken(map[string]any{"sid": "x"}, nil)
+		for range 2 {
+			if rec := down.backchannel(tok); rec.Code != 503 {
+				t.Errorf("back-channel logout: %d %s", rec.Code, rec.Body)
+			}
+		}
+		// And the sign-in can be finished then.
+		if rec := env.do("GET", callback, nil); rec.Code != 303 {
+			t.Errorf("once it is back: %d %s", rec.Code, rec.Body)
 		}
 	}
 }

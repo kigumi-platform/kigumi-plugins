@@ -6,11 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -18,7 +18,7 @@ const (
 	// flowTTL is how long a started sign-in may take at the provider.
 	flowTTL = 10 * time.Minute
 	// maxFlows caps sign-ins in progress, so unauthenticated visitors
-	// starting logins cannot grow memory without bound.
+	// starting logins cannot grow the database without bound.
 	maxFlows = 10000
 	// maxSeenLogouts caps the logout token ids remembered against replay.
 	maxSeenLogouts = 10000
@@ -154,105 +154,94 @@ func (st *signinStore) expire(ctx context.Context) error {
 }
 
 // seenLogouts remembers the jti of each logout token until it would be
-// refused anyway, so a captured one cannot be replayed.
-type seenLogouts struct {
-	now func() time.Time
+// refused anyway, so a captured one cannot be replayed at any replica.
+type seenLogouts struct{ kept *shortlived.Values }
 
-	mu sync.Mutex
-	m  map[string]time.Time // jti -> until
+// What is kept of a logout token: that a replica works on it, or that what
+// it asks for was done.
+const (
+	logoutStarted = "started"
+	logoutDone    = "done"
+)
+
+// logoutFor is how long a replica has for a logout token. If it stops, or
+// the database goes away, the provider can send the token again after that.
+// It is longer than a call to the store takes.
+const logoutFor = time.Minute
+
+var (
+	errLogoutUsed    = errors.New("replayed jti")
+	errLogoutStarted = errors.New("the logout token is being worked on")
+)
+
+// start has this caller alone do what the token of jti asks for, to end with
+// done or forget.
+func (sl *seenLogouts) start(ctx context.Context, jti string) error {
+	return sl.kept.Update(ctx, jti, func(_ time.Time, old string, had bool) (string, time.Duration, error) {
+		switch {
+		case !had:
+			return logoutStarted, logoutFor, nil
+		case old == logoutStarted:
+			return "", 0, errLogoutStarted
+		default:
+			return "", 0, errLogoutUsed
+		}
+	})
 }
 
-// first reports whether jti is new, remembering it until until. When full
-// it forgets those past their time first, then refuses.
-func (sl *seenLogouts) first(jti string, until time.Time) bool {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	now := sl.now()
-	if t, ok := sl.m[jti]; ok && now.Before(t) {
-		return false
-	}
-	if len(sl.m) >= maxSeenLogouts {
-		for k, t := range sl.m {
-			if !now.Before(t) {
-				delete(sl.m, k)
-			}
-		}
-		if len(sl.m) >= maxSeenLogouts {
-			return false
-		}
-	}
-	sl.m[jti] = until
-	return true
+// done refuses the token of jti from now on, for keep.
+func (sl *seenLogouts) done(ctx context.Context, jti string, keep time.Duration) error {
+	return sl.kept.Put(context.WithoutCancel(ctx), jti, logoutDone, keep)
 }
 
 // forget lets the token of jti be used again: what it asks for could not be
 // done, and the provider may send it once more.
-func (sl *seenLogouts) forget(jti string) {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	delete(sl.m, jti)
+func (sl *seenLogouts) forget(ctx context.Context, jti string) {
+	if err := sl.kept.Delete(context.WithoutCancel(ctx), jti); err != nil {
+		slog.WarnContext(ctx, "cannot let a logout token be sent again; it can be in a minute", "err", err)
+	}
 }
 
 // flow is a sign-in in progress, between the redirect to the provider and
-// its callback. Kept in memory only: a restart in between means starting
-// again. Core's login cookie binds it to the browser: the ticket it ends
-// with only redeems there.
+// its callback, which can reach another replica. Core's login cookie binds
+// it to the browser: the ticket it ends with only redeems there.
+//
+// It is kept as it is, Verifier and Nonce included. They sign nobody in by
+// themselves: whoever reads the database also needs the authorization code,
+// which only the user's browser gets. The state is kept as a hash.
 type flow struct {
-	login       string // core's login id, which ties the sign-in to the browser that started it
-	verifier    string // PKCE code_verifier
-	nonce       string
-	redirectURI string
-	created     time.Time
-	// reauth is a sign-in core started to have the user prove again who
+	Login       string    `json:"login"`    // core's login id, which ties the sign-in to the browser that started it
+	Verifier    string    `json:"verifier"` // PKCE code_verifier
+	Nonce       string    `json:"nonce"`
+	RedirectURI string    `json:"redirectURI"`
+	Created     time.Time `json:"created"`
+	// Reauth is a sign-in core started to have the user prove again who
 	// they are: the provider is asked to (prompt=login, max_age=0).
-	reauth bool
+	Reauth bool `json:"reauth,omitempty"`
 }
 
-type flowStore struct {
-	now func() time.Time
+// flowStore keeps the sign-ins in progress, by state, for every replica.
+type flowStore struct{ kept *shortlived.Values }
 
-	mu sync.Mutex
-	m  map[string]flow // by state
-}
-
-func newFlowStore(now func() time.Time) *flowStore {
-	return &flowStore{now: now, m: map[string]flow{}}
-}
-
-// put stores f under a new state value and returns it. When full it drops
-// expired flows first, then refuses.
-func (fs *flowStore) put(f flow) (string, error) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	now := fs.now()
-	if len(fs.m) >= maxFlows {
-		for k, v := range fs.m {
-			if now.Sub(v.created) >= flowTTL {
-				delete(fs.m, k)
-			}
-		}
-		if len(fs.m) >= maxFlows {
-			return "", fmt.Errorf("too many sign-ins in progress (%d)", maxFlows)
-		}
-	}
+// put stores f under a new state value and returns it; shortlived.ErrFull
+// is too many in progress.
+func (fs *flowStore) put(ctx context.Context, f flow) (string, error) {
 	state := randomToken(32)
-	f.created = now
-	fs.m[state] = f
-	return state, nil
+	return state, fs.kept.Put(ctx, state, toJSON(f), flowTTL)
 }
 
 // take removes and returns the flow for state if it has not expired. A state
 // is good for one callback only.
-func (fs *flowStore) take(state string) (flow, bool) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	f, ok := fs.m[state]
-	if !ok {
-		return flow{}, false
+func (fs *flowStore) take(ctx context.Context, state string) (f flow, ok bool, err error) {
+	if state == "" {
+		return flow{}, false, nil
 	}
-	delete(fs.m, state)
-	if fs.now().Sub(f.created) >= flowTTL {
-		return flow{}, false
+	rec, ok, err := fs.kept.Take(ctx, state)
+	if err != nil || !ok {
+		return flow{}, false, err
 	}
-	return f, true
+	if err := json.Unmarshal([]byte(rec), &f); err != nil {
+		return flow{}, false, err
+	}
+	return f, true, nil
 }

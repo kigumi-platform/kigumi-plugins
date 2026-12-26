@@ -12,6 +12,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
@@ -83,7 +84,7 @@ func (s *server) send(ctx context.Context, q *queues, ref string, kick <-chan st
 		attempts++
 		o := s.sendItem(ctx, ref, it)
 		if o.reason != "" {
-			s.reportSending(ref, o)
+			s.reportSending(ctx, ref, o)
 		}
 		if o.done == "" {
 			wait := max(o.wait, min(retryMin<<min(attempts-1, 10), retryMax))
@@ -177,7 +178,7 @@ func (s *server) sendItem(ctx context.Context, ref string, it item) outcome {
 		}
 		body = s.cloudEvent(it.ID, ev.Type, ev.Source, ev.Subject, ev.Time, sub.Ref, data)
 	}
-	if ok, wait := s.take(c, h.Name); !ok {
+	if wait := s.sends.Take(ctx, h.Name, 1, c.PerMinute); wait > 0 {
 		return outcome{wait: wait}
 	}
 	if ctx.Err() != nil {
@@ -415,10 +416,7 @@ func (s *server) source(publisher string) string {
 
 // reportSending reports how a subscription's events go, as its Delivering
 // condition: False until one is sent again.
-func (s *server) reportSending(ref string, o outcome) {
-	if s.status == nil {
-		return
-	}
+func (s *server) reportSending(ctx context.Context, ref string, o outcome) {
 	c := catalog.Condition{Type: "Delivering", Status: "False", Reason: o.reason, Message: clip(o.note, 500)}
 	switch {
 	case o.done == resultDelivered:
@@ -426,5 +424,5 @@ func (s *server) reportSending(ref string, o outcome) {
 	case o.done == "":
 		c.Severity = catalog.SeverityWarning // tried again: it may yet go
 	}
-	s.status.Report(ref, c)
+	observed.Report(ctx, s.db, s.status, ref, c)
 }

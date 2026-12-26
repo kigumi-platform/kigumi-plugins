@@ -376,7 +376,7 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 			}
 			rec.Exchange = x
 			s.received.add(h.Ref, h.Owner, rec)
-			s.reportReceiving(h.Ref, rec)
+			s.reportReceiving(r.Context(), h.Ref, rec)
 		}()
 	}
 	refuse := func(ref, reason string) {

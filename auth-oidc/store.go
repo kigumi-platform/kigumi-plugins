@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = records.MustLoad(migrationFiles, "migrations")
+var migrations = records.Join(records.MustLoad(migrationFiles, "migrations"), shortlived.Migrations)
 
 // grantsReadable is the condition of refresh tokens under a key this copy
 // of the plugin does not have.
@@ -41,7 +42,8 @@ func (s *server) tend(ctx context.Context) {
 }
 
 // checkGrants says in the plugin's health when it keeps refresh tokens it
-// can't open, as when replicas have different keys.
+// can't open, as when a key was lost. Until the replicas' keys were compared
+// nothing can be said of them.
 func (s *server) checkGrants(ctx context.Context) {
 	cfg, _ := s.current()
 	if cfg == nil || !cfg.Lookup {
@@ -50,6 +52,8 @@ func (s *server) checkGrants(ctx context.Context) {
 	}
 	n, err := s.grants.unreadable(ctx)
 	switch {
+	case s.keyErr(cfg) != nil: // KeyShared says so
+		s.health.Remove(grantsReadable)
 	case err != nil: // StoreReady says so
 	case n == 0:
 		s.health.Set(grantsReadable, true, "KeysPresent", "")

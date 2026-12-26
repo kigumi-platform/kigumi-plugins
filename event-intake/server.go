@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -31,6 +32,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -45,6 +47,7 @@ const (
 	defaultEventsPerMinute = 600
 	maxConfigBytes         = 1 << 20
 	defaultMaxKeptBytes    = 256 << 20
+	maxSenders             = 10000 // senders with a rate limit kept at once
 )
 
 // auditSend is cdevents.v1's audit type for events sent.
@@ -128,7 +131,7 @@ type server struct {
 	log    *eventlog.Log
 	db     *store.DB
 	wake   chan struct{}
-	limits *limiter
+	limits *shortlived.Rates // events a minute for each sender, over all replicas
 
 	// Incoming webhooks: the catalog's, the refusals counted for audit,
 	// and assume, which acts as a hook's account; replaceable for tests.
@@ -159,7 +162,7 @@ type server struct {
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), eventlog.Migrations)
+var migrations = store.Join(store.MustLoad(migrationFiles, "migrations"), eventlog.Migrations, shortlived.Migrations, observed.Migrations)
 
 func newServer(token, core string, db *store.DB) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, db: db, wake: make(chan struct{}, 1)}
@@ -170,7 +173,7 @@ func newServer(token, core string, db *store.DB) *server {
 	s.audit = audit.New(core, token)
 	v := identity.NewVerifier(core, defaultPluginName, hc)
 	s.verify = v.Verify
-	s.limits = &limiter{now: func() time.Time { return s.now() }, buckets: map[string]*bucket{}}
+	s.limits = shortlived.NewRates(db, "events", maxSenders)
 	s.hooks = newHookCache(s)
 	s.refused = &refusals{counts: map[refusalKey]*refusal{}}
 	s.received = newReceived(db)
@@ -328,7 +331,9 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 // A batch is answered 200 with each event's status; one event, with its
 // status as the answer's too.
 func (s *server) answer(w http.ResponseWriter, r *http.Request, c *config, from sender, items []item, batch bool) {
-	if ok, wait := s.limits.take(from.sub, len(items), c.EventsPerMinute); !ok {
+	// More than a minute's worth goes when the sender sent nothing lately, and
+	// is paid back before the next: waiting would never make room for it.
+	if wait := s.limits.Take(r.Context(), from.sub, len(items), c.EventsPerMinute); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("more than %d events a minute from %s; try again later", c.EventsPerMinute, from.sub))
 		return
@@ -576,53 +581,6 @@ func (s *server) publish(ctx context.Context) {
 		Published: func(e eventlog.Event) { s.m.published.WithLabelValues(e.Type).Inc() },
 		Skipped:   func(e eventlog.Event) { s.m.skipped.WithLabelValues(e.Type).Inc() },
 	})
-}
-
-// ---- rate limits ----
-
-// limiter allows each sender eventsPerMinute, as a token bucket that
-// fills in a minute.
-type limiter struct {
-	now func() time.Time
-
-	mu      sync.Mutex
-	buckets map[string]*bucket
-}
-
-type bucket struct {
-	tokens float64
-	at     time.Time
-}
-
-const maxBuckets = 10000
-
-// take takes n events' worth for who, or answers how long until there is.
-// More than a minute's worth goes when the bucket is full, and is paid back
-// before the next: waiting would never make room for it.
-func (l *limiter) take(who string, n, perMinute int) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	b := l.buckets[who]
-	if b == nil {
-		if len(l.buckets) >= maxBuckets {
-			for k, v := range l.buckets {
-				if now.Sub(v.at) > time.Minute {
-					delete(l.buckets, k)
-				}
-			}
-		}
-		b = &bucket{tokens: float64(perMinute), at: now}
-		l.buckets[who] = b
-	}
-	rate := float64(perMinute) / 60
-	b.tokens = min(float64(perMinute), b.tokens+now.Sub(b.at).Seconds()*rate)
-	b.at = now
-	if want := float64(min(n, perMinute)); b.tokens < want {
-		return false, time.Duration((want - b.tokens) / rate * float64(time.Second))
-	}
-	b.tokens -= float64(n)
-	return true, 0
 }
 
 // ---- manifest ----

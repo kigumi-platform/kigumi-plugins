@@ -28,6 +28,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	namedroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -47,6 +48,7 @@ const (
 	defaultAttempts       = 8
 	defaultMaxDeliveries  = 10000
 	defaultSilenceHistory = 7
+	maxSenders            = 1000 // plugins with a rate limit kept at once
 	maxDays               = 366
 
 	// expireEvery is how often notifications older than retentionDays are
@@ -99,7 +101,7 @@ type server struct {
 	started  time.Time // until catalogWait after it, sends wait for a complete catalog
 	mux      *http.ServeMux
 	topics   *topicCache
-	limiter  *limiter
+	sends    *shortlived.Rates // notifications a minute for each sending plugin, over all replicas
 
 	silences   *silences
 	healthW    *healthWatch
@@ -155,7 +157,7 @@ func newServer(name, token string, db *records.DB, core, baseURL string) *server
 	// Telling of others' health is for admins: it gates no traffic.
 	s.health.ReadyWhen(health.Configured)
 	s.healthW = newHealthWatch(s)
-	s.limiter = &limiter{buckets: map[string]*bucket{}}
+	s.sends = shortlived.NewRates(db, "sends", maxSenders)
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)

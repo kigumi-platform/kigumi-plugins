@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -148,6 +149,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 		s.status = catalog.NewStatusReporter(s.catalog.Core, token)
 		go s.status.Run(ctx)
 		go s.reconcileHooks(ctx, w)
+		go observed.Run(ctx, s.db, s.status)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

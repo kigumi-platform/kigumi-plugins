@@ -25,6 +25,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -74,17 +75,18 @@ type server struct {
 	sent       *sent.Log
 	now        func() time.Time
 
-	mu     sync.Mutex
-	cfg    *config // nil until configured
-	tokens float64 // the send budget, refilled PerMinute a minute
-	filled time.Time
+	sends *shortlived.Rates // the send budget, PerMinute a minute over all replicas
+
+	mu  sync.Mutex
+	cfg *config // nil until configured
 }
 
-// migrations are the schema of what the plugin keeps: what it sent.
-var migrations = store.Join(sent.Migrations)
+// migrations are the schema of what the plugin keeps: what it sent, and how
+// much lately.
+var migrations = store.Join(sent.Migrations, shortlived.Migrations)
 
 func newServer(token string, db *store.DB) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), db: db, sent: sent.New(db), now: time.Now}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), db: db, sent: sent.New(db), sends: shortlived.NewRates(db, "sends", 10), now: time.Now}
 	// A mail server away is for admins: core keeps the email and tries again.
 	s.health.ReadyWhen(health.Configured)
 	s.health.SetConfigured(false) // first in the list, as in every plugin
@@ -245,9 +247,6 @@ func (s *server) applyConfig(raw []byte) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.cfg == nil || s.cfg.PerMinute != c.PerMinute {
-		s.tokens, s.filled = float64(c.PerMinute), s.now()
-	}
 	s.cfg = c
 	s.mu.Unlock()
 	slog.Info("configured", "host", c.Host, "port", c.Port, "tls", c.TLS, "from", c.From.Address)
@@ -258,22 +257,6 @@ func (s *server) config() *config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cfg
-}
-
-// take spends one send of the budget: PerMinute a minute, in bursts of as
-// many. When there is none left it answers how long until there is.
-func (s *server) take(c *config) (bool, time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	rate := float64(c.PerMinute) / 60
-	s.tokens = min(float64(c.PerMinute), s.tokens+now.Sub(s.filled).Seconds()*rate)
-	s.filled = now
-	if s.tokens < 1 {
-		return false, time.Duration((1 - s.tokens) / rate * float64(time.Second))
-	}
-	s.tokens--
-	return true, 0
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -401,7 +384,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "cannot let an email be tried again at once", "delivery", d.ID, "after", sent.Sending.String(), "err", err)
 		}
 	}()
-	if ok, wait := s.take(c); !ok {
+	if wait := s.sends.Take(r.Context(), "all", 1, c.PerMinute); wait > 0 {
 		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d emails a minute", c.PerMinute))

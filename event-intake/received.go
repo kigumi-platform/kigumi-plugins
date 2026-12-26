@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -372,7 +373,7 @@ var receivingReasons = map[string]struct {
 
 // reportReceiving reports how ref's last request checked as the tool's
 // went, as its Receiving condition.
-func (s *server) reportReceiving(ref string, rec request) {
+func (s *server) reportReceiving(ctx context.Context, ref string, rec request) {
 	x, ok := receivingReasons[rec.Result]
 	if !ok {
 		return // unavailable or rate limited: the tool tries again
@@ -384,7 +385,7 @@ func (s *server) reportReceiving(ref string, rec request) {
 			c.Message += ": " + clip(rec.Message, 300)
 		}
 	}
-	s.status.Report(ref, c)
+	observed.Report(ctx, s.db, s.status, ref, c)
 }
 
 // reportHooks reports each incoming webhook's Ready condition: what the
@@ -421,6 +422,7 @@ func (s *server) reportHooks(ctx context.Context, all []*hookEntity) {
 	if err := s.received.only(ctx, owners); err != nil && !errors.Is(err, store.ErrUnavailable) {
 		slog.Warn("cannot remove removed incoming webhooks' records; trying again", "err", err)
 	}
+	observed.Only(ctx, s.db, hookKind, seen)
 	for _, ref := range gone {
 		s.status.Clear(ref)
 	}

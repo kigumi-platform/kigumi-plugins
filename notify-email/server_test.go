@@ -24,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel/sent"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const testToken = "test-token"
@@ -138,6 +139,7 @@ type rig struct {
 	t    *testing.T
 	s    *server
 	dir  string
+	url  string // PostgreSQL, when set
 	mail *smtpServer
 	now  time.Time
 }
@@ -167,8 +169,15 @@ func (g *rig) open() {
 	if g.s != nil {
 		g.s.db.Close()
 	}
-	s := newServer(testToken, testDB(g.t, g.dir))
+	var db *store.DB
+	if g.url != "" {
+		db = (&storetest.Env{Opts: store.Options{URL: g.url, Migrations: migrations}}).Open(g.t)
+	} else {
+		db = testDB(g.t, g.dir)
+	}
+	s := newServer(testToken, db)
 	s.now = func() time.Time { return g.now }
+	s.sends.SetNow(s.now)
 	g.s = s
 }
 
@@ -358,6 +367,32 @@ func TestRateLimit(t *testing.T) {
 	g.now = g.now.Add(30 * time.Second)
 	if rec := g.deliver("r9", "alice@example.com", ""); rec.Code != 202 {
 		t.Errorf("after 30s: %d", rec.Code)
+	}
+}
+
+// Replicas share the limit, and one delivery both get is sent once.
+func TestReplicas(t *testing.T) {
+	url := storetest.Schema(t)
+	mail := newSMTP(t)
+	var gs []*rig
+	for range 2 {
+		g := &rig{t: t, url: url, mail: mail, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+		g.open()
+		g.configure(fmt.Sprintf(`{"from":"kigumi@example.com","sendsPerMinute":2,"smtp":{"host":"127.0.0.1","port":%d,"tls":"none"}}`, mail.port()))
+		gs = append(gs, g)
+	}
+	var wg sync.WaitGroup
+	for _, g := range gs {
+		wg.Go(func() { g.deliver("same", "alice@example.com", "") })
+	}
+	wg.Wait()
+	if n := len(mail.messages()); n != 1 {
+		t.Errorf("sent %d times", n)
+	}
+	for i, want := range []int{202, 429, 429} {
+		if rec := gs[i%2].deliver(fmt.Sprint("r", i), "alice@example.com", ""); rec.Code != want {
+			t.Errorf("%d: %d %s", i, rec.Code, rec.Body)
+		}
 	}
 }
 

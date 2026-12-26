@@ -175,7 +175,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		slog.WarnContext(r.Context(), "routing with what the catalog and channels have said; they have not said everything", "plugin", sender, "topic", in.Topic)
 	}
 	cfg := s.config()
-	if wait, ok := s.limiter.take(sender, cfg.SendsPerMinute, s.now()); !ok {
+	if wait := s.sends.Take(r.Context(), sender, 1, cfg.SendsPerMinute); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "the plugin sends too many notifications; try again later")
 		return
@@ -450,36 +450,4 @@ func (c *topicCache) load(ctx context.Context, want string) (map[string]topic, e
 	}
 	c.fetched = now
 	return c.topics, nil
-}
-
-// limiter is a token bucket for each sending plugin: perMinute
-// notifications a minute, in bursts of as many.
-type limiter struct {
-	mu      sync.Mutex
-	buckets map[string]*bucket
-}
-
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
-
-// take spends one of plugin's tokens, or answers how long until one is
-// back.
-func (l *limiter) take(plugin string, perMinute int, now time.Time) (time.Duration, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	rate := float64(perMinute) / 60 // a second
-	b := l.buckets[plugin]
-	if b == nil {
-		b = &bucket{tokens: float64(perMinute), last: now}
-		l.buckets[plugin] = b
-	}
-	b.tokens = min(float64(perMinute), b.tokens+now.Sub(b.last).Seconds()*rate)
-	b.last = now
-	if b.tokens < 1 {
-		return time.Duration((1 - b.tokens) / rate * float64(time.Second)), false
-	}
-	b.tokens--
-	return 0, true
 }

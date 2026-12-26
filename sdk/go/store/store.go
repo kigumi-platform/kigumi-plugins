@@ -487,6 +487,27 @@ func (d *DB) once(ctx context.Context, do func(*Tx) error) error {
 	return tx.Commit()
 }
 
+// Now is the time every replica goes by: PostgreSQL's, or with SQLite this
+// process's.
+func (t *Tx) Now() (time.Time, error) {
+	if t.d.engine == SQLite {
+		return time.Now(), nil
+	}
+	var n int64
+	err := t.Row(`SELECT `+pgNow, nil, &n)
+	return Time(n), err
+}
+
+// Lock has transactions that lock the same name run one after another, on
+// every replica, until each ends. With SQLite all of them do.
+func (t *Tx) Lock(name string) error {
+	if t.d.engine == SQLite {
+		return nil
+	}
+	_, err := t.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, name)
+	return err
+}
+
 // Exec runs a statement and answers how many rows it changed.
 func (d *DB) Exec(ctx context.Context, q string, args ...any) (n int64, err error) {
 	err = d.run(ctx, "exec", func(ctx context.Context) error {

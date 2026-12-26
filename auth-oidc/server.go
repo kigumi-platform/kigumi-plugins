@@ -28,6 +28,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 
 	"kigumi.sadman.xyz/kigumi/spec"
@@ -344,7 +345,8 @@ type server struct {
 	seen       *seenLogouts
 	mux        *http.ServeMux
 	// retryAt is when a session check may ask the provider again about a
-	// user after it could not be asked, by user.
+	// user after it could not be asked, by user. Each replica finds out by
+	// itself.
 	retryMu sync.Mutex
 	retryAt map[string]time.Time
 
@@ -365,14 +367,14 @@ func newServer(token string, db *records.DB, dataDir, baseURL string) *server {
 		coreToken:  token,
 		coreClient: &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
 	}
-	s.health.ReadyWhen(health.Configured, records.StoreReady) // its sign-in page says when the provider is away
+	s.setKeyCondition(nil)
 	now := func() time.Time { return s.now() }
 	s.signins = &signinStore{db: db, now: now}
-	s.grants = &grantStore{db: db, now: now}
+	s.grants = &grantStore{db: db, now: now, shared: shortlived.NewSharedKey(db, "grants")}
 	s.subjects = &subjectStore{db: db, now: now}
 	s.health.SetSeverity(grantsReadable, health.SeverityWarning)
-	s.flows = newFlowStore(now)
-	s.seen = &seenLogouts{now: now, m: map[string]time.Time{}}
+	s.flows = &flowStore{kept: shortlived.New(db, "flow", maxFlows)}
+	s.seen = &seenLogouts{kept: shortlived.New(db, "logout", maxSeenLogouts)}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -463,12 +465,14 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleHealth is ready once configured; it does not call the provider, so
-// sessions keep working while the provider is down.
+// handleHealth is ready once configured, with its records there and the key
+// the other replicas have. It does not wait for the provider: sessions keep
+// working while that is down, and the sign-in page says so.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	cfg, idp := s.current()
 	s.health.SetConfigured(cfg != nil)
 	s.db.SetCondition(&s.health)
+	s.setKeyCondition(cfg)
 	// Discovery happens at the first sign-in and is kept an hour. It is for
 	// admins: the sign-in page says when the provider is away.
 	var d *discovery

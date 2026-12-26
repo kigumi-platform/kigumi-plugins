@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/teamsecret"
 )
 
@@ -94,12 +95,14 @@ type entity struct {
 // whether the catalog's answer is complete.
 func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 	list := []*webhook{}
+	live := map[string]bool{}
 	complete, err := s.catalog.List(ctx, catalog.Query{Kind: webhookKind}, "", func(b json.RawMessage) {
 		var e entity
 		if err := json.Unmarshal(b, &e); err != nil {
 			slog.Warn("ignoring a webhook", "err", err)
 			return
 		}
+		live[webhookKind+":"+e.Metadata.Namespace+"/"+e.Metadata.Name] = true
 		s.reportReady(&e)
 		h, err := readWebhook(&e)
 		if err != nil {
@@ -109,6 +112,9 @@ func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 		}
 		list = append(list, h)
 	})
+	if err == nil && complete {
+		observed.Only(ctx, s.db, webhookKind, live)
+	}
 	return list, complete, err
 }
 

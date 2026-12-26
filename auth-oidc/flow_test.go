@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -32,6 +33,7 @@ type testEnv struct {
 	idp  *fakeIDP
 	core *fakeCore
 	dir  string
+	cfg  map[string]any
 
 	mu  sync.Mutex
 	now time.Time
@@ -63,11 +65,28 @@ func newTestEnv(t *testing.T, extra map[string]any) *testEnv {
 	for k, v := range extra {
 		cfg[k] = v
 	}
+	env.cfg = cfg
+	env.s.configure(t, cfg)
+	return env
+}
+
+func (s *server) configure(t *testing.T, cfg map[string]any) {
+	t.Helper()
 	raw, _ := json.Marshal(cfg)
-	if err := env.s.applyConfig(raw); err != nil {
+	if err := s.applyConfig(raw); err != nil {
 		t.Fatal(err)
 	}
-	return env
+}
+
+// copyOn returns another copy of the plugin, at the same provider and core,
+// with its records in db and a data directory of its own.
+func (e *testEnv) copyOn(db *records.DB, extra map[string]any) *testEnv {
+	e.t.Helper()
+	c := &testEnv{t: e.t, idp: e.idp, core: e.core, dir: e.t.TempDir(), cfg: maps.Clone(e.cfg)}
+	maps.Copy(c.cfg, extra)
+	c.s = e.serverOn(db, c.dir)
+	c.s.configure(e.t, c.cfg)
+	return c
 }
 
 func testDB(t testing.TB, dir string) *records.DB {
@@ -86,8 +105,12 @@ func (e *testEnv) newServer() *server {
 	if e.s != nil {
 		e.s.db.Close() // as a restart does
 	}
-	s := newServer(testToken, testDB(e.t, e.dir), e.dir, testBase)
-	s.now = e.clock
+	return e.serverOn(testDB(e.t, e.dir), e.dir)
+}
+
+func (e *testEnv) serverOn(db *records.DB, dir string) *server {
+	s := newServer(testToken, db, dir, testBase)
+	s.now, s.flows.kept.Now, s.seen.kept.Now = e.clock, e.clock, e.clock
 	s.client = e.idp.srv.Client()
 	s.core = e.core.srv.URL
 	return s

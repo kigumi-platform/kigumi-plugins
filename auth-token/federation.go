@@ -49,7 +49,8 @@ const (
 	maxSubjectLifetime = 24 * time.Hour
 	// discoveryTTL is how long an issuer's discovery document is used.
 	discoveryTTL = time.Hour
-	// maxReplays bounds the subject tokens remembered against replay.
+	// maxReplays bounds the subject tokens remembered against replay. Once
+	// there are as many, exchanges are refused rather than one forgotten early.
 	maxReplays = 100000
 )
 
@@ -511,46 +512,4 @@ func numericDate(v any) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(int64(f), 0), true
-}
-
-// replays remembers subject tokens exchanged, until they expire, so each
-// is exchanged once. It is in memory: a restart forgets, which leaves a
-// token that was exchanged usable again until it expires, minutes for the
-// platforms this is for. Full, it refuses rather than forget early.
-type replays struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
-}
-
-var errReplaysFull = errors.New("too many exchanged tokens remembered")
-
-// take marks key used until exp, and reports false when it was already.
-func (r *replays) take(key string, exp, now time.Time) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.seen == nil {
-		r.seen = map[string]time.Time{}
-	}
-	if until, ok := r.seen[key]; ok && now.Before(until) {
-		return false, nil
-	}
-	if len(r.seen) >= maxReplays {
-		for k, until := range r.seen {
-			if !now.Before(until) {
-				delete(r.seen, k)
-			}
-		}
-		if len(r.seen) >= maxReplays {
-			return false, errReplaysFull
-		}
-	}
-	r.seen[key] = exp.Add(clockSkew)
-	return true, nil
-}
-
-// giveBack forgets key, for an exchange refused after it was taken.
-func (r *replays) giveBack(key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.seen, key)
 }

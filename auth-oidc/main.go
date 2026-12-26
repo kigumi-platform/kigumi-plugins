@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -142,8 +143,10 @@ func runServer(addr, name, token string, kept records.Options, baseURL, rawConfi
 
 	hs := &http.Server{Handler: logs.Middleware(s), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-	go s.tend(ctx)
+	var jobs sync.WaitGroup
+	jobs.Go(func() { s.tend(ctx) })
+	jobs.Go(func() { s.grants.shared.Run(ctx) })
+	defer func() { stop(); jobs.Wait() }() // before the database closes
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String())

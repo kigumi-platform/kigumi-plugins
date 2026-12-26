@@ -104,10 +104,17 @@ func testDB(t *testing.T, dir string) *store.DB {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	g := &rig{t: t, dir: t.TempDir(), hook: newEndpoint(t), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
-	db := testDB(t, g.dir)
+	dir := t.TempDir()
+	return newRigOn(t, dir, testDB(t, dir))
+}
+
+// newRigOn is newRig with the plugin's store db, such as another replica's.
+func newRigOn(t *testing.T, dir string, db *store.DB) *rig {
+	t.Helper()
+	g := &rig{t: t, dir: dir, hook: newEndpoint(t), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	s := newServer(testToken, db)
 	s.now = func() time.Time { return g.now }
+	s.sends.SetNow(s.now)
 	g.s = s
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testToken || r.URL.Path != "/_kigumi/cap/catalog.v1/entities" || r.URL.Query().Get("kind") != webhookKind {

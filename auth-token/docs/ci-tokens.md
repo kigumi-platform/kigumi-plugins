@@ -221,7 +221,7 @@ The platform's token must:
 
 Then the account must exist, and one of its rules must accept the token.
 
-**After a restart, a token can be exchanged a second time.** The plugin remembers exchanged tokens in memory only. The platform's token must still be unexpired, which is minutes for these platforms.
+The plugin remembers exchanged tokens in its database until they expire. So a restart or another copy of the plugin doesn't accept one again. While the database is away, every exchange gets `503`.
 
 ## See and revoke CI tokens
 

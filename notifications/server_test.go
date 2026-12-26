@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const expiring = `{"to":["user:default/alice"],"topic":"token-expiring","title":"Your API token deploy expires in 7 days","body":"Make a new one.\nThen revoke this one.","link":"/tokens/","severity":"warning","dedupeKey":"tok-1"}`
@@ -208,6 +211,21 @@ func TestSendRateLimit(t *testing.T) {
 	g.now = g.now.Add(30 * time.Second)
 	if rec := g.send("auth-token", expiring); rec.Code != 202 {
 		t.Errorf("after waiting: %d", rec.Code)
+	}
+}
+
+// Replicas count a plugin's notifications together.
+func TestReplicasRateLimit(t *testing.T) {
+	e := &storetest.Env{Opts: records.Options{URL: storetest.Schema(t), Migrations: migrations}}
+	gs := []*rig{newRigOn(t, e.Open(t)), newRigOn(t, e.Open(t))}
+	for _, g := range gs {
+		g.do("PUT", "/_kigumi/config", `{"sendsPerMinute":3}`, nil, nil)
+	}
+	for i, want := range []int{202, 202, 202, 429, 429} {
+		rec := gs[i%2].send("auth-token", expiring)
+		if rec.Code != want || want == 429 && rec.Header().Get("Retry-After") != "20" {
+			t.Errorf("%d: %d %q", i, rec.Code, rec.Header().Get("Retry-After"))
+		}
 	}
 }
 

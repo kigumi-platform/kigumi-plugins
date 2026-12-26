@@ -206,9 +206,16 @@ config:
   keyFile: /run/secrets/kigumi-oidc-key
 ```
 
-The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. Every copy needs the same one.
+The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. Every copy needs the same one. Without `keyFile`, each copy makes its own, and only the first gets to work.
 
-To change the key, name the new file in `keyFile` and list the old one under `previousKeyFiles`. Each refresh token moves to the new key when it is next used. Remove the old key when everyone has signed in again since.
+A copy whose key the other running copies don't know signs nobody in and isn't ready, so its traffic goes to the others. `kigumi plugins status auth-oidc` shows it as `KeyShared`. Give the copy the right file and it goes on. A copy that crashed counts as running for up to 90 seconds.
+
+To change the key:
+
+1. **When several copies run,** first add the new file to `previousKeyFiles` on every copy, so that all of them can read it.
+2. Name the new file in `keyFile`, and list the old one under `previousKeyFiles`.
+
+Each refresh token moves to the new key when it is next used. Remove the old key when everyone has signed in again since.
 
 If a key is missing, `kigumi plugins status auth-oidc` shows it as `GrantsReadable`. Those people stay signed in, but kigumi can't follow them at the provider until they next sign in.
 
@@ -230,7 +237,7 @@ If a key is missing, `kigumi plugins status auth-oidc` shows it as `GrantsReadab
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` can end it sooner. |
 | `lookup` | `false` | [Follow the provider](#when-people-change-or-leave) while people are signed in. Adds the `offline_access` scope. |
 | `identityRefresh` | `1h` | With `lookup`, how old what kigumi knows of a signed-in user can get. At least `1m`, or `0` for never. |
-| `keyFile` | none | With `lookup`, file with [the key](#the-key-for-refresh-tokens) that encrypts refresh tokens. |
+| `keyFile` | none | With `lookup`, file with [the key](#the-key-for-refresh-tokens) that encrypts refresh tokens. Set it when several copies run. |
 | `previousKeyFiles` | `[]` | Keys used before `keyFile`, while you change it. |
 | `redirectURL` | `<baseUrl>/oidc/callback` | Callback URL, if it must differ. |
 | `postLogoutRedirectURL` | `<baseUrl>/` | Where the provider sends people after sign-out. |
@@ -282,7 +289,8 @@ To see whether the provider is slow or failing, look at `http_client_request_dur
 | `subject_conflict` | The user name [belongs to another account](#one-account-per-user-name). |
 | `login_expired` | kigumi's own sign-in expired meanwhile. |
 | `core_unavailable` | kigumi couldn't take the sign-in. |
-| `internal` | The sign-in couldn't be saved. |
+| `store_unavailable` | The plugin's [records](docs/security.md#when-the-database-is-away) couldn't be read or saved, or this copy has [another key](#the-key-for-refresh-tokens) than the others. |
+| `internal` | Something else went wrong in the plugin. |
 
 ## Development
 

@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
 
 const testToken = "tok-123"
@@ -348,6 +350,47 @@ func TestSessionsKept(t *testing.T) {
 		return len(x) != keyLen || string(x) == string(y)
 	}() {
 		t.Error("keys without a store are not random")
+	}
+}
+
+// Replicas take each other's guest cookies, also when both make the key at
+// once, and signing everyone out reaches both.
+func TestReplicas(t *testing.T) {
+	e := &storetest.Env{Opts: records.Options{URL: storetest.Schema(t), Migrations: migrations}}
+	var envs []*testEnv
+	for range 2 {
+		env := newTestEnv(t, "")
+		env.s = newServer(testToken, e.Open(t))
+		if err := env.s.applyConfig([]byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		envs = append(envs, env)
+	}
+	cookies := make([]*http.Cookie, 2)
+	var wg sync.WaitGroup
+	for i, env := range envs {
+		wg.Go(func() { cookies[i] = guestCookieOf(env.do("GET", "/guest/login", "", nil)) })
+	}
+	wg.Wait()
+	guests := func() (n int) {
+		for _, env := range envs {
+			for _, c := range cookies {
+				if _, body := env.authenticate(map[string][]string{"Cookie": {c.Name + "=" + c.Value}}); strings.Contains(body, `"guest":true`) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if n := guests(); n != 4 {
+		t.Errorf("%d of 4 cookies taken", n)
+	}
+	var out, errb strings.Builder
+	if code := realMain([]string{"sign-out"}, func(k string) string { return map[string]string{"KIGUMI_DATABASE_URL": e.Opts.URL}[k] }, &out, &errb); code != 0 {
+		t.Fatalf("sign-out: %d %s", code, errb.String())
+	}
+	if n := guests(); n != 0 {
+		t.Errorf("%d cookies still taken after sign-out", n)
 	}
 }
 

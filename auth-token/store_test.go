@@ -40,7 +40,7 @@ func testStore(t *testing.T, db *records.DB) (*store, *time.Time) {
 	s := newStore(db)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
-	s.setKeys([]hmacKey{testKey("current")})
+	s.setKeys(t.Context(), []hmacKey{testKey("current")})
 	return s, &now
 }
 
@@ -210,31 +210,38 @@ func TestStoreKeys(t *testing.T) {
 		old := testKey("current")
 
 		// Another key alone: the token cannot be found.
-		s.setKeys([]hmacKey{testKey("other")})
+		s.setKeys(t.Context(), []hmacKey{testKey("other")})
 		if _, err := s.use(t.Context(), "tok-a", client{}); err == nil {
 			t.Fatal("token found under another key")
 		}
 
 		// Rotated: still found, and moved to the new key on use.
-		s.setKeys([]hmacKey{testKey("new"), old})
+		s.setKeys(t.Context(), []hmacKey{testKey("new"), old})
 		if _, err := s.use(t.Context(), "tok-a", client{}); err != nil {
 			t.Fatal("token under the previous key not found")
 		}
 		if r, _ := s.get(t.Context(), "a"); r.Key != testKey("new").id || r.Hash != testKey("new").sum("tok-a") {
 			t.Errorf("not moved to the new key: %+v", r)
 		}
-		s.setKeys([]hmacKey{testKey("new")})
+		s.setKeys(t.Context(), []hmacKey{testKey("new")})
 		if _, err := s.use(t.Context(), "tok-a", client{}); err != nil {
 			t.Error("moved token not found under the new key alone")
 		}
 
-		// No key: nothing is made or found.
-		s.setKeys(nil)
-		if err := add(t, s, rec("b", "user:default/alice", *now, time.Hour), 5); !errors.Is(err, errNoKey) {
+		// Under a key that comes after this one, as another copy already uses.
+		add(t, s, rec("b", "user:default/alice", *now, time.Hour), 5)
+		s.setKeys(t.Context(), []hmacKey{old, testKey("new")})
+		if _, err := s.use(t.Context(), "tok-b", client{}); err != nil {
+			t.Error("token under a newer key not found:", err)
+		}
+
+		// No key yet: nothing is made or found, nor said to be no token.
+		s = newStore(s.db)
+		if err := add(t, s, rec("c", "user:default/alice", *now, time.Hour), 5); !errors.Is(err, records.ErrUnavailable) {
 			t.Errorf("made without a key: %v", err)
 		}
-		if _, err := s.use(t.Context(), "tok-a", client{}); err == nil {
-			t.Error("found without a key")
+		if _, err := s.use(t.Context(), "tok-a", client{}); !errors.Is(err, records.ErrUnavailable) {
+			t.Errorf("found without a key: %v", err)
 		}
 	})
 }
@@ -301,7 +308,7 @@ func TestTokenKeysCondition(t *testing.T) {
 	if c, _ := g.s.health.Get(tokenKeys); c.Status != "True" {
 		t.Errorf("%+v", c)
 	}
-	g.s.store.setKeys([]hmacKey{testKey("other")})
+	g.s.store.setKeys(t.Context(), []hmacKey{testKey("other")})
 	g.s.checkKeys(t.Context())
 	if c, _ := g.s.health.Get(tokenKeys); c.Status != "False" {
 		t.Errorf("%+v", c)

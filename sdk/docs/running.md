@@ -109,6 +109,28 @@ Add a file. Never edit one you released: the plugin refuses a database where it 
 
 During an upgrade the version before still runs, so make a change in two releases: first add, then remove what nothing uses. Name a change the version before can't work with `0004-drop-old.breaking.sql`. That version then refuses the database, and can't damage it.
 
+## `shortlived`
+
+`shortlived` keeps what every copy of your plugin has to know for a while, such as a sign-in under way. In memory, only the copy that made it would know. It uses your [store](#store):
+
+```go
+var migrations = store.Join(own, shortlived.Migrations)
+
+flows := shortlived.New(db, "flow", 10000) // at most about 10,000 at once
+err := flows.Put(ctx, state, verifier, 10*time.Minute)
+verifier, ok, err := flows.Take(ctx, state) // one copy gets it, once
+```
+
+- **`Add`** keeps a value unless there is one. Use it to refuse a token that was used before.
+- **`Update`** changes a value while no other copy can.
+- **`Rates`** limits how often something happens, over all copies. While the database is away, each copy counts alone.
+- **`Failures`** locks a name or an address after too many failures. Call `Begin` before you check a password, so that many guesses at once don't get past the limit.
+- **`SharedKey`** refuses to serve with a key file that isn't the one other copies have.
+
+After an error, nothing is known. Refuse what must not happen twice, with `503`.
+
+Keys are stored as hashes, values as they are. Don't put a password or a token in a value.
+
 ## `envfile`
 
 Platforms hand secrets to a container as files, and many forbid them in the environment. Wrap `os.Getenv` once, in `main`:

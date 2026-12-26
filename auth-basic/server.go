@@ -94,8 +94,8 @@ func newServer(token string, db *records.DB) (*server, error) {
 		token:     sha256.Sum256([]byte(token)),
 		db:        db,
 		store:     &store{db},
-		users:     newLimiter("user", maxFailures, lockDuration),
-		addresses: newLimiter("address", defaultAddressFailures, addressLock),
+		users:     newLimiter(db, "user", maxFailures, lockDuration),
+		addresses: newLimiter(db, "address", defaultAddressFailures, addressLock),
 		dummyHash: dummy,
 		coreToken: token,
 		client:    &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
@@ -397,14 +397,27 @@ func logName(username string) string {
 }
 
 // checkPassword answers the user with these credentials, nil when they are
-// wrong, for client address ip ("" when not known), applying the failed-login limits by user and by address. bcrypt
-// always runs (against a dummy hash for unknown users) so timing does not
-// reveal which usernames exist. Failures are counted for unknown names too.
-// A success clears the user's failures, never the address's: one account
+// wrong, for client address ip ("" when not known), applying the
+// failed-login limits by user and by address. An error is the database away,
+// or too many at once: the limits can't be checked then, so nobody signs in.
+// bcrypt always runs (against a dummy hash for unknown users) so timing does
+// not reveal which usernames exist. Failures are counted for unknown names
+// too. A success clears the user's failures, never the address's: one account
 // an attacker holds must not let them go on guessing others.
 func (s *server) checkPassword(ctx context.Context, username, password, ip string) (*User, error) {
-	name, addr := logName(username), addressKey(ip)
-	if s.users.locked(name) || s.addresses.locked(addr) {
+	name := logName(username)
+	byUser, ok, err := s.users.begin(ctx, name)
+	defer func() { byUser.end(ctx) }()
+	var byAddress *attempt
+	if err == nil && ok {
+		byAddress, ok, err = s.addresses.begin(ctx, addressKey(ip))
+	}
+	defer func() { byAddress.end(ctx) }()
+	if err != nil {
+		s.checks.WithLabelValues(checkUnavailable).Inc()
+		return nil, err
+	}
+	if !ok {
 		s.checks.WithLabelValues(checkLocked).Inc()
 		return nil, nil
 	}
@@ -419,8 +432,6 @@ func (s *server) checkPassword(ctx context.Context, username, password, ip strin
 	}
 	err = bcrypt.CompareHashAndPassword(hash, []byte(password))
 	if err != nil || !found {
-		s.users.failure(name)
-		s.addresses.failure(addr)
 		if err != nil && !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			slog.Warn("password check failed", "user", name, "err", err)
 		}
@@ -429,9 +440,9 @@ func (s *server) checkPassword(ctx context.Context, username, password, ip strin
 			result = checkUnknownUser
 		}
 		s.checks.WithLabelValues(result).Inc()
-		return nil, nil
+		return nil, errors.Join(byUser.failed(ctx), byAddress.failed(ctx))
 	}
 	s.checks.WithLabelValues(checkSuccess).Inc()
-	s.users.success(name)
+	byUser.succeeded(ctx)
 	return &u, nil
 }

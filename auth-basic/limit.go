@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/shortlived"
+	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
 const (
@@ -20,111 +25,125 @@ const (
 	// across many users, staying under each user's limit.
 	defaultAddressFailures = 20
 	addressLock            = failWindow
-	// maxEntries bounds the memory a flood of names or addresses takes;
-	// past it, new ones are not counted until old ones expire.
+	// maxEntries bounds what a flood of names or addresses has the database
+	// keep; past it, new ones are not counted until old ones expire.
 	maxEntries = 100_000
+	// maxWait is how long a sign-in waits for others of its user or address
+	// to end.
+	maxWait = 5 * time.Second
 )
 
-// limiter tracks failed logins by a key, a username or an address, in
-// memory only.
+// errBusy is a sign-in that waited too long for others: nothing was checked.
+var errBusy = errors.New("too many sign-ins at once for the user or address")
+
+// limiter counts failed sign-ins by a key, a username or an address, over
+// all replicas. Its errors are the database's: whether a key is locked is
+// then not known, and nobody signs in.
 type limiter struct {
-	now  func() time.Time // injectable in tests
-	what string           // what a key is, for logs
-	max  int              // failures within failWindow that lock; 0 never
-	lock time.Duration
-	// locks counts the lockouts, when set (see metrics.go).
+	what     string       // what a key is, for logs
+	max      atomic.Int64 // failures within failWindow that lock; 0 never
+	lock     time.Duration
+	failures *shortlived.Failures
+	// locks counts the lockouts this replica made, when set (see metrics.go).
 	locks prometheus.Counter
-
-	mu      sync.Mutex
-	entries map[string]*attempts
 }
 
-type attempts struct {
-	fails       []time.Time
-	lockedUntil time.Time
+func newLimiter(db *records.DB, what string, max int, lock time.Duration) *limiter {
+	l := &limiter{what: what, lock: lock, failures: shortlived.NewFailures(db, "failed "+what, maxEntries, failWindow, lock)}
+	l.setMax(max)
+	return l
 }
 
-func newLimiter(what string, max int, lock time.Duration) *limiter {
-	return &limiter{now: time.Now, what: what, max: max, lock: lock, entries: map[string]*attempts{}}
+// attempt is a sign-in under way that counts towards its key's limit until
+// it is known how it went. A nil one is not counted.
+type attempt struct {
+	l    *limiter
+	key  string
+	max  int // the limit it was begun with
+	over bool
 }
 
-// locked reports whether key is currently locked out.
-func (l *limiter) locked(key string) bool {
-	if key == "" {
-		return false
+// begin starts an attempt for key; ok is false while key is locked. As many
+// go on at once as may still fail, over all replicas, so that guesses made
+// together are no more than those made one by one. The others wait for one
+// to end: people and scripts with the right password also come together.
+func (l *limiter) begin(ctx context.Context, key string) (a *attempt, ok bool, err error) {
+	max := int(l.max.Load())
+	if key == "" || max <= 0 {
+		return nil, true, nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	e := l.entries[key]
-	return e != nil && l.now().Before(e.lockedUntil)
-}
-
-// failure records a failed attempt and locks key after max within failWindow.
-func (l *limiter) failure(key string) {
-	if key == "" {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.max <= 0 {
-		return
-	}
-	now := l.now()
-	l.prune(now)
-	e := l.entries[key]
-	if e == nil {
-		if len(l.entries) >= maxEntries {
-			slog.Warn("too many failed sign-ins to track; not counting more until some expire", "by", l.what)
-			return
+	// It runs also when ctx has ended, so what was begun is always known.
+	known := context.WithoutCancel(ctx)
+	until := time.Now().Add(maxWait)
+	for wait := 10 * time.Millisecond; ; wait = min(2*wait, 200*time.Millisecond) {
+		ok, err := l.failures.Begin(known, key, max)
+		switch {
+		case errors.Is(err, shortlived.ErrFull):
+			slog.WarnContext(ctx, "too many failed sign-ins to track; not counting more until some expire", "by", l.what)
+			return nil, true, nil
+		case err != nil:
+			return nil, false, err
+		case ok:
+			return &attempt{l: l, key: key, max: max}, true, nil
 		}
-		e = &attempts{}
-		l.entries[key] = e
+		if locked, err := l.failures.Locked(known, key); err != nil || locked {
+			return nil, false, err
+		}
+		if time.Now().After(until) {
+			return nil, false, errBusy
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(wait):
+		}
 	}
-	e.fails = append(e.recent(now), now)
-	if len(e.fails) >= l.max {
-		e.lockedUntil = now.Add(l.lock)
-		slog.Warn("too many failed sign-ins; locked", l.what, key, "for", l.lock)
+}
+
+// failed counts a as a failure, which locks its key when it is the last
+// allowed. It counts also when ctx has ended: hanging up early is no way
+// around the limit.
+func (a *attempt) failed(ctx context.Context) error {
+	if a == nil {
+		return nil
+	}
+	a.over = true // also after an error: it then counts until it expires
+	l := a.l
+	locked, err := l.failures.Failed(context.WithoutCancel(ctx), a.key, a.max)
+	if locked {
+		slog.WarnContext(ctx, "too many failed sign-ins; locked", l.what, a.key, "for", l.lock)
 		if l.locks != nil {
 			l.locks.Inc()
 		}
-		e.fails = nil
+	}
+	return err
+}
+
+// succeeded has a's key start afresh.
+func (a *attempt) succeeded(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.over = true
+	if err := a.l.failures.Forget(context.WithoutCancel(ctx), a.key); err != nil { // they only stay counted
+		slog.WarnContext(ctx, "can't clear failed sign-ins", "by", a.l.what, "err", err)
+	}
+}
+
+// end has a not count, unless it failed or succeeded. The failures before it
+// stay.
+func (a *attempt) end(ctx context.Context) {
+	if a == nil || a.over {
+		return
+	}
+	a.over = true
+	if err := a.l.failures.Ended(context.WithoutCancel(ctx), a.key); err != nil { // it expires by itself
+		slog.WarnContext(ctx, "can't end a sign-in attempt; it counts for a minute", "by", a.l.what, "err", err)
 	}
 }
 
 // setMax changes the failures that lock, keeping the count so far.
-func (l *limiter) setMax(n int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.max = n
-}
-
-func (l *limiter) success(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.entries, key)
-}
-
-func (e *attempts) recent(now time.Time) []time.Time {
-	var out []time.Time
-	for _, t := range e.fails {
-		if now.Sub(t) < failWindow {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// prune drops entries with no recent failures and no active lock, bounding memory.
-func (l *limiter) prune(now time.Time) {
-	for key, e := range l.entries {
-		if now.Before(e.lockedUntil) {
-			continue
-		}
-		if e.fails = e.recent(now); len(e.fails) == 0 {
-			delete(l.entries, key)
-		}
-	}
-}
+func (l *limiter) setMax(n int) { l.max.Store(int64(n)) }
 
 // addressKey is what failures from ip count against: the address, or for
 // IPv6 its /64, which one subscriber usually holds whole. "" for none.
