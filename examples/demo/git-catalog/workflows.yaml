@@ -325,3 +325,23 @@ spec:
   owner: dev
   memberOf: [dev]
   assumableBy: [workflows]
+---
+# Uses a secret: the run is told where registryToken is, never its value, and
+# its step reads it from OpenBao as dev (dagu/publish-receipts.yaml). The
+# store is dev's, as the Workflow is; a store of another team would have to
+# name dev in sharedWith.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: publish-receipts
+  title: Publish the receipts client
+  description: Push the receipts client library to the registry
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: publish-receipts
+  targets:
+    - {kinds: [component], names: [receipts]}
+  secrets:
+    registryToken: {store: dev-secrets, key: registries/ghcr, property: pull-token}

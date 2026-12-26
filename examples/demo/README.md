@@ -37,6 +37,7 @@ Bob can find the rest of the catalog, but not open it. It shows as **Limited**. 
 | [The catalog](#the-catalog) | Services by environment, and what each user may see |
 | [Workflows](#workflows) | Forms, runs and who may do what |
 | [Repositories and triggers](#repositories-and-triggers) | A push that builds, an image that deploys, an approval |
+| [Secrets](#secrets) | Which secrets a team has, and a workflow that uses one |
 | [Docs](#docs) | Pages, search and diagrams |
 | [Notifications](#notifications) | The inbox, email, webhooks and schedules |
 | [Access and tokens](#access-and-tokens) | Policies, API tokens and a CI job without a secret |
@@ -105,6 +106,18 @@ curl -sS http://127.0.0.1:8080/api/_cap/cdevents.v1/hooks/default/dev-ci \
 ```
 
 Send it again with the same `id`, and nothing more starts. The webhook's **Received** tab shows both. The webhook is an entity in [`git-catalog/event-intake.yaml`](git-catalog/event-intake.yaml).
+
+### Secrets
+
+Open **Secrets**. The values are in OpenBao, and kigumi never reads them.
+
+- **Your team's secrets:** as bob, open **Dev secrets** and its folders. He doesn't see the admins' store. Alice sees both.
+- **By environment:** open `receipts`, then **Secrets**. Production and development each have their own folder.
+- **What needs attention:** as alice, open the repository `platform-gitops`, then **Secrets**. Its deploy key is missing. On `acme-platform`, the token is past the date to change it.
+- **Use one:** on `receipts`, run **Publish the receipts client**. kigumi tells the run where the registry token is, and [the step](dagu/publish-receipts.yaml) reads it from OpenBao itself. The log has only the token's length.
+- **Go to the value:** a secret's menu has **Open in OpenBao**. Sign in there with the token `demo-root`.
+
+The stores are in [`git-catalog/secret-stores.yaml`](git-catalog/secret-stores.yaml), and who sees them in [`policies/secrets.yaml`](policies/secrets.yaml). OpenBao keeps everything in memory, so each start makes new values. [Secrets](../../guides/secrets.md) shows how to set this up for production.
 
 ### Docs
 
@@ -217,6 +230,7 @@ All of these start and stop with the demo:
 | kigumi | | http://127.0.0.1:8080, metrics on 9100 |
 | Dex | Your identity provider | http://127.0.0.1:5556 |
 | Dagu | | http://127.0.0.1:8090 |
+| OpenBao | Your Vault | http://127.0.0.1:8098, token `demo-root` |
 | githttp | A git server for docs | http://127.0.0.1:8091 |
 | hooksink | Chat and pager webhooks | http://127.0.0.1:8092 |
 | ciissuer | A CI platform's ID tokens | http://127.0.0.1:8093 |
@@ -255,5 +269,5 @@ It starts the demo, signs in as alice, bob and a guest, uses every plugin and st
 ## Troubleshooting
 
 - **"is port … in use?":** something else uses one of the [ports](#services-and-ports). Stop it and run again.
-- **Dex or Dagu doesn't start:** see `data/dex.log` and `data/dagu.log`. kigumi logs to the terminal.
+- **Dex, Dagu or OpenBao doesn't start:** see `data/dex.log`, `data/dagu.log` and `data/openbao.log`. kigumi logs to the terminal.
 - **Something looks off:** stop the demo, delete `data/` and run again.

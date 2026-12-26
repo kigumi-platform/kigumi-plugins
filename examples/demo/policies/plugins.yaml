@@ -13,13 +13,15 @@ spec:
   permissions: [catalog.entity.read]
 ---
 # Validation rules span the catalog, and a run may be for any entity, whose
-# owners workflow-dagu tells of it, so these read every kind.
+# owners workflow-dagu tells of it, so these read every kind. So does
+# secrets: any app, workflow or repository can name a secret, and it reads
+# them in full, with all they refer to.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: plugins-read-everything}
 spec:
   role: plugin-reader
-  plugins: [catalog-validation, workflow-dagu]
+  plugins: [catalog-validation, workflow-dagu, secrets]
   resources: {types: [catalog-entity]}
 ---
 # The Workflows page lists Workflows; what a run touches, its fields and
@@ -88,3 +90,12 @@ spec:
   role: plugin-reader
   plugins: [event-intake]
   resources: {types: [catalog-entity], kinds: [incomingwebhook.events.kigumi, serviceaccount, group]}
+---
+# It holds each SecretStore to its connection's limits, by the store's owner.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: secret-store-vault-reads-stores}
+spec:
+  role: plugin-reader
+  plugins: [secret-store-vault]
+  resources: {types: [catalog-entity], kinds: [secretstore, group]}

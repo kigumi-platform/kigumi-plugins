@@ -22,6 +22,8 @@
 #   Continue as guest        kigumi's own docs and APIs (policies/guests.yaml)
 #   API tokens               user menu > API tokens; curl -H "Authorization: Bearer kgm_..."
 #   Dagu (127.0.0.1:8090)    admin / adminpass
+#   OpenBao (127.0.0.1:8098) token demo-root
+#   Secrets page             each team its own stores (policies/secrets.yaml)
 #
 # `run` paths are relative to this file; plugin config paths (`path`, `dir`,
 # `clientSecretFile`) are relative to the working directory, which run.sh sets
@@ -410,6 +412,24 @@ plugins:
             token:
               file: forge-read
           caFile: data/forge/cert.pem  # forge's own certificate, as a registry on a private CA has
+
+  - name: secrets                # which secrets each team has and how they are, never a value: the Secrets page and tabs
+    run: ../../secrets/bin/secrets
+
+  - name: secret-store-vault     # reads names and dates from OpenBao (run.sh), or Vault
+    run: ../../secret-store-vault/bin/secret-store-vault
+    config:
+      connections:
+        - name: vault              # what SecretStores call it (git-catalog/secret-stores.yaml)
+          type: openbao
+          address: http://127.0.0.1:8098   # http only because it is this host
+          auth:
+            method: token          # one token for all stores, for the demo; kubernetes or jwt give each team a role
+            tokenFile: data/openbao/kigumi-token   # written by run.sh; its policy sees names and dates only
+          defaults: {mount: secret}
+          userLogin: {method: token}
+          allow:
+            - {owners: [default/*], paths: ["teams/{owner.name}"]}   # each team its own folder
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

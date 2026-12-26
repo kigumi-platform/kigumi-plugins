@@ -1,0 +1,28 @@
+# Publishes the receipts client, with the registry token that dev keeps in
+# OpenBao. kigumi only says where it is (KIGUMI_SECRETS, from the Workflow's
+# spec.secrets): the step reads the value itself, signed in as dev, and never
+# prints it. Production steps sign in with their own ServiceAccount or JWT
+# in place of a token in a file.
+description: Publish the receipts client library
+labels: [service=receipts, component=receipts]
+params:
+  - name: VERSION
+    type: string
+    title: Version
+    default: "1.5.0"
+    required: true
+  - name: KIGUMI_SECRETS
+    type: string
+    required: true
+steps:
+  - name: publish
+    description: Sign in to the registry and push the package
+    script: |
+      set -eu
+      where() { gomplate -i "{{ (env.Getenv \"KIGUMI_SECRETS\" | json).registryToken.$1 }}"; }
+      BAO_ADDR=$(where address)
+      BAO_TOKEN=$(cat "$DEV_SECRETS_TOKEN_FILE")
+      export BAO_ADDR BAO_TOKEN
+      TOKEN=$(bao kv get -mount="$(where mount)" -field="$(where property)" "$(where path)")
+      echo "signed in to registry.local with a token of ${#TOKEN} characters"
+      echo "pushed receipts-client ${VERSION}"

@@ -82,15 +82,16 @@ func main() {
 	// together, each as its own copy of the user. Triggers start runs in
 	// Dagu, so they go once Dagu answers again; and after deployments,
 	// whose deploys change what runs where.
-	healer, watcher, cli, trigAlice, trigBob, evAlice, evBob := *alice, *alice, *bob, *alice, *bob, *alice, *bob
+	healer, watcher, cli, trigAlice, trigBob, evAlice, evBob, secAlice, secBob := *alice, *alice, *bob, *alice, *bob, *alice, *bob, *alice, *bob
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher); triggers(&trigAlice, &trigBob) }, func() { cliLogin(&cli) },
-		func() { eventsOut(&evAlice, &evBob) })
+		func() { eventsOut(&evAlice, &evBob) }, func() { secrets(&secAlice, &secBob) })
 	restartPlugin(alice, bob)
 	reloadConfig(alice, bob)
 	auditSinks()
 	auditStore(alice, bob)
 	pluginIdentity(alice)
 	platformHealth(alice)
+	useSecret(bob)
 	outages(alice, bob) // after platformHealth, which waits for notifications to run a while
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
@@ -100,6 +101,7 @@ func main() {
 	browserTelemetry(alice, bob, guest, anon) // before metrics: the dashboard reads what it counts
 	metrics(anon)
 	logFiles()
+	secretValues(alice)
 	tracing(alice)
 	traceAcross(alice)
 	logout(alice)
@@ -1723,19 +1725,39 @@ func coreVersion(alice, bob, guest, anon *user) {
 	}
 }
 
-// pidOf finds the pid of the running plugin binary named name.
+// pidOf finds the pid of the demo's running binary named name. smoke.sh says
+// which demo it started (SMOKE_DEMO_PID), so that another kigumi on this
+// computer is never the one broken.
 func pidOf(name string) int {
+	demo, _ := strconv.Atoi(os.Getenv("SMOKE_DEMO_PID"))
 	dirs, _ := os.ReadDir("/proc")
 	for _, d := range dirs {
 		pid, err := strconv.Atoi(d.Name())
 		if err != nil {
 			continue
 		}
-		if exe, err := os.Readlink("/proc/" + d.Name() + "/exe"); err == nil && filepath.Base(exe) == name {
+		if exe, err := os.Readlink("/proc/" + d.Name() + "/exe"); err == nil && filepath.Base(exe) == name && (demo == 0 || startedBy(pid, demo)) {
 			return pid
 		}
 	}
 	return 0
+}
+
+// startedBy says whether ancestor started pid, or what started it.
+func startedBy(pid, ancestor int) bool {
+	for pid > 1 && pid != ancestor {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return false
+		}
+		// <pid> (<name, of any characters>) <state> <parent> ...
+		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		if len(f) < 2 {
+			return false
+		}
+		pid, _ = strconv.Atoi(f[1])
+	}
+	return pid == ancestor
 }
 
 // chaosVictim is the plugin selfHealing breaks.
@@ -2792,7 +2814,7 @@ spec:
 // entity file stops it loading.
 func repositories(alice, bob *user) {
 	page := string(bob.get("/catalog/repository/default/acme-platform"))
-	for _, want := range []string{`data-k-copy-text="https://127.0.0.1:8097/acme/platform"`, `dev-secrets</a>: <code>repos/acme-platform (token)</code>`, "<code>services/receipts</code>"} {
+	for _, want := range []string{`data-k-copy-text="https://127.0.0.1:8097/acme/platform"`, `Dev secrets</a>: <code>repos/acme-platform (token)</code>`, "<code>services/receipts</code>"} {
 		if !strings.Contains(page, want) {
 			fail(bob, http.MethodGet, "/catalog/repository/default/acme-platform", "no "+want)
 		}

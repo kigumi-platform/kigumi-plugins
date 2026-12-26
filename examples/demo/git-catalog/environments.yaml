@@ -72,6 +72,8 @@ spec:
   instanceOf: receipts
   environment: kigumi-system/prod
   dependsOn: [receipts-db-prod]
+  secretPaths:                       # each environment's own folder
+    - {store: dev-secrets, path: apps/receipts/production}
 ---
 apiVersion: kigumi/v1
 kind: Instance
@@ -82,6 +84,8 @@ spec:
   instanceOf: receipts
   environment: kigumi-system/dev
   dependsOn: [receipts-db-dev]
+  secretPaths:
+    - {store: dev-secrets, path: apps/receipts/development}
 ---
 apiVersion: kigumi/v1
 kind: Resource

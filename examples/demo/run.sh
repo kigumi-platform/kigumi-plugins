@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds the plugins and Dex, downloads Dagu and gomplate, creates the demo users and the
+# Builds the plugins and Dex, downloads Dagu, OpenBao and gomplate, creates the demo users and the
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
-# runs the workflows plugin shows), githttp (which serves the docs repository) and
+# runs the workflows plugin shows), OpenBao (the secret store, which
+# answers as Vault does), githttp (which serves the docs repository) and
 # mailsink (a stand-in mail server notify-email sends to), hooksink (a
 # stand-in webhook receiver notify-webhook sends to), tracesink (a stand-in
 # OpenTelemetry collector core sends its spans to), ciissuer (a stand-in CI
@@ -19,6 +20,7 @@
 #                                      bob   / bobpass1                group dev: no /permissions, no restricted components
 #   Continue as guest (auth-guest)     no password                     kigumi's own docs and APIs
 # Dagu, at http://127.0.0.1:8090:       admin / adminpass
+# OpenBao, at http://127.0.0.1:8098:    token demo-root
 set -eu
 cd "$(dirname "$0")"
 command -v git >/dev/null || { echo "git not found: catalog-source-git needs it" >&2; exit 1; }
@@ -36,7 +38,7 @@ else
 	kigumi=kigumi
 fi
 command -v "$kigumi" >/dev/null || { echo "kigumi not found: check it out next to this repository, put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
-command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and gomplate and sets Dagu up through its API" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu, OpenBao and gomplate and sets Dagu up through its API" >&2; exit 1; }
 
 make -C ../.. -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" build >/dev/null # each plugin at once
 
@@ -72,6 +74,28 @@ if [ ! -x data/bin/dagu ] || [ "$(cat data/bin/dagu.version 2>/dev/null)" != "$d
 	mv "$tmp/dagu" data/bin/dagu
 	rm -rf "$tmp"
 	echo "$dagu_version" > data/bin/dagu.version
+fi
+# OpenBao, downloaded: the open source fork of Vault, with the same API, as
+# the demo's secret store.
+openbao_version=2.7.4
+if [ ! -x data/bin/bao ] || [ "$(cat data/bin/bao.version 2>/dev/null)" != "$openbao_version" ]; then
+	case "$(uname -s)-$(uname -m)" in
+	Linux-x86_64) openbao_platform=linux_amd64 openbao_sum=07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4 ;;
+	Linux-aarch64 | Linux-arm64) openbao_platform=linux_arm64 openbao_sum=983ce6e4c9bc431d2f8767f72286bb4989859c3526ecc30c529d2c36a7c098b8 ;;
+	Darwin-x86_64) openbao_platform=darwin_amd64 openbao_sum=e2a123f91a24b9c068ad5709c3fc5f81b716190a7129b7ec3497a55fc746115e ;;
+	Darwin-arm64) openbao_platform=darwin_arm64 openbao_sum=b6eeaff4e61f884b497ce7eaf5324e9689747b93f5138dac9f53fdc915859791 ;;
+	*) echo "no OpenBao release pinned for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+	esac
+	echo "downloading OpenBao $openbao_version"
+	tmp=$(mktemp -d)
+	curl -fsSL -o "$tmp/openbao.tar.gz" \
+		"https://github.com/openbao/openbao/releases/download/v$openbao_version/openbao_${openbao_version}_$openbao_platform.tar.gz"
+	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/openbao.tar.gz"); else got=$(shasum -a 256 "$tmp/openbao.tar.gz"); fi
+	[ "${got%% *}" = "$openbao_sum" ] || { echo "the OpenBao download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }
+	tar -xzf "$tmp/openbao.tar.gz" -C "$tmp" bao
+	mv "$tmp/bao" data/bin/bao
+	rm -rf "$tmp"
+	echo "$openbao_version" > data/bin/bao.version
 fi
 # gomplate, which create-service renders templates/service with: any
 # template tool would do, and this one is a single download. Pinned and
@@ -168,7 +192,7 @@ export OTEL_BSP_SCHEDULE_DELAY="${OTEL_BSP_SCHEDULE_DELAY:-1000}"
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= forge_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= forge_pid= openbao_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
@@ -181,6 +205,7 @@ stop() {
 	[ -n "$tracesink_pid" ] && kill "$tracesink_pid" 2>/dev/null && wait "$tracesink_pid" 2>/dev/null
 	[ -n "$ciissuer_pid" ] && kill "$ciissuer_pid" 2>/dev/null && wait "$ciissuer_pid" 2>/dev/null
 	[ -n "$auditstore_pid" ] && kill "$auditstore_pid" 2>/dev/null && wait "$auditstore_pid" 2>/dev/null
+	[ -n "$openbao_pid" ] && kill "$openbao_pid" 2>/dev/null && wait "$openbao_pid" 2>/dev/null
 	[ -n "$forge_pid" ] && kill "$forge_pid" 2>/dev/null && wait "$forge_pid" 2>/dev/null
 }
 trap stop EXIT
@@ -211,6 +236,52 @@ until ready; do
 done
 # Something else answering on 5556 while our Dex failed to bind.
 kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat data/dex.log >&2; exit 1; }
+
+# OpenBao, on 127.0.0.1:8098, holds the teams' secrets
+# (git-catalog/secret-stores.yaml). A dev server: in memory, so each start
+# makes new values. Two tokens come out of it, each with a policy of its own:
+# secret-store-vault's sees names and dates and never a value, and dev's
+# reads dev's values, for its Workflows' steps (dagu/publish-receipts.yaml).
+# The root token is only for you to look around with.
+data/bin/bao server -dev -dev-no-store-token -dev-root-token-id=demo-root -dev-listen-address=127.0.0.1:8098 >data/openbao.log 2>&1 &
+openbao_pid=$!
+bao() { BAO_ADDR=http://127.0.0.1:8098 BAO_TOKEN=demo-root data/bin/bao "$@"; }
+tries=0
+until curl -fsS -o /dev/null http://127.0.0.1:8098/v1/sys/health 2>/dev/null; do
+	tries=$((tries + 1))
+	if ! kill -0 "$openbao_pid" 2>/dev/null || [ "$tries" -ge 100 ]; then
+		echo "OpenBao did not start (is port 8098 in use?); data/openbao.log:" >&2
+		cat data/openbao.log >&2
+		exit 1
+	fi
+	sleep 0.1
+done
+kill -0 "$openbao_pid" 2>/dev/null || { echo "OpenBao exited; data/openbao.log:" >&2; cat data/openbao.log >&2; exit 1; }
+random() { head -c 96 /dev/urandom | base64 | tr -d '/+=\n' | cut -c1-40; }
+secret() { # secret <path> <property>...: random values, on stdin so ps never shows them
+	path=$1 fields=
+	shift
+	for property in "$@"; do fields="$fields${fields:+,}\"$property\":\"$(random)\""; done
+	printf '{%s}' "$fields" | bao kv put -mount=secret "$path" - >/dev/null
+}
+# Not there on purpose: teams/admins/repos/platform-gitops-deploy, which a
+# Repository names, shows as missing.
+secret teams/dev/repos/acme-platform token webhookSecret
+secret teams/dev/registries/ghcr pull-token
+secret teams/dev/apps/receipts/production/database username password
+secret teams/dev/apps/receipts/development/database username password
+secret teams/admins/repos/platform-gitops token
+bao kv metadata put -mount=secret -custom-metadata=rotate-by=2026-06-30 teams/dev/repos/acme-platform >/dev/null   # past: due for a change
+bao policy write kigumi - >/dev/null <<'POLICY'
+path "secret/metadata/teams/*" { capabilities = ["read", "list"] }
+path "secret/subkeys/teams/*" { capabilities = ["read"] }
+POLICY
+bao policy write dev - >/dev/null <<'POLICY'
+path "secret/data/teams/dev/*" { capabilities = ["read"] }
+POLICY
+(umask 077 && mkdir -p data/openbao &&
+	bao token create -orphan -policy=kigumi -ttl=768h -field=token > data/openbao/kigumi-token &&
+	bao token create -orphan -policy=dev -ttl=768h -field=token > data/openbao/dev-token)
 
 # githttp, on 127.0.0.1:8091: data/git-docs, read-only, over plain HTTP.
 data/bin/githttp --listen 127.0.0.1:8091 --root data >data/githttp.log 2>&1 &
@@ -293,6 +364,7 @@ env:
   - PATH: $(pwd)/data/bin:\${PATH}
   - KIGUMI_SERVER: http://127.0.0.1:8080
   - KIGUMI_API_TOKEN_FILE: $(pwd)/data/gate-token
+  - DEV_SECRETS_TOKEN_FILE: $(pwd)/data/openbao/dev-token
 CONFIG
 DAGU_HOME="$(pwd)/data/dagu" data/bin/dagu start-all -c data/dagu/config.yaml --port 8090 --dags "$(pwd)/dagu" >data/dagu.log 2>&1 &
 dagu_pid=$!
@@ -337,7 +409,7 @@ if key data/dagu-actions-token kigumi-demo-actions developer; then
 fi
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
-echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"
+echo "Dagu: http://127.0.0.1:8090 (admin/adminpass); OpenBao: http://127.0.0.1:8098 (token demo-root)"
 "$kigumi" run -c "${DEMO_CONFIG:-kigumi.yml}" &
 kigumi_pid=$!
 wait "$kigumi_pid"

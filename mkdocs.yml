@@ -22,6 +22,7 @@ nav:
       - Pickers: guides/pickers.md
       - Workflow fields: guides/workflow-fields.md
       - Writing pickers: guides/writing-pickers.md
+      - Secrets: guides/secrets.md
       - Backup: guides/backup.md
   - Sign-in and access:
       - auth-oidc:

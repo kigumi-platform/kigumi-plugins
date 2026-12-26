@@ -8,7 +8,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-for port in 8080 8090 8091 8093 8094 8096 8097 5556; do
+for port in 8080 8090 8091 8093 8094 8096 8097 8098 5556; do
 	if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then
 		echo "something is listening on 127.0.0.1:$port: stop the running demo first" >&2
 		exit 1
@@ -47,7 +47,7 @@ until curl -fsS "http://127.0.0.1:8080/_kigumi/health" 2>/dev/null | grep -q '"o
 done
 
 ok=true
-(cd smoke && go run .) || ok=false
+(cd smoke && SMOKE_DEMO_PID=$demo go run .) || ok=false # only its processes are broken
 # Also what the traffic cannot see: an API document core could not read or
 # that breaks the rules leaves that API unchecked.
 if grep -i 'contract' "$log" >&2; then

@@ -62,6 +62,7 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 
 | You want to | Read |
 |---|---|
+| Set up Vault or OpenBao for production | [Secrets](guides/secrets.md) |
 | Back up what plugins keep | [Backup](guides/backup.md) |
 | Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
 | Let a form field suggest values | [Pickers](guides/pickers.md) |
