@@ -1,0 +1,115 @@
+# Releases the plugins when a version tag such as v1.2.3 is pushed: the
+# bundle, an image of each plugin and kigumi's Helm chart, all signed. Release
+# kigumi with the same version first: it is built into the bundle.
+name: Release
+on:
+  push: {tags: ["v*"]}
+permissions: {contents: read}
+concurrency: {group: "release-${{ github.ref }}"}
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      registry: ${{ steps.v.outputs.registry }}
+    steps:
+      - id: v
+        env: {TAG: "${{ github.ref_name }}", OWNER: "${{ github.repository_owner }}"}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$TAG is not a version such as v1.2.3"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "registry=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with: {kigumi-ref: "${{ github.ref_name }}"}
+    secrets: inherit
+
+  bundle:
+    name: Bundle
+    needs: [version, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions: {contents: read, packages: write, id-token: write} # id-token: cosign signs as this workflow, without a key
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      REGISTRY: ${{ needs.version.outputs.registry }}
+    outputs:
+      digest: ${{ steps.sign.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ github.ref_name }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: make image-push BUNDLE=1
+        working-directory: kigumi-plugins
+      - id: sign
+        run: kigumi/tools/sign.sh "$REGISTRY/kigumi-bundle:$VERSION"
+
+  plugins:
+    name: Plugins (${{ matrix.shard }})
+    needs: [version, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix: {shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]}
+    permissions: {contents: read, packages: write, id-token: write} # id-token: cosign signs as this workflow, without a key
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      REGISTRY: ${{ needs.version.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ github.ref_name }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - working-directory: kigumi-plugins
+        run: |
+          for p in $(make -s image-shard SHARD=${{ matrix.shard }}); do
+            make image-push PLUGIN="$p"
+            ../kigumi/tools/sign.sh "$REGISTRY/kigumi-$p:$VERSION"
+          done
+
+  chart:
+    name: Helm chart
+    needs: [version, bundle, plugins]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {contents: read, packages: write, id-token: write} # id-token: cosign signs as this workflow, without a key
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      REGISTRY: ${{ needs.version.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ github.ref_name }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.OTHER_REPO_TOKEN || github.token }}", persist-credentials: false}
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: {version: v4.3.0}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - env: {DIGEST: "${{ needs.bundle.outputs.digest }}", TOKEN: "${{ github.token }}"}
+        run: |
+          kigumi/charts/package.sh "$VERSION" "$REGISTRY" "$DIGEST" dist
+          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          helm push "dist/kigumi-$VERSION.tgz" "oci://$REGISTRY/charts"
+      - run: kigumi/tools/sign.sh "$REGISTRY/charts/kigumi:$VERSION"
+
+  release:
+    name: Release
+    needs: [version, chart]
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    steps:
+      - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", GH_REPO: "${{ github.repository }}"}
+        run: gh release create "$TAG" --verify-tag --generate-notes --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"

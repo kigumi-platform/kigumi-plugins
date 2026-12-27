@@ -19,7 +19,8 @@ agents:
 		grep -Eq "^([a-z/%-]+ )*$$t( [a-z/%-]+)*:" Makefile || { echo "AGENTS.md: no make target $$t"; fail=1; }; done; \
 	for p in $$(sed -n 's/^| `\([^`<]*\)` |.*/\1/p' AGENTS.md) \
 		$$(grep -o '`[a-z][a-z0-9_./-]*\.\(md\|go\|yml\)`' AGENTS.md | tr -d '`'); do \
-		[ -e "$$p" ] || { echo "AGENTS.md: no such path $$p"; fail=1; }; done; \
+		[ -e "$$p" ] || { echo "AGENTS.md: no such path $$p"; fail=1; }; \
+		! git check-ignore -q "$$p" || { echo "AGENTS.md: .gitignore leaves out $$p"; fail=1; }; done; \
 	exit $$fail
 
 # docs-check fails when a plugin with a data directory is missing from

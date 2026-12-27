@@ -34,6 +34,7 @@ bin/
 /*/ui-shell
 /*/workflow-dagu
 /*/workflows
+!/.github/workflows
 # runtime data from the examples
 /examples/*/data/
 # the copy of the demo's kigumi.yml the smoke test changes
