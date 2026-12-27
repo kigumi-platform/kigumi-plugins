@@ -204,7 +204,7 @@ func newServer(token, core string, db *store.DB) *server {
 	s.initMetrics()
 	s.api.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/registries/{registry}/hooks", s.handleHook)
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/registries/{registry}/events", s.handleForward)
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/events", s.handleEvents)

@@ -60,7 +60,7 @@ func newServer(token, core string) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", s.metrics.reg.Handler())
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.provider.Routes(s.mux)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")

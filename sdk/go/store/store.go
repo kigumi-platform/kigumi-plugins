@@ -414,8 +414,10 @@ func (d *DB) Size(ctx context.Context) (n int64, err error) {
 // StoreReady is the condition SetCondition sets.
 const StoreReady = "StoreReady"
 
-// SetCondition sets StoreReady on c, as the plugin answers its health.
+// SetCondition sets StoreReady on c, as the plugin answers its health, and
+// whether other replicas see its records: those in SQLite they don't.
 func (d *DB) SetCondition(c *health.Conditions) {
+	c.SetOwnRecords(d.engine == SQLite)
 	err := d.Err()
 	var p *PendingError
 	switch {

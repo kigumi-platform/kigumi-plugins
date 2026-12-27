@@ -69,7 +69,7 @@ func newServer(token, exe string) *server {
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET /_kigumi/cap/diagram.v1/languages", s.handleLanguages)
 	s.api.HandleFunc("POST /_kigumi/cap/diagram.v1/render", s.handleRender)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

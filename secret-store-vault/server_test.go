@@ -544,7 +544,8 @@ func TestVaultDown(t *testing.T) {
 	}
 	// A failure is answered for a few seconds without asking again; a new
 	// config forgets it.
-	forget := func() { g.do("PUT", "/_kigumi/config", g.cfg) }
+	cfg := g.cfg
+	forget := func() { cfg += "\n"; g.do("PUT", "/_kigumi/config", cfg) } // the same bytes are not applied again
 	forget()
 	g.vault.set(func() { g.vault.down = 429 })
 	rec := g.do("POST", base+"/lookup", lookupBody("payments", "github"))

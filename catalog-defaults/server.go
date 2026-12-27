@@ -51,7 +51,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET /_kigumi/cap/entity-defaults.v1/inputs", s.handleInputs)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-defaults.v1/defaults", s.handleDefaults)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

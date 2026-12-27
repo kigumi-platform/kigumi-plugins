@@ -108,7 +108,7 @@ func newServer(name, token string, db *store.DB, core string) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("GET "+eventsPath, s.handleSourceEvents)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/presence", s.handlePresence)

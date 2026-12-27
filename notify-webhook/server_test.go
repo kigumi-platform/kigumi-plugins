@@ -481,7 +481,7 @@ func TestCatalogRestart(t *testing.T) {
 	}
 	// Not even a complete answer is held back from a config change.
 	g.incomplete = false
-	g.configure(g.config(""))
+	g.configure(g.config("") + "\n") // the same bytes are not applied again
 	if rec := g.deliver("d3", "default/ops"); rec.Code != http.StatusUnprocessableEntity || g.asked != 3 {
 		t.Fatalf("after a config change: %d %s, asked %d times", rec.Code, rec.Body, g.asked)
 	}

@@ -155,7 +155,7 @@ func newServer(token string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.initMetrics()
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/entities/query", s.handleQuery)

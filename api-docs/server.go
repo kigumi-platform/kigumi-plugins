@@ -41,7 +41,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }

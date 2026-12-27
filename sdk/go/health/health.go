@@ -33,8 +33,10 @@
 package health
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"sync"
@@ -85,6 +87,16 @@ type Conditions struct {
 	sev   map[string]string
 	now   func() time.Time
 	ready func([]Condition) bool
+	own   bool
+}
+
+// SetOwnRecords says whether this replica keeps its records where no other
+// replica sees them, as in a SQLite file. Core then uses one replica of the
+// plugin only. store's SetCondition calls it.
+func (c *Conditions) SetOwnRecords(own bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.own = own
 }
 
 // SetReady replaces the rule Write answers 200 by: by default, when no
@@ -268,13 +280,39 @@ func (c *Conditions) Ready() bool {
 type Answer struct {
 	Status     string      `json:"status"`
 	Conditions []Condition `json:"conditions"`
+	Replica    Replica     `json:"replica"`
+}
+
+// Replica tells the replicas of a plugin apart, for core.
+type Replica struct {
+	// ID is new each time the process starts.
+	ID string `json:"id"`
+	// Name is the host's: a container's or pod's name.
+	Name    string    `json:"name,omitempty"`
+	Started time.Time `json:"started"`
+	// OwnRecords is SetOwnRecords'.
+	OwnRecords bool `json:"ownRecords,omitempty"`
+}
+
+// process is this one.
+var process = sync.OnceValue(func() Replica {
+	name, _ := os.Hostname()
+	return Replica{ID: rand.Text(), Name: name, Started: time.Now().UTC()}
+})
+
+func (c *Conditions) replica() Replica {
+	r := process()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r.OwnRecords = c.own
+	return r
 }
 
 // Answer returns the HTTP status and body Write sends.
 func (c *Conditions) Answer() (int, Answer) {
 	list := c.List()
 	if c.Ready() {
-		return http.StatusOK, Answer{Status: "ok", Conditions: list}
+		return http.StatusOK, Answer{Status: "ok", Conditions: list, Replica: c.replica()}
 	}
 	text := ""
 	for _, x := range list {
@@ -294,7 +332,7 @@ func (c *Conditions) Answer() (int, Answer) {
 	if text == "" {
 		text = "not ready"
 	}
-	return http.StatusServiceUnavailable, Answer{Status: text, Conditions: list}
+	return http.StatusServiceUnavailable, Answer{Status: text, Conditions: list, Replica: c.replica()}
 }
 
 // Write answers the health check: 200 when ready, else 503, with the

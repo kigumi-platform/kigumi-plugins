@@ -54,7 +54,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET /_kigumi/cap/docs-source.v1/info", s.handleInfo)
 	s.api.HandleFunc("GET /_kigumi/cap/docs-source.v1/tree", s.handleTree)
 	s.api.HandleFunc("GET /_kigumi/cap/docs-source.v1/file", s.handleFile)

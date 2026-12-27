@@ -150,7 +150,7 @@ func newServer(name, token string, db *records.DB, dataDir, core string) *server
 	s.health.ReadyWhen(health.Configured, records.StoreReady, "KeyShared")
 	s.health.SetSeverity(tokenKeys, health.SeverityWarning)
 	s.initMetrics()
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/extensions", handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/presence", s.handlePresence)

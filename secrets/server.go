@@ -97,7 +97,7 @@ func newServer(token, coreURL string, db *records.DB) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", s.metrics.reg.Handler())
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("GET /_kigumi/cap/secrets.v1/stores", s.listStores)
 	s.mux.HandleFunc("GET /_kigumi/cap/secrets.v1/secrets", s.listSecrets)
 	s.mux.HandleFunc("GET /_kigumi/cap/secrets.v1/entity-secrets", s.entitySecrets)

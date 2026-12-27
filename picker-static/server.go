@@ -43,7 +43,7 @@ func newServer(name, token, core string) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	const base = "/_kigumi/cap/" + picker.Capability + "/pickers"
 	s.mux.HandleFunc("GET "+base, s.handleListing)
 	s.mux.HandleFunc("GET "+base+"/{id}", s.handleSuggest)

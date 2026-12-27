@@ -143,7 +143,7 @@ func newServer(name, token string) *server {
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
-	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET "+capPath+"{file}", s.handleAsset) // also matches HEAD
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Browser paths (the home page and HTML 404s) arrive with the full

@@ -179,3 +179,18 @@ func TestSeverity(t *testing.T) {
 	}()
 	c.SetSeverity("Synced", "Critical")
 }
+
+// TestReplica: the answer tells this process from others, and whether its
+// records are its own.
+func TestReplica(t *testing.T) {
+	var c Conditions
+	_, a := c.Answer()
+	_, b := c.Answer()
+	if a.Replica.ID == "" || a.Replica.ID != b.Replica.ID || a.Replica.Started.IsZero() || a.Replica.OwnRecords {
+		t.Errorf("replica %+v, then %+v", a.Replica, b.Replica)
+	}
+	c.SetOwnRecords(true)
+	if _, a = c.Answer(); !a.Replica.OwnRecords {
+		t.Error("ownRecords is not told")
+	}
+}

@@ -162,7 +162,7 @@ func newServer(name, token string, db *records.DB, core, baseURL string) *server
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("POST "+sendPath, s.handleSend)
 	s.mux.HandleFunc("GET "+inboxPath, s.handleInbox)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)

@@ -239,7 +239,7 @@ func NewServer(p Plugin, name, token string) *Server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.Manifest()) })
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
-	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("POST "+EventsPath, s.handleEvents)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
