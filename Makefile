@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -195,6 +195,12 @@ images-check:
 # PLUGIN=api-docs.
 compose-smoke:
 	examples/compose/smoke.sh
+
+# helm-smoke installs core's Helm chart with examples/kubernetes on the
+# minikube that is running, and breaks it while it is used; build the image
+# first with make bundle. It works in namespaces of its own.
+helm-smoke:
+	KIGUMI_DIR=$(abspath $(KIGUMI_DIR)) examples/kubernetes/smoke.sh
 
 # failover runs examples/ha from the image built here and breaks it, one part
 # after another, while it is used; build it first with make bundle. It needs

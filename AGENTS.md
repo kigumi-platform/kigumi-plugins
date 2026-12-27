@@ -33,6 +33,7 @@ make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports
 make smoke-postgres   # the same with plugins' records in PostgreSQL, in a container (podman or docker)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
 make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
+make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
 make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
 ```
 

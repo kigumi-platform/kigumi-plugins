@@ -46,6 +46,8 @@ Your cluster needs a default StorageClass, and a network plugin that enforces ne
    kubectl -n kigumi port-forward service/kigumi 18080:80
    ```
 
+`make helm-smoke` does all of this on a running minikube, in a namespace of its own, and removes it again.
+
 ## Break it
 
 Kill a replica while you use it. `port-forward` stays with one pod, so use an Ingress or a NodePort to see the other one take over:
