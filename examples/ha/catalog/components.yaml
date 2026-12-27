@@ -1,0 +1,7 @@
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: shop, description: The online shop}
+spec:
+  type: service
+  lifecycle: production
+  owner: dev

@@ -15,6 +15,7 @@ nav:
   - Try it:
       - Demo: examples/demo/README.md
       - Compose: examples/compose/README.md
+      - Several replicas: examples/ha/README.md
   - Guides:
       - Events: guides/events.md
       - Repositories: guides/repositories.md

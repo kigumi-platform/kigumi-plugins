@@ -107,6 +107,7 @@ Your plugin's README doesn't list these.
 | `workqueue_queue_duration_seconds` | histogram | `name` | How long a key waits for a worker. |
 | `store_up` | gauge | | 1 while the plugin's database can be used, 0 while it can't or the plugin has none. |
 | `store_schema_version` | gauge | | The number of the last schema change in the plugin's database. |
+| `store_lease_held` | gauge | `lease` | 1 while this replica does the job only one replica does at a time, else 0. |
 | `store_operation_duration_seconds` | histogram | `operation` | How long a call to the database takes, with the wait for a connection. `operation` is `query`, `exec` or `tx`. |
 | `store_operation_failures_total` | counter | `operation` | Calls to the database that failed. |
 | `tracing_spans_exported_total` | counter | | Spans sent to the collector. |

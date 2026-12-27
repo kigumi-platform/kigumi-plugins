@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
@@ -18,9 +20,9 @@ func TestLead(t *testing.T) {
 	storetest.Run(t, ms(v1), func(t *testing.T, e *storetest.Env) {
 		if e.Engine == store.SQLite {
 			ran := false
-			e.Open(t).Lead(t.Context(), "x", func(context.Context) { ran = true })
+			e.Open(t).Lead(t.Context(), "x", func(context.Context) { ran = testutil.ToFloat64(store.LeaseHeld.WithLabelValues("x")) == 1 })
 			if !ran {
-				t.Error("not run")
+				t.Error("not run, or not counted")
 			}
 			return
 		}
@@ -76,6 +78,9 @@ func TestLead(t *testing.T) {
 			stop()
 		}
 		wg.Wait()
+		if v := testutil.ToFloat64(store.LeaseHeld.WithLabelValues("x")); v != 0 {
+			t.Errorf("store_lease_held is %v with nobody leading", v)
+		}
 		if most.Load() != 1 {
 			t.Errorf("%d led at once", most.Load())
 		}

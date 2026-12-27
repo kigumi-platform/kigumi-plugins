@@ -127,7 +127,7 @@ type Informer struct {
 // (KIGUMI_TOKEN).
 func NewInformer(core, token string, opts InformerOptions) *Informer {
 	i := &Informer{core: strings.TrimSuffix(core, "/"), token: token, opts: opts, http: opts.HTTP, log: opts.Log,
-		retryMin: retryMin, retryMax: retryMax, stableFor: time.Minute, quiet: startQuiet}
+		retryMin: retryMin, retryMax: 10 * time.Second, stableFor: 5 * time.Second, quiet: startQuiet}
 	if i.http == nil {
 		i.http = &http.Client{Transport: logs.Transport(nil)}
 	}

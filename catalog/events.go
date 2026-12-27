@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -58,43 +62,70 @@ func (x *index) prints() map[string][sha256.Size]byte {
 	return x.fp.m
 }
 
-// entityChanges are the changes from old to cur, created and updated in
-// cur's order then deleted by ref, or, past maxChangeEvents, one change
-// "many" for each kind with a change.
+// served is what an index serves, for telling what changed since.
+type served struct {
+	prints map[string][sha256.Size]byte // by ref
+	names  map[string]string            // kind refs with the kind as entities spell it
+}
+
+func (x *index) served() served {
+	s := served{prints: x.prints(), names: map[string]string{}}
+	for _, e := range x.entities {
+		s.names[e.KindRef()] = e.Kind
+	}
+	return s
+}
+
+// entityChanges are the changes from old to cur.
 func entityChanges(old, cur *index) []entityChange {
 	if old == nil || cur == nil {
 		return nil
 	}
-	was, now := old.prints(), cur.prints()
+	return changesSince(old.served(), cur)
+}
+
+// changesSince are the changes from was to cur, created and updated in
+// cur's order then deleted by ref, or, past maxChangeEvents, one change
+// "many" for each kind with a change.
+func changesSince(was served, cur *index) []entityChange {
+	now := cur.prints()
 	var out []entityChange
-	kinds := map[string]string{}
-	add := func(e *Entity, change string) {
-		out = append(out, entityChange{Kind: e.KindRef(), KindName: e.Kind, Namespace: e.Metadata.Namespace, Name: e.Metadata.Name, Change: change})
-		kinds[e.KindRef()] = e.Kind
-	}
 	for _, e := range cur.entities {
-		p, ok := was[e.key()]
-		switch {
-		case !ok:
-			add(e, changeCreated)
-		case p != now[e.key()]:
-			add(e, changeUpdated)
+		p, ok := was.prints[e.key()]
+		if ok && p == now[e.key()] {
+			continue
+		}
+		c := entityChange{Kind: e.KindRef(), KindName: e.Kind, Namespace: e.Metadata.Namespace, Name: e.Metadata.Name, Change: changeUpdated}
+		if !ok {
+			c.Change = changeCreated
+		}
+		out = append(out, c)
+	}
+	var gone []string
+	for ref := range was.prints {
+		if _, ok := now[ref]; !ok {
+			gone = append(gone, ref)
 		}
 	}
-	var gone []*Entity
-	for _, e := range old.entities {
-		if _, ok := now[e.key()]; !ok {
-			gone = append(gone, e)
-		}
+	sort.Strings(gone)
+	for _, ref := range gone {
+		kind, rest, _ := strings.Cut(ref, ":")
+		namespace, name, _ := strings.Cut(rest, "/")
+		out = append(out, entityChange{Kind: kind, KindName: was.names[kind], Namespace: namespace, Name: name, Change: changeDeleted})
 	}
-	sort.Slice(gone, func(i, j int) bool { return gone[i].key() < gone[j].key() })
-	for _, e := range gone {
-		add(e, changeDeleted)
+	return fewer(out)
+}
+
+// fewer is changes, or past maxChangeEvents one "many" for each kind.
+func fewer(changes []entityChange) []entityChange {
+	if len(changes) <= maxChangeEvents {
+		return changes
 	}
-	if len(out) <= maxChangeEvents {
-		return out
+	names := map[string]string{}
+	for _, c := range changes {
+		names[c.Kind] = c.KindName
 	}
-	return manyOf(kinds)
+	return manyOf(names)
 }
 
 // manyOf is a change "many" for each kind of names, kind refs with the kind
@@ -115,27 +146,48 @@ func manyOf(names map[string]string) []entityChange {
 // publishChanges tells the hub what changed from old to cur, with several
 // replicas once all of them have it (see teller.go).
 func (s *server) publishChanges(old, cur *index) {
-	changes := entityChanges(old, cur)
 	if s.teller != nil {
-		s.teller.swapped(cur, changes)
+		s.teller.swapped(cur)
 		return
 	}
-	s.publish(changes)
+	if changes := entityChanges(old, cur); s.events != nil {
+		s.events.Publish(s.changeEvents(changes)...)
+	}
 }
 
-func (s *server) publish(changes []entityChange) {
-	if len(changes) == 0 || s.events == nil {
-		return
-	}
+func (s *server) changeEvents(changes []entityChange) []events.Event {
 	evs := make([]events.Event, len(changes))
 	for i, c := range changes {
-		subject := ""
-		if c.Change != changeMany {
-			subject = c.Kind + ":" + c.Namespace + "/" + c.Name
-		}
-		evs[i] = events.Event{Type: s.entityChanged(), Subject: subject, Data: c}
+		evs[i] = events.Event{Type: s.entityChanged(), Subject: c.ref(), Data: c}
 	}
-	s.events.Publish(evs...)
+	return evs
+}
+
+// ref is the entity that changed, "" for change many.
+func (c entityChange) ref() string {
+	if c.Change == changeMany {
+		return ""
+	}
+	return c.Kind + ":" + c.Namespace + "/" + c.Name
+}
+
+// sendChanges is publishChanges for the teller: it answers once core has
+// them, each under its id.
+func (s *server) sendChanges(ctx context.Context, changes []entityChange, ids []string) error {
+	if s.events == nil {
+		return nil
+	}
+	evs := s.changeEvents(changes)
+	for i := range evs {
+		evs[i].ID = ids[i]
+	}
+	err := s.events.Send(ctx, evs...)
+	var refused *events.RefusedError
+	if errors.As(err, &refused) { // again won't help
+		slog.Error("core refused events; dropping them", "err", err, "events", len(evs))
+		return nil
+	}
+	return err
 }
 
 // entityChangedType is the manifest's declaration of the event.

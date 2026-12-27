@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kigumi-kind: EventSubscription
 x-kigumi-api-version: notify.kigumi/v1
-x-kigumi-icon: bell
+x-kigumi-icon: rss
 title: EventSubscription spec
 description: >
   kigumi's events a team has sent to one of its webhooks, as CloudEvents,

@@ -23,7 +23,7 @@ Open http://127.0.0.1:8080 and sign in:
 | `carol@example.com` | `carolpass` | The same as bob, through single sign-on |
 | Guest | | Home, kigumi's docs and API docs |
 
-The [demo guide](examples/demo/README.md) has what to try, the ports, and how to stop and reset. To run kigumi from container images, see [Compose](examples/compose/README.md).
+The [demo guide](examples/demo/README.md) has what to try, the ports, and how to stop and reset. To run kigumi from container images, see [Compose](examples/compose/README.md), or [several replicas](examples/ha/README.md) for high availability.
 
 To build your own portal from an empty folder, follow [Getting started](../kigumi/docs/getting-started.md). [Concepts](../kigumi/docs/concepts.md) explains the words these docs use.
 

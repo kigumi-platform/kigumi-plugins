@@ -117,7 +117,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 		defer db.Close()
 		s.stars, s.statuses = &starStore{db}, newStatusStore(db)
 		if db.Engine() == store.Postgres {
-			s.teller = newTeller(db, s.publish, func() {
+			s.teller = newTeller(db, s.sendChanges, func() {
 				select {
 				case s.refreshNow <- struct{}{}:
 				default:

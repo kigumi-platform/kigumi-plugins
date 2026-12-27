@@ -23,6 +23,7 @@ var Reserved = []string{
 	"informer_watching",
 	"notify_channel_deliveries_total",
 	"notify_channel_send_duration_seconds",
+	"store_lease_held",
 	"store_operation_duration_seconds",
 	"store_operation_failures_total",
 	"store_schema_version",

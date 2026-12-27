@@ -240,7 +240,7 @@ Exchanged tokens have their own two `exchange` metrics. `auth_token_tokens_ended
 
 ## Security
 
-- **Protect the plugin's records.** They hold token hashes, owners and dates, in `store.db` in the data directory or in [PostgreSQL](../../kigumi/docs/configuration/database.md). Nobody can call the API with a replica of it. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
+- **Protect the plugin's records.** They hold token hashes, owners and dates, in `store.db` in the data directory or in [PostgreSQL](../../kigumi/docs/configuration/database.md). Nobody can call the API with a copy of them. Keep the [key](#the-token-key) somewhere else, so one leak doesn't expose both.
 - **Tokens can't make tokens.** Only someone who signed in some other way can make or revoke them on these pages. So a leaked token can't outlast its own expiry.
 - **Making a token needs a recent sign-in.** A stolen browser session can't become a lasting credential.
 - **Requests from other sites are refused.** Making and revoking work only from kigumi's own pages, or from outside a browser. The plugin checks `Sec-Fetch-Site` or `Origin`. The endpoint for [reporting a leaked token](docs/leaks.md) has no such check.

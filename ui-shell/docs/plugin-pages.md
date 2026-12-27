@@ -281,6 +281,7 @@ Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon
 | ![file](icons/file.svg) | `file` | ![layers](icons/layers.svg) | `layers` | ![bell](icons/bell.svg) | `bell` |
 | ![calendar](icons/calendar.svg) | `calendar` | ![link](icons/link.svg) | `link` | ![check](icons/check.svg) | `check` |
 | ![webhook](icons/webhook.svg) | `webhook` | ![wand](icons/wand.svg) | `wand` | ![clipboard-check](icons/clipboard-check.svg) | `clipboard-check` |
+| ![rss](icons/rss.svg) | `rss` | | | | |
 
 Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`:
 

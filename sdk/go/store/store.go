@@ -173,6 +173,9 @@ func askCore(base, token string) func(context.Context) (string, error) {
 		var a struct {
 			URL string `json:"url"`
 		}
+		if resp.StatusCode >= 500 {
+			return "", &unavailable{err: errors.New("core is not ready to say where the database is")}
+		}
 		if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&a) != nil || a.URL == "" {
 			return "", &unavailable{err: fmt.Errorf("core doesn't say where the database is (%d): it needs the database setting in kigumi.yml", resp.StatusCode)}
 		}
@@ -652,7 +655,7 @@ func (u *unavailable) Error() string {
 			}
 			return ErrUnavailable.Error() + ": " + pg.Message
 		}
-		return ErrUnavailable.Error() + ": can't connect"
+		return ErrUnavailable.Error() + ": " + reason(u.err)
 	}
 	return ErrUnavailable.Error() + ": " + u.err.Error()
 }

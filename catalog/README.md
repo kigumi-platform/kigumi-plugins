@@ -233,7 +233,7 @@ The plugin keeps stars in its [database](../../kigumi/docs/configuration/databas
 
 ## Live changes
 
-When sources change what the catalog serves, it publishes `catalog.entity.changed.v1` for each entity created, updated or deleted. Permissions, webhooks, notification routing, workflows, validation and docs then act in moments, not at their next poll. With several replicas of the catalog, one of them publishes, once all of them serve the change. The [`catalog.v1` contract](../../kigumi/spec/capabilities/catalog.v1/openapi.yml) describes the event.
+When sources change what the catalog serves, it publishes `catalog.entity.changed.v1` for each entity created, updated or deleted. Permissions, webhooks, notification routing, workflows, validation and docs then act in moments, not at their next poll. With several replicas of the catalog, one of them publishes, once all of them serve the change. If that one stops, the next publishes exactly what is missing. The [`catalog.v1` contract](../../kigumi/spec/capabilities/catalog.v1/openapi.yml) describes the event.
 
 ## Permissions
 

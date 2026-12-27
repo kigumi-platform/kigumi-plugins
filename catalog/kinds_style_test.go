@@ -3,12 +3,15 @@ package main
 import (
 	"maps"
 	"math"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"kigumi.sadman.xyz/kigumi/spec"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -238,4 +241,38 @@ func mixOklab(a, b string, p float64) [3]float64 {
 func deltaOklab(a, b string) float64 {
 	x, y := oklab(srgb(a)), oklab(srgb(b))
 	return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
+}
+
+// TestShippedKindIcons: the kinds that kigumi's plugins ship name icons there
+// are, or the catalog would refuse them, and no two of one group look the
+// same, which it would report as a problem.
+func TestShippedKindIcons(t *testing.T) {
+	files, err := filepath.Glob("../*/schemas/*.yml")
+	if err != nil || len(files) < 5 {
+		t.Fatal(files, err)
+	}
+	field := func(b []byte, name string) string {
+		_, v, _ := strings.Cut("\n"+string(b), "\n"+name+": ")
+		v, _, _ = strings.Cut(v, "\n")
+		return strings.TrimSpace(v)
+	}
+	has := map[string]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		group, _, _ := strings.Cut(field(b, "x-kigumi-api-version"), "/")
+		icon := field(b, "x-kigumi-icon")
+		if group == "" || icon == "" {
+			continue
+		}
+		if !slices.Contains(spec.Icons, icon) {
+			t.Errorf("%s: no icon %s", f, icon)
+		}
+		if other := has[group+" "+icon]; other != "" {
+			t.Errorf("%s and %s of %s both have the icon %s", other, f, group, icon)
+		}
+		has[group+" "+icon] = f
+	}
 }

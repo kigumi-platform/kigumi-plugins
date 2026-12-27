@@ -1,0 +1,73 @@
+# kigumi.yml for compose.yaml: the same file for both replicas of core. What
+# one has of its own, its name, is an environment variable in compose.yaml.
+# Every option: kigumi's docs/configuration.md and each plugin's README.
+apiVersion: kigumi/v1
+
+server:
+  listen: :8080
+  baseUrl: ${KIGUMI_BASE_URL}    # the load balancer's URL, as people open it
+  dataDir: /data                 # this replica's volume: its audit log
+  trustedProxies: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] # the load balancer, somewhere in Compose's network
+
+database:                        # what the replicas share
+  url: postgres://postgres:5432/kigumi?sslrootcert=/run/secrets/postgres-ca # encrypted, and the server checked
+  keyFile: /run/secrets/database-key
+  adminUrlFile: /run/secrets/database-admin-url # core makes the schemas; or run kigumi db setup yourself
+
+audit:
+  signingKeyFile: /run/secrets/audit-key # one key, so one public key checks every replica's log
+
+telemetry:
+  metrics:
+    listen: :9100                # apart from the site, unpublished; scrape each replica of core
+
+permissions:
+  required: true
+
+plugins:
+  # Every replica of core runs these beside it.
+  - name: auth-basic
+    run: /usr/lib/kigumi/plugins/auth-basic/auth-basic
+    trustRoot: true
+
+  - name: permission-rbac
+    run: /usr/lib/kigumi/plugins/permission-rbac/permission-rbac
+    trustRoot: true
+    requires: [catalog.v1]
+    config:
+      sources:
+        - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/policies}
+        - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/plugins-open}
+
+  - name: catalog
+    run: /usr/lib/kigumi/plugins/catalog/catalog
+    trustRoot: true
+    config:
+      extraKindSchemas:
+        - /usr/lib/kigumi/plugins/permission-rbac/schemas
+        - /usr/lib/kigumi/plugins/notifications/schemas
+        - /usr/lib/kigumi/plugins/notify-webhook/schemas
+
+  - name: catalog-source-fs
+    run: /usr/lib/kigumi/plugins/catalog-source-fs/catalog-source-fs
+    config:
+      path: /etc/kigumi/catalog
+
+  - name: ui-shell
+    run: /usr/lib/kigumi/plugins/ui-shell/ui-shell
+    config:
+      title: kigumi
+
+  # These run apart, two replicas each. The name in url lists every
+  # replica's address.
+  - name: notifications
+    url: http://notifications:8080
+    tokenFile: /run/secrets/notifications-token
+
+  - name: notify-webhook
+    url: http://notify-webhook:8080
+    tokenFile: /run/secrets/notify-webhook-token
+    exportEvents: true
+    assumeServiceAccounts: true
+    config:
+      secretsDir: /etc/kigumi/webhook-secrets

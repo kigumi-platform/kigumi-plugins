@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// LeaseHeld is store_lease_held.
+var LeaseHeld = leaseHeld
+
 // ShortLeases makes leases short for a test.
 func ShortLeases(t *testing.T) {
 	a, b, c := leaseFor, leaseEvery, leaseStop

@@ -181,3 +181,10 @@ images-check:
 # PLUGIN=api-docs.
 compose-smoke:
 	examples/compose/smoke.sh
+
+# failover runs examples/ha from the image built here and breaks it, one part
+# after another, while it is used; build it first with make bundle. It needs
+# docker compose or podman compose, and takes about 5 minutes.
+failover:
+	cd examples/ha/failover && go build -o bin/failover .
+	cd examples/ha && failover/bin/failover $(FAILOVER_ARGS)

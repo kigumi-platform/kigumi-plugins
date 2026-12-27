@@ -34,7 +34,11 @@ const pgNow = `CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000000 AS BIGINT
 // A replica that stops hands the lease on; after one that crashed, another
 // has it within 30 seconds.
 func (d *DB) Lead(ctx context.Context, name string, do func(context.Context)) {
+	held := leaseHeld.WithLabelValues(name)
+	held.Set(0)
 	if d.engine == SQLite {
+		held.Set(1)
+		defer held.Set(0)
 		do(ctx)
 		return
 	}
@@ -45,7 +49,9 @@ func (d *DB) Lead(ctx context.Context, name string, do func(context.Context)) {
 		asked := time.Now()
 		if ok, err := d.lease(ctx, name, holder); err == nil && ok {
 			slog.Debug("holds the lease", "lease", name)
+			held.Set(1)
 			d.hold(ctx, name, holder, asked, do)
+			held.Set(0)
 		}
 		select {
 		case <-ctx.Done():

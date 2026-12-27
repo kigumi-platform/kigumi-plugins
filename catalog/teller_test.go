@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,16 +17,16 @@ import (
 // sources read.
 type aTeller struct {
 	*teller
-	x     *index
 	told  []string
+	ids   []string // of all that core took
+	away  bool     // core takes nothing
 	reads int
 }
 
 func (a *aTeller) serve(ents ...*Entity) {
-	old := a.x
-	a.x = buildIndex(ents, nil)
-	a.x.complete = true
-	a.swapped(a.x, entityChanges(old, a.x))
+	x := buildIndex(ents, nil)
+	x.complete = true
+	a.swapped(x)
 }
 
 func (a *aTeller) took() string { s := strings.Join(a.told, " "); a.told = nil; return s }
@@ -36,19 +37,22 @@ func (a *aTeller) took() string { s := strings.Join(a.told, " "); a.told = nil; 
 func TestTeller(t *testing.T) {
 	url := storetest.Schema(t)
 	now := time.Now()
-	var dbs []*store.DB
 	open := func() *aTeller {
 		db, err := store.Open(t.Context(), store.Options{URL: url, Migrations: migrations})
 		if err != nil || db.Err() != nil {
 			t.Fatal(err, db.Err())
 		}
 		t.Cleanup(func() { db.Close() })
-		dbs = append(dbs, db)
 		a := &aTeller{}
-		a.teller = newTeller(db, func(cs []entityChange) {
+		a.teller = newTeller(db, func(_ context.Context, cs []entityChange, ids []string) error {
 			for _, c := range cs {
 				a.told = append(a.told, c.Change+":"+c.Kind+"/"+c.Name)
 			}
+			a.ids = append(a.ids, ids...)
+			if a.away {
+				return errors.New("core is away")
+			}
+			return nil
 		}, func() { a.reads++ })
 		a.now = func() time.Time { return now }
 		return a
@@ -109,13 +113,13 @@ func TestTeller(t *testing.T) {
 	}
 	b.serve(comp("two", "y"))
 	step(b, a)
-	if s := a.took(); s != "deleted:component/one" {
-		t.Errorf("b has it: %q", s)
+	if s := a.took(); s != "deleted:component/one" || a.ids[len(a.ids)-1] != a.ids[len(a.ids)-2] {
+		t.Errorf("b has it: %q, ids %v", s, a.ids)
 	}
 	step(a, b)
 
-	// a goes with a change it did not tell: b says that many changed. One
-	// that takes over with nothing missed says nothing.
+	// One that takes over with nothing missed says nothing, else exactly
+	// what was missed.
 	a.lead(false)
 	b.lead(true)
 	step(b)
@@ -123,28 +127,92 @@ func TestTeller(t *testing.T) {
 		t.Errorf("took over with nothing missed: %q", s)
 	}
 	b.lead(false)
-	b.serve(comp("two", "z"))
-	a.serve(comp("two", "z"))
+	b.serve(comp("two", "z"), comp("three", "z"))
+	a.serve(comp("two", "z"), comp("three", "z"))
 	step(a)
 	b.lead(true)
 	step(b)
-	if s := b.took(); s != "many:component/" {
-		t.Errorf("took over with a change missed: %q", s)
+	if s := b.took(); s != "created:component/three updated:component/two" && s != "updated:component/two created:component/three" {
+		t.Errorf("took over with changes missed: %q", s)
+	}
+	step(b)
+	if s := b.took(); s != "" {
+		t.Errorf("told again: %q", s)
 	}
 
-	// The database is away: each tells what it sees, what waited too.
+	// b dies once core has a change, before it says so: a tells of it again,
+	// under the same id.
 	b.serve(comp("two", "q"))
-	for _, db := range dbs {
-		db.Close()
-	}
-	now = now.Add(tellerDBGone + time.Second)
-	if b.step(context.Background()) == nil {
-		t.Fatal("a closed database works")
-	}
 	a.serve(comp("two", "q"))
-	if s := a.took() + "|" + b.took(); s != "updated:component/two|updated:component/two" {
-		t.Errorf("without the database: %q", s)
+	step(a)
+	b.away, b.ids, a.ids = true, nil, nil
+	if b.step(context.Background()) == nil {
+		t.Error("core takes nothing, and nobody hears of it")
 	}
+	b.lead(false)
+	a.lead(true)
+	step(a)
+	if s := a.took(); s != "updated:component/two deleted:component/three" || !slices.Equal(a.ids, b.ids) {
+		t.Errorf("told %q under %v, before that %v", s, a.ids, b.ids)
+	}
+	// The same change later has another id.
+	seen := slices.Clone(a.ids)
+	for _, owner := range []string{"r", "q"} {
+		a.serve(comp("two", owner))
+		b.serve(comp("two", owner))
+		step(b, a)
+	}
+	if ids := a.ids[len(seen):]; len(ids) != 2 || slices.Contains(seen, ids[1]) {
+		t.Errorf("ids %v after %v", ids, seen)
+	}
+	a.took()
+
+	// A record that doesn't fit what was told: consumers list again.
+	if _, err := a.db.Exec(t.Context(), `DELETE FROM told_entities`); err != nil {
+		t.Fatal(err)
+	}
+	a.lead(false)
+	a.serve(comp("two", "s"))
+	b.serve(comp("two", "s"))
+	step(a)
+	b.toldSeq = -1 // as one that just started
+	b.away = false
+	b.lead(true)
+	b.took()
+	step(b)
+	if s := b.took(); s != "many:component/" {
+		t.Errorf("without a record: %q", s)
+	}
+}
+
+// TestTellerSize: what was told is kept in a moment for a large catalog.
+func TestTellerSize(t *testing.T) {
+	db, err := store.Open(t.Context(), store.Options{URL: storetest.Schema(t), Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := &aTeller{}
+	sent := 0
+	a.teller = newTeller(db, func(_ context.Context, cs []entityChange, _ []string) error { sent += len(cs); return nil }, func() {})
+	var ents []*Entity
+	for i := range 20000 {
+		ents = append(ents, comp(fmt.Sprint("c", i), "x"))
+	}
+	a.serve(ents...)
+	a.lead(true)
+	began := time.Now()
+	if err := a.step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("20000 entities saved in", time.Since(began))
+	a.toldSeq = -1 // as one that just started
+	a.serve(ents[1:]...)
+	began = time.Now()
+	if err := a.step(t.Context()); err != nil || sent != 1 {
+		t.Fatalf("%d changes, %v", sent, err)
+	}
+	t.Log("read, and one change told, in", time.Since(began))
 }
 
 // TestTellerRun: replicas that run hand the telling on when one stops.
@@ -158,7 +226,10 @@ func TestTellerRun(t *testing.T) {
 		}
 		t.Cleanup(func() { db.Close() })
 		a := &aTeller{}
-		a.teller = newTeller(db, func(cs []entityChange) { told <- name + fmt.Sprint(len(cs)) }, func() {})
+		a.teller = newTeller(db, func(_ context.Context, cs []entityChange, _ []string) error {
+			told <- name + fmt.Sprint(len(cs))
+			return nil
+		}, func() {})
 		a.serve(comp("one", "x"))
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})

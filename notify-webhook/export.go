@@ -62,6 +62,11 @@ type exporter struct {
 	rv, saved string
 }
 
+const (
+	holdEvery = time.Second
+	lookupFor = time.Minute // how long an event waits for the list of types
+)
+
 // sender sends one subscription's queue.
 type sender struct {
 	kick chan struct{} // something was queued
@@ -205,7 +210,12 @@ func (e *exporter) heard(ctx context.Context, ev events.Received) {
 	if !complete {
 		e.missed.Store(true)
 	}
-	x, err := e.s.types.lookup(ctx, ev.Type)
+	var x *export
+	since := time.Now()
+	err := e.hold(ctx, func() (again bool, err error) {
+		x, err = e.s.types.lookup(ctx, ev.Type)
+		return time.Since(since) < lookupFor, err
+	})
 	if err != nil || x == nil {
 		// Core sends only exportable types: one not listed yet is a gap.
 		e.missed.Store(true)
@@ -227,13 +237,37 @@ func (e *exporter) heard(ctx context.Context, ev events.Received) {
 		if !about {
 			it = item{ID: newID(), At: it.At, Resync: resyncBulk}
 		}
-		e.add(ctx, sub.Ref, it)
+		// Core keeps the events: while the store is away this one waits, and
+		// those after it with it.
+		_ = e.hold(ctx, func() (bool, error) {
+			err := e.add(ctx, sub.Ref, it)
+			return errors.Is(err, store.ErrUnavailable), err
+		})
+	}
+}
+
+// hold calls do until it works, isn't worth trying again or ctx ends.
+func (e *exporter) hold(ctx context.Context, do func() (again bool, err error)) error {
+	for {
+		again, err := do()
+		if err == nil || !again {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			e.missed.Store(true)
+			return err
+		case <-time.After(holdEvery):
+		}
 	}
 }
 
 // add queues it for ref.
 func (e *exporter) add(ctx context.Context, ref string, it item) error {
 	dropped, err := e.q.add(ctx, ref, it, e.s.config().eventsMaxQueue())
+	if errors.Is(err, store.ErrUnavailable) && it.Resync == "" && ctx.Err() == nil {
+		return err // it is tried again
+	}
 	if err != nil {
 		slog.Error("cannot queue an event; its subscription is sent a resync once it can", "subscription", ref, "err", err)
 		e.missed.Store(true)

@@ -503,3 +503,24 @@ func TestFinishing(t *testing.T) {
 		t.Error("longer than core waits for a plugin to end, and than a lost lease has left")
 	}
 }
+
+// TestHold: an event that can't be kept now is tried until it can; one whose
+// turn ends meanwhile counts as missed.
+func TestHold(t *testing.T) {
+	e := &exporter{}
+	n := 0
+	err := e.hold(t.Context(), func() (bool, error) {
+		if n++; n < 2 {
+			return true, store.ErrUnavailable
+		}
+		return false, nil
+	})
+	if err != nil || n != 2 || e.missed.Load() {
+		t.Errorf("%v after %d tries, missed %v", err, n, e.missed.Load())
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	err = e.hold(ctx, func() (bool, error) { stop(); return true, store.ErrUnavailable })
+	if err == nil || !e.missed.Load() {
+		t.Errorf("its turn ended: %v, missed %v", err, e.missed.Load())
+	}
+}

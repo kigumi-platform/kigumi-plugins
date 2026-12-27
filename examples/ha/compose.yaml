@@ -1,0 +1,111 @@
+# kigumi with every part doubled, on one host, to try high availability:
+# two replicas of core behind a load balancer, two of each plugin that runs
+# apart, and one PostgreSQL. In production each replica is on a machine of
+# its own, and so is a standby of PostgreSQL. See README.md.
+name: kigumi-ha
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+# A replica of core. Each has a volume of its own, for its audit log.
+x-core: &core
+  <<: *hardened
+  image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+  depends_on: [postgres] # it may still be starting: core waits for it, and takes no traffic until then
+  stop_grace_period: 90s # it leaves the load balancer, then finishes requests and stops its plugins
+  secrets: [database-key, database-admin-url, postgres-ca, audit-key, notifications-token, notify-webhook-token]
+
+# A replica of a plugin that runs apart. The name in networks lists the
+# address of every replica: core finds them there (plugins[].url).
+x-plugin: &plugin
+  <<: *hardened
+  image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+
+x-notifications: &notifications
+  <<: *plugin
+  entrypoint: [/usr/lib/kigumi/plugins/notifications/notifications]
+  command: []
+  environment:
+    KIGUMI_PLUGIN_NAME: notifications
+    KIGUMI_LISTEN: :8080
+    KIGUMI_CORE: http://loadbalancer:8080
+    KIGUMI_TOKEN_FILE: /run/secrets/notifications-token
+    KIGUMI_DATABASE: core # a schema of its own in the database of kigumi.yml
+  healthcheck: {test: [CMD, /usr/lib/kigumi/plugins/notifications/notifications, -probe], interval: 10s, timeout: 5s, start_period: 60s}
+  networks: {default: {aliases: [notifications]}}
+  secrets: [notifications-token, postgres-ca]
+
+x-notify-webhook: &notify-webhook
+  <<: *plugin
+  entrypoint: [/usr/lib/kigumi/plugins/notify-webhook/notify-webhook]
+  command: []
+  environment:
+    KIGUMI_PLUGIN_NAME: notify-webhook
+    KIGUMI_LISTEN: :8080
+    KIGUMI_CORE: http://loadbalancer:8080
+    KIGUMI_TOKEN_FILE: /run/secrets/notify-webhook-token
+    KIGUMI_DATABASE: core
+  healthcheck: {test: [CMD, /usr/lib/kigumi/plugins/notify-webhook/notify-webhook, -probe], interval: 10s, timeout: 5s, start_period: 60s}
+  networks: {default: {aliases: [notify-webhook]}}
+  volumes: ["./webhook-secrets:/etc/kigumi/webhook-secrets:ro"]
+  secrets: [notify-webhook-token, postgres-ca]
+
+services:
+  loadbalancer:
+    <<: *hardened
+    image: docker.io/library/haproxy:3.2-alpine
+    ports: ["127.0.0.1:${KIGUMI_PORT:-8080}:8080"]
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+
+  kigumi-0:
+    <<: *core
+    environment:
+      KIGUMI_BASE_URL: http://127.0.0.1:${KIGUMI_PORT:-8080} # server.baseUrl in kigumi.yml
+      KIGUMI__AUDIT__INSTANCE: kigumi-0                      # its name, also on the Status page
+    volumes: ["./kigumi.yml:/etc/kigumi/kigumi.yml:ro", "./catalog:/etc/kigumi/catalog:ro", "kigumi-0-data:/data"]
+
+  kigumi-1:
+    <<: *core
+    environment:
+      KIGUMI_BASE_URL: http://127.0.0.1:${KIGUMI_PORT:-8080}
+      KIGUMI__AUDIT__INSTANCE: kigumi-1
+    volumes: ["./kigumi.yml:/etc/kigumi/kigumi.yml:ro", "./catalog:/etc/kigumi/catalog:ro", "kigumi-1-data:/data"]
+
+  notifications-0: *notifications
+  notifications-1: *notifications
+  notify-webhook-0: *notify-webhook
+  notify-webhook-1: *notify-webhook
+
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kigumi
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    healthcheck: {test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, postgres], interval: 2s, timeout: 5s, retries: 30}
+    volumes:
+      - ./postgres-setup.sh:/docker-entrypoint-initdb.d/kigumi.sh:ro
+      - postgres-data:/var/lib/postgresql/data
+    secrets: [postgres-password, postgres-tls-cert, postgres-tls-key, kigumi-admin-password]
+
+# Made by make-secrets.sh. Never commit them.
+secrets:
+  database-key: {file: ./secrets/database-key}
+  database-admin-url: {file: ./secrets/database-admin-url}
+  audit-key: {file: ./secrets/audit-key}
+  notifications-token: {file: ./secrets/notifications-token}
+  notify-webhook-token: {file: ./secrets/notify-webhook-token}
+  postgres-ca: {file: ./secrets/postgres-ca}
+  postgres-tls-cert: {file: ./secrets/postgres-tls-cert}
+  postgres-tls-key: {file: ./secrets/postgres-tls-key}
+  postgres-password: {file: ./secrets/postgres-password}
+  kigumi-admin-password: {file: ./secrets/kigumi-admin-password}
+
+volumes:
+  kigumi-0-data:
+  kigumi-1-data:
+  postgres-data:

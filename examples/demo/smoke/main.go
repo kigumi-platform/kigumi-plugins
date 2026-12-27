@@ -4228,6 +4228,9 @@ func monitoringReads(text string) []string {
 		"controller_reconcile_total":       "no plugin in the demo runs an SDK controller",
 		"kigumi_contract_violations_total": "each series starts at its first violation, as its document is known only then; smoke fails on one",
 	}
+	if os.Getenv("KIGUMI__DATABASE__URL") == "" {
+		absent["kigumi_database_up"] = "core has no database; smoke-postgres checks it"
+	}
 	var failures []string
 	for _, r := range reads {
 		if _, ok := absent[r.Metric]; ok || r.External != "" {

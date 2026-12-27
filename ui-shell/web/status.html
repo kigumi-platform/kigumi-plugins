@@ -9,13 +9,15 @@
 <style>
   .lede { margin-top: -0.25rem; }
   [hidden] { display: none !important; }
-  td time, td.num { white-space: nowrap; }
+  #replicas time, td.num { white-space: nowrap; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   .conds { display: flex; flex-wrap: wrap; gap: 0.375rem; }
   .why { margin: 0.375rem 0 0; padding: 0; list-style: none; }
   td .k-meta { display: block; margin-top: 0.25rem; }
   .each { margin-top: 0.375rem; }
   .each summary { cursor: pointer; white-space: nowrap; font-size: 0.8125rem; }
+  .each .conds { margin-top: 0.375rem; }
+  td > div > .each:first-child, td > div > div:empty + .each { margin-top: 0; }
   .each ul { margin: 0.375rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.375rem; }
 </style>
 </head>
@@ -68,7 +70,7 @@
       if (!iso || isNaN(d)) return muted("Unknown");
       const s = Math.round((d - Date.now()) / 1000);
       const [n, unit] = Math.abs(s) < 60 ? [s, "second"] : Math.abs(s) < 3600 ? [Math.round(s / 60), "minute"] : Math.abs(s) < 172800 ? [Math.round(s / 3600), "hour"] : [Math.round(s / 86400), "day"];
-      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, rtf.format(n, unit));
+      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, rtf.format(n, unit).replace(" ", "\u00a0"));
     }
 
     const tones = { ready: "ok", degraded: "warning", starting: "info", unhealthy: "danger", stopped: "danger" };
@@ -81,19 +83,25 @@
     // danger, Warning warning, Info none, as it is no problem.
     const falseTones = { Warning: "warning", Info: null };
     const problem = (c) => c.status === "False" && c.severity !== "Info";
-    function conditions(p) {
+    // Those that are met fold into one line, which stays open when was, the
+    // cell's content before, has it open.
+    function conditions(p, was) {
       const list = Array.isArray(p.conditions) ? p.conditions : [];
       if (!list.length) return p.message && p.status !== "ready" ? el("span", {}, String(p.message)) : muted("None reported");
-      const box = el("div", { class: "conds" }, ...list.map((c) => badge(
+      const pills = (cs) => el("div", { class: "conds" }, ...cs.map((c) => badge(
         String(c.type) + (c.reason ? ": " + c.reason : ""),
         c.status === "True" ? "ok" : c.status === "False" ? (c.severity in falseTones ? falseTones[c.severity] : "danger") : null,
         [String(c.type) + " is " + c.status + (c.status === "False" && c.severity ? " (" + c.severity + ")" : ""), c.message].filter(Boolean).join(". "))));
+      const met = list.filter((c) => c.status === "True"), rest = list.filter((c) => c.status !== "True");
+      const fold = met.length ? el("details", { class: "each", open: was.querySelector("details")?.open ? "" : null },
+        el("summary", {}, met.length + (met.length === 1 ? " check passed" : " checks passed")), pills(met)) : null;
+      const box = el("div", {}, rest.length ? pills(rest) : null);
       // Why each problem is, in the page, not only on hover.
       const why = list.filter((c) => problem(c) && c.message);
       const whyList = why.length ? el("ul", { class: "why" }, ...why.map((c) =>
         el("li", { class: "k-muted k-meta" }, String(c.type) + ": " + String(c.message)))) : null;
-      if (p.message && p.status !== "ready") return el("div", {}, box, whyList, el("span", { class: "k-muted k-meta" }, String(p.message)));
-      return whyList ? el("div", {}, box, whyList) : box;
+      if (p.message && p.status !== "ready") return el("div", {}, box, whyList, el("span", { class: "k-muted k-meta" }, String(p.message)), fold);
+      return el("div", {}, box, whyList, fold);
     }
 
     function breaker(b) {
@@ -110,7 +118,7 @@
     function access(p) {
       const who = p.trustRoot
         ? badge("Trust root", "warning", "Provides auth.v1, permission.v1 or catalog.v1, so no policy limits its calls")
-        : el("code", { title: "Identity for calls not made on behalf of a user" }, String(p.actsAs || ""));
+        : el("code", { title: "Identity for calls not made on behalf of a user" }, ...String(p.actsAs || "").split(/(?<=\/)/).flatMap((s) => [s, el("wbr")]));
       const withheld = Object.entries(p.withheld || {}).map(([cap, perms]) => cap + ": " + perms.join(", "));
       if (!withheld.length) return who;
       return el("div", {}, who, el("span", { class: "k-muted k-meta", title: "Denied on its calls for a person, whatever that person can do" },
@@ -213,7 +221,7 @@
       c[0].replaceChildren(el("strong", {}, "core"), el("span", { class: "k-muted k-meta" }, "kigumi itself"));
       c[1].replaceChildren(badge(bad.length ? "Needs attention" : "Ready", worst));
       c[2].replaceChildren(muted("—"));
-      c[3].replaceChildren(conditions({ conditions: conds, status: "ready" }));
+      c[3].replaceChildren(conditions({ conditions: conds, status: "ready" }, c[3]));
       for (const i of [4, 5, 6]) c[i].replaceChildren(muted("—"));
       c[7].hidden = !offer;
       if (tbody.firstChild !== coreRow) tbody.insertBefore(coreRow, tbody.firstChild);
@@ -239,7 +247,7 @@
         row.status.replaceChildren(badge(labels[p.status] || String(p.status), tones[p.status]));
         replicasOf(p, row.each);
         c[2].replaceChildren(ago(p.since));
-        c[3].replaceChildren(conditions(p));
+        c[3].replaceChildren(conditions(p, c[3]));
         c[4].replaceChildren(restarts(p));
         c[5].replaceChildren(breaker(p.breaker));
         c[6].replaceChildren(access(p));
@@ -258,10 +266,18 @@
     }
 
     async function restart(p, button) {
-      const ok = await shell.confirm({ title: "Restart " + p.name + "?",
-        message: "Core stops the plugin and starts it again. Its pages and API are unavailable until it's ready, usually a few seconds.",
+      // With some replicas not ready, those alone can restart.
+      const replicas = Array.isArray(p.replicas) ? p.replicas : [];
+      const down = replicas.filter((r) => r.state !== "ready").map((r) => r.name);
+      const some = down.length > 0 && down.length < replicas.length;
+      const named = down.length > 4 ? down.slice(0, 3).join(", ") + " and " + (down.length - 3) + " more" : down.join(", ");
+      const answer = await shell.confirm({ title: "Restart " + p.name + "?",
+        message: replicas.length > 1 && down.length < replicas.length ? "Replicas restart one after another, so the plugin stays available."
+          : "Core stops the plugin and starts it again. Its pages and API are unavailable until it's ready, usually a few seconds.",
+        checkbox: some ? { label: "Only restart replicas that aren't ready (" + named + ")", checked: true } : undefined,
         confirm: "Restart", tone: "danger" });
-      if (!ok) return;
+      if (!(some ? answer.confirmed : answer)) return;
+      const only = some && answer.checked ? "?only=notReady" : "";
       // refresh draws the button again, as Restarting… or as it is by then.
       const refresh = () => {
         button.disabled = false;
@@ -273,12 +289,16 @@
       refresh();
       let res, body = null;
       try {
-        res = await fetch("/_kigumi/plugins/" + encodeURIComponent(p.name) + "/restart", { method: "POST", headers: { Accept: "application/json" }, credentials: "same-origin" });
+        res = await fetch("/_kigumi/plugins/" + encodeURIComponent(p.name) + "/restart" + only, { method: "POST", headers: { Accept: "application/json" }, credentials: "same-origin" });
         body = await res.json();
       } catch {}
       if (res?.status !== 202) {
         restarting.delete(p.name);
         refresh();
+        if (body?.error?.code === "all_ready") {
+          shell.notify("Every replica of " + p.name + " is ready again. Nothing was restarted.", "ok");
+          return;
+        }
         const msg = body?.error?.message;
         shell.notify(msg ? String(msg) : "Couldn't restart it" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again.", "error");
         return;

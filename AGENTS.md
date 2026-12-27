@@ -16,6 +16,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `guides/` | Cross-plugin guides (pickers, expressions, backup) |
 | `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |
 | `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
+| `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
 | `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
 
 A plugin that connects a capability to one tool is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`; plugins that are a feature of their own keep a plain name, such as `catalog` or `workflows`.
@@ -30,7 +31,8 @@ make demo      # every plugin with sample data, http://127.0.0.1:8080
 make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
 make smoke-postgres   # the same with plugins' records in PostgreSQL, in a container (podman or docker)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
-make bundle    # core and every plugin in one image; examples/compose runs it
+make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
+make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
 ```
 
 - Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.
