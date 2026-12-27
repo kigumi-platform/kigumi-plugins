@@ -40,3 +40,5 @@ bin/
 # the copy of the demo's kigumi.yml the smoke test changes
 /examples/demo/.kigumi.smoke.yml
 /ui-shell/telemetry/node_modules/
+# tells the CI jobs' build caches apart
+/.cache-key

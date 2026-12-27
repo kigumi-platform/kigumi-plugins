@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
+        with: {go-version: stable, cache: false}
       - run: make checks
         working-directory: kigumi-plugins
 
@@ -44,7 +44,7 @@ jobs:
         image: postgres:17-alpine
         env: {POSTGRES_PASSWORD: test}
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-retries 30
     env:
       KIGUMI_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     steps:
@@ -52,8 +52,12 @@ jobs:
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+      # A cache is saved once per key, by the first job done: one for each part.
+      - run: echo "${{ matrix.shard }}" > kigumi-plugins/.cache-key
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
+        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum\nkigumi-plugins/.cache-key"}
+      # Tests skip without these, so a runner that lacks one must fail.
+      - run: which git jq node pkill setsid
       - run: make test-shard SHARD=${{ matrix.shard }}
         working-directory: kigumi-plugins
 
@@ -88,8 +92,9 @@ jobs:
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false, fetch-depth: 0}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
+      - if: matrix.for == 'vuln'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache: false}
       - run: make scan-${{ matrix.for }}
         working-directory: kigumi-plugins
 

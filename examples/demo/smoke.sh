@@ -88,4 +88,10 @@ if grep -i 'contract' "$log" >&2; then
 	echo "core logged the contract problems above ($log)" >&2
 	ok=false
 fi
+# And a healthy start that looks broken: a plugin core refuses while it starts,
+# or one that takes the empty config it starts with for its own.
+if grep -e 'plugin token required' -e 'ignoring invalid KIGUMI_CONFIG' "$log" >&2; then
+	echo "plugins logged the errors above while they started ($log)" >&2
+	ok=false
+fi
 $ok

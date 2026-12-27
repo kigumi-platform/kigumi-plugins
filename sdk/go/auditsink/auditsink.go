@@ -490,10 +490,13 @@ func serve(p Plugin, addr string, getenv func(string) string) error {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := NewServer(p, getenv("KIGUMI_PLUGIN_NAME"), token)
-	if raw := strings.TrimSpace(getenv("KIGUMI_CONFIG")); raw != "" {
+	// Core sends "{}" until it has read the manifest, then the real config.
+	if raw := strings.TrimSpace(getenv("KIGUMI_CONFIG")); raw != "" && raw != "{}" {
 		if err := s.Configure([]byte(raw)); err != nil {
 			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
 		}
+	} else {
+		slog.Info("waiting for configuration from core")
 	}
 	ln, cleanup, err := listener.Open(addr)
 	if err != nil {
