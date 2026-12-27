@@ -14,6 +14,9 @@
   .conds { display: flex; flex-wrap: wrap; gap: 0.375rem; }
   .why { margin: 0.375rem 0 0; padding: 0; list-style: none; }
   td .k-meta { display: block; margin-top: 0.25rem; }
+  .each { margin-top: 0.375rem; }
+  .each summary { cursor: pointer; white-space: nowrap; font-size: 0.8125rem; }
+  .each ul { margin: 0.375rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.375rem; }
 </style>
 </head>
 <body>
@@ -22,11 +25,19 @@
     <h1>Status</h1>
     <button type="button" class="secondary k-small" id="refresh" hidden>Refresh</button>
   </div>
-  <p class="k-muted lede">Health of core and every plugin, updated every 2 seconds: whether each takes traffic, what it reports, restarts, its circuit breaker, and the identity its calls use.</p>
+  <p class="k-muted lede">Health of core and every plugin, updated every few seconds: whether each takes traffic, what it reports, restarts, its circuit breaker, and the identity its calls use.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
     <p id="summary"></p>
+    <section id="replicas" hidden>
+      <h2>Replicas of core</h2>
+      <table class="k-middle">
+        <thead><tr><th>Replica</th><th>Status</th><th>Version</th><th>Started</th><th>Last seen</th><th>Config</th><th>Action required</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <h2 id="plugins-title" hidden>Plugins</h2>
     <table id="plugins" class="k-middle">
       <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
@@ -147,6 +158,43 @@
       return b;
     }
 
+    // renderReplicas lists core's replicas once there are several, with what
+    // differs between them.
+    const replicaStates = { ready: ["Ready", "ok"], notReady: ["Not ready", "danger"], missing: ["Not responding", "danger"], waiting: ["Waiting", "warning"], unreachable: ["Not responding", "danger"] };
+    const replicaBadge = (r) => badge(...(replicaStates[r.state] || [String(r.state), null]));
+    function renderReplicas(list) {
+      const several = list.length > 1;
+      $("replicas").hidden = $("plugins-title").hidden = !several;
+      if (!several) return;
+      const alive = list.filter((r) => r.state !== "missing");
+      const differs = (k) => new Set(alive.map((r) => r[k])).size > 1;
+      const versions = differs("version"), configs = differs("config");
+      $("replicas").querySelector("tbody").replaceChildren(...list.map((r) => {
+        const todo = r.state === "missing" ? "Stopped unexpectedly. Check its logs, then start it again."
+          : (r.conditions || []).filter((c) => c.status === "False" && c.message && (problem(c) || c.reason === "RestartNeeded")).map((c) => c.message).join(". ");
+        return el("tr", { "data-replica": r.name },
+          el("td", {}, el("strong", {}, String(r.name)), r.self ? el("span", { class: "k-muted k-meta", title: "The replica that answers your browser" }, "Current connection") : null),
+          el("td", {}, replicaBadge(r)),
+          el("td", {}, versions && r.state !== "missing" ? badge(String(r.version || "Unknown"), "warning", "Replicas run different versions") : String(r.version || "Unknown")),
+          el("td", {}, ago(r.started)),
+          el("td", {}, ago(r.seen)),
+          el("td", {}, configs && r.state !== "missing" ? badge(String(r.config), "warning", "Replicas have different configs") : r.state === "missing" ? muted("—") : "Same"),
+          el("td", {}, todo ? todo.charAt(0).toUpperCase() + todo.slice(1) : muted("None")));
+      }));
+    }
+
+    // replicasOf updates a plugin's list of replicas in place, so one that
+    // is open stays open.
+    function replicasOf(p, box) {
+      const list = Array.isArray(p.replicas) ? p.replicas : [];
+      box.hidden = !list.length;
+      if (!list.length) return;
+      const ready = list.filter((r) => r.state === "ready").length;
+      box.firstChild.textContent = ready + " of " + list.length + (list.length === 1 ? " replica ready" : " replicas ready");
+      box.lastChild.replaceChildren(...list.map((r) => el("li", {}, replicaBadge(r), " " + r.name,
+        r.message ? el("span", { class: "k-muted k-meta" }, String(r.message)) : null)));
+    }
+
     // rows keeps each plugin's row, so a refresh changes cells in place:
     // a button being clicked or focused is never swapped out under the
     // pointer, and only its own state changes it.
@@ -180,12 +228,16 @@
         if (!row) {
           const cells = Array.from({ length: 8 }, () => el("td"));
           cells[4].className = "num";
-          row = { tr: el("tr", {}, ...cells), cells, state: null };
+          const status = el("span");
+          const each = el("details", { class: "each", hidden: "" }, el("summary"), el("ul"));
+          cells[1].append(status, each);
+          row = { tr: el("tr", {}, ...cells), cells, state: null, status, each };
           rows.set(p.name, row);
         }
         const c = row.cells;
         c[0].replaceChildren(el("strong", {}, String(p.name)), el("span", { class: "k-muted k-meta" }, String(p.version || "")));
-        c[1].replaceChildren(badge(labels[p.status] || String(p.status), tones[p.status]));
+        row.status.replaceChildren(badge(labels[p.status] || String(p.status), tones[p.status]));
+        replicasOf(p, row.each);
         c[2].replaceChildren(ago(p.since));
         c[3].replaceChildren(conditions(p));
         c[4].replaceChildren(restarts(p));
@@ -261,6 +313,7 @@
       const offer = body?.restart === true && items.some((p) => p.managed);
       $("actions-head").hidden = !offer;
       const coreConds = Array.isArray(body?.core?.conditions) ? body.core.conditions : [];
+      renderReplicas(Array.isArray(body?.core?.replicas) ? body.core.replicas : []);
       renderCore(coreConds, offer);
       render(items, offer);
       // The summary counts what needs attention: core's problems, plugins
@@ -273,7 +326,7 @@
         reporting.length ? badge(reporting.length + (reporting.length === 1 ? " plugin reports" : " plugins report") + " problems", "warning",
           reporting.map((p) => p.name).join(", ")) : null,
       ].filter(Boolean);
-      $("summary").replaceChildren(...(parts.length ? parts : [badge("All " + items.length + " plugins ready", "ok")]));
+      $("summary").replaceChildren(...(parts.length ? parts.flatMap((p) => [p, " "]) : [badge("All " + items.length + " plugins ready", "ok")]));
       // Core's version, which admins see even with server.hideVersion.
       if (typeof body?.version === "string" && body.version) {
         $("summary").append(" ", el("span", { class: "k-muted k-meta", id: "core-version" }, "kigumi " + body.version));

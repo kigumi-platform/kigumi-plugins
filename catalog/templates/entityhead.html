@@ -26,8 +26,8 @@
 {{end}}{{with $.EntityProblems}}<details class="k-banner k-tone-{{.Tone}} entity-problems"><summary>⚠ {{.Summary}} about this entity</summary>
 <ul>{{range .}}<li>{{template "problem" .}}</li>
 {{end}}</ul></details>
-{{end}}{{with $.EntityStatus}}<details class="k-banner k-tone-{{.Tone}} entity-problems entity-status"{{if .Failing}} open{{end}}><summary>{{if .Failing}}⚠{{else}}✓{{end}} Status: {{.Summary}}</summary>
-<ul>{{range .Items}}<li><strong>{{.Plugin}}</strong>{{if .Stale}} <span class="k-badge" title="The entity has changed since {{.Plugin}} last reported">may be out of date</span>{{end}}
+{{end}}{{with $.EntityStatus}}<details class="k-banner k-tone-{{.Tone}} entity-problems entity-status"{{if or .Failing .Unavailable}} open{{end}}><summary>{{if or .Failing .Unavailable}}⚠{{else}}✓{{end}} Status: {{.Summary}}</summary>
+{{if .Unavailable}}<p>Couldn't load what plugins report about this entity. Try again shortly.</p>{{end}}<ul>{{range .Items}}<li><strong>{{.Plugin}}</strong>{{if .Stale}} <span class="k-badge" title="The entity has changed since {{.Plugin}} last reported">may be out of date</span>{{end}}
 <ul>{{range .Conditions}}<li><span class="k-badge k-tone-{{.Tone}}" title="{{.Type}} is {{.Status}} since {{.LastTransitionTime.Format "2006-01-02 15:04:05 MST"}}">{{.Type}}{{if ne .Status "True"}}: {{or .Reason .Status}}{{end}}</span>{{with .Message}} {{.}}{{end}}</li>
 {{end}}</ul></li>
 {{end}}</ul></details>

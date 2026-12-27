@@ -108,7 +108,7 @@ func ingest(tx *records.Tx, b auditsink.Batch) (ingestResult, error) {
 		return res, err
 	}
 	if b.Log != nil {
-		if err := setHolds(tx, b.Log.Holds); err != nil {
+		if err := setHolds(tx, b.Log.Holds, b.Log.HoldsAt); err != nil {
 			return res, err
 		}
 	}

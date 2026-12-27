@@ -50,9 +50,13 @@ func typeLike(t string) string {
 	return escapeLike(t)
 }
 
+// holdsAhead is how far core's clock may be ahead of this one.
+const holdsAhead = 5 * time.Minute
+
 // setHolds replaces the copy of the holds with those core sent, the active
-// ones, unless they are the same.
-func setHolds(tx *records.Tx, holds []specaudit.Hold) error {
+// ones as of at, unless they are the same or it has later ones: another
+// replica's batch may have come first.
+func setHolds(tx *records.Tx, holds []specaudit.Hold, at time.Time) error {
 	active := map[string]specaudit.Hold{}
 	for _, h := range holds {
 		if h.Active() {
@@ -65,8 +69,21 @@ func setHolds(tx *records.Tx, holds []specaudit.Hold) error {
 	}
 	sum := sha256.Sum256(b)
 	now, was := hex.EncodeToString(sum[:]), ""
-	if err := tx.Row(`SELECT holds FROM state WHERE one = 1`, nil, &was); err != nil || was == now {
+	var wasAt int64
+	if err := tx.Row(`SELECT holds, holds_at FROM state WHERE one = 1`, nil, &was, &wasAt); err != nil {
 		return err
+	}
+	if !at.IsZero() {
+		// A time that has not come is of a clock that was wrong.
+		if at.UnixNano() < wasAt && wasAt < time.Now().Add(holdsAhead).UnixNano() {
+			return nil
+		}
+		if _, err := tx.Exec(`UPDATE state SET holds_at = ? WHERE one = 1`, at.UnixNano()); err != nil {
+			return err
+		}
+	}
+	if was == now {
+		return nil
 	}
 	if _, err := tx.Exec(`DELETE FROM holds`); err != nil {
 		return err

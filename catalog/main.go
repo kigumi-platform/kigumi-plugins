@@ -107,7 +107,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 		shutdownTracing(ctx)
 	}()
 	if records.DataDir == "" && records.URL == "" && records.Ask == nil {
-		slog.Warn("KIGUMI_DATA_DIR is not set; nobody can star entities")
+		slog.Warn("KIGUMI_DATA_DIR is not set; nobody can star entities, and statuses are lost at a restart")
 	} else {
 		records.Migrations = migrations
 		db, err := store.Open(context.Background(), records)
@@ -115,7 +115,15 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 			return err
 		}
 		defer db.Close()
-		s.stars = &starStore{db}
+		s.stars, s.statuses = &starStore{db}, newStatusStore(db)
+		if db.Engine() == store.Postgres {
+			s.teller = newTeller(db, s.publish, func() {
+				select {
+				case s.refreshNow <- struct{}{}:
+				default:
+				}
+			})
+		}
 	}
 	if name != "" {
 		s.name = name
@@ -143,6 +151,11 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 	go func() { errc <- hs.Serve(ln) }()
 	if s.events != nil {
 		go s.events.Run(ctx)
+	}
+	if s.teller != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); s.teller.run(ctx) }()
+		defer func() { stop(); <-done }() // before the database closes
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

@@ -91,34 +91,35 @@ func TestEntityStatusAPI(t *testing.T) {
 
 // A status the entity changed after is stale; one of an entity gone goes.
 func TestEntityStatusStaleAndPruned(t *testing.T) {
-	st := newStatusStore()
+	st, ctx := newStatusStore(nil), t.Context()
+	of := func(ref string, print [sha256.Size]byte) []entityStatus { got, _ := st.of(ctx, ref, print); return got }
 	a, b := sha256.Sum256([]byte("a")), sha256.Sum256([]byte("b"))
 	conds := func() []statusCondition { return []statusCondition{{Type: "Ready", Status: "True"}} }
-	if changed, _ := st.set("group:default/g1", "p", conds(), a, time.Unix(1, 0)); !changed {
+	if changed, _ := st.set(ctx, "group:default/g1", "p", conds(), a, time.Unix(1, 0)); !changed {
 		t.Fatal("first report changed nothing")
 	}
-	if changed, _ := st.set("group:default/g1", "p", conds(), a, time.Unix(2, 0)); changed {
+	if changed, _ := st.set(ctx, "group:default/g1", "p", conds(), a, time.Unix(2, 0)); changed {
 		t.Error("the same report changed something")
 	}
-	if got := st.of("group:default/g1", a); len(got) != 1 || got[0].Stale || !got[0].Updated.Equal(time.Unix(1, 0).UTC()) {
+	if got := of("group:default/g1", a); len(got) != 1 || got[0].Stale || !got[0].Updated.Equal(time.Unix(1, 0).UTC()) {
 		t.Errorf("%+v", got)
 	}
-	if got := st.of("group:default/g1", b); !got[0].Stale {
+	if got := of("group:default/g1", b); !got[0].Stale {
 		t.Error("not stale after the entity changed")
 	}
 	// Reporting the same again after the entity changed is not stale.
-	if changed, _ := st.set("group:default/g1", "p", conds(), b, time.Unix(3, 0)); !changed || st.of("group:default/g1", b)[0].Stale {
+	if changed, _ := st.set(ctx, "group:default/g1", "p", conds(), b, time.Unix(3, 0)); !changed || of("group:default/g1", b)[0].Stale {
 		t.Error("still stale after reporting on the changed entity")
 	}
-	st.set("group:default/g9", "p", conds(), a, time.Unix(1, 0))
-	st.prune(buildIndex([]*Entity{{APIVersion: "kigumi/v1", Kind: "Group", Metadata: Metadata{Namespace: "default", Name: "g1"}, Spec: map[string]any{}}}, nil))
-	if st.n != 1 || len(st.of("group:default/g9", a)) != 0 || len(st.of("group:default/g1", a)) != 1 {
+	st.set(ctx, "group:default/g9", "p", conds(), a, time.Unix(1, 0))
+	st.prune(ctx, buildIndex([]*Entity{{APIVersion: "kigumi/v1", Kind: "Group", Metadata: Metadata{Namespace: "default", Name: "g1"}, Spec: map[string]any{}}}, nil), time.Unix(4, 0))
+	if st.n != 1 || len(of("group:default/g9", a)) != 0 || len(of("group:default/g1", a)) != 1 {
 		t.Errorf("prune: n=%d", st.n)
 	}
 	for i := range maxReportersEach - 1 {
-		st.set("group:default/g1", "p"+string(rune('a'+i)), conds(), a, time.Unix(1, 0))
+		st.set(ctx, "group:default/g1", "p"+string(rune('a'+i)), conds(), a, time.Unix(1, 0))
 	}
-	if _, err := st.set("group:default/g1", "late", conds(), a, time.Unix(1, 0)); err == nil {
+	if _, err := st.set(ctx, "group:default/g1", "late", conds(), a, time.Unix(1, 0)); err == nil {
 		t.Error("more reporters than the limit")
 	}
 }

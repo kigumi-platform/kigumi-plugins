@@ -74,7 +74,7 @@ st.Clear(ref)                // when the plugin no longer acts on it
 - **`Ready`** (`catalog.ConditionReady`) sums up the others. Every plugin that acts on an entity reports it.
 - **`Severity`** says how bad `False` is. `SeverityError` is the default. Error and `SeverityWarning` count as problems on the page. `SeverityInfo` doesn't, such as for a schedule paused on purpose.
 - **`Report`** changes only the conditions you give it. The others stay.
-- **`Report`, `Remove` and `Clear` never block.** `Run` sends changes, tries again while the catalog is away, and sends everything again every two minutes (`WithStatusResend`), since the catalog keeps status in memory.
+- **`Report`, `Remove` and `Clear` never block.** `Run` sends changes, tries again while the catalog is away, and sends everything again every two minutes (`WithStatusResend`), since a catalog without a database keeps status in memory.
 
 **When several replicas of your plugin run,** each sends its whole set of conditions. If all replicas work a condition out from the catalog, they agree. If only one replica sees it, such as how the last delivery went, report it with `catalog/observed`. It keeps the condition in your [store](running.md#store), one for each entity, so every replica reports the same:
 

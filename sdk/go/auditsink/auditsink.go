@@ -105,8 +105,8 @@ type Batch struct {
 	// Keys are the public keys, PEM, of the checkpoints among Events, by
 	// key id.
 	Keys map[string]string `json:"keys,omitempty"`
-	// Log says how core keeps its own log, when core says: a core from
-	// before leaves it out.
+	// Log says how core keeps its own log; nil while core cannot read its
+	// legal holds: go on with those you have.
 	Log *Log `json:"log,omitempty"`
 }
 
@@ -118,6 +118,9 @@ type Log struct {
 	// your retention says. Each placing and release is an event, so the
 	// batch that holds it brings the holds as they are after it.
 	Holds []specaudit.Hold `json:"holds"`
+	// HoldsAt is when core read the holds. Its replicas share them, and
+	// their batches can arrive out of order: keep those of the latest.
+	HoldsAt time.Time `json:"holdsAt,omitzero"`
 }
 
 // Event is what a sink may need of an event to file it.

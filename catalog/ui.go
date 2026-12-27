@@ -497,7 +497,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	v.Entity = rs.redact(x, e)
 	v.EntityProblems = rowsOf(v.Prefix, x, rs, probs)
-	v.EntityStatus = s.statusOf(x, e)
+	v.EntityStatus = s.statusOf(r.Context(), x, e)
 	user, _ := s.starrer(r.Context(), identity)
 	if user != "" && s.stars != nil {
 		if refs, ok := s.stars.shown(r.Context(), user); ok {

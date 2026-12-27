@@ -167,7 +167,7 @@ Plugins that act on an entity report what they see as conditions ([`entity-statu
 - Every plugin that acts on the entity reports `Ready`, its summary. It comes first.
 - When one is a problem, the section is open and takes the colour of the worst. A problem is a condition that is `False`, unless its `severity` is `Info`.
 - When the entity has changed since the report, the status shows as possibly out of date.
-- Nobody edits a status. The catalog keeps them in memory, by plugin, and works out the transition times. They go when the entity goes.
+- Nobody edits a status. The catalog keeps them in its store, by plugin, and works out the transition times. They go when the entity goes.
 
 ## Kind colours and icons
 
@@ -233,7 +233,7 @@ The plugin keeps stars in its [database](../../kigumi/docs/configuration/databas
 
 ## Live changes
 
-When sources change what the catalog serves, it publishes `catalog.entity.changed.v1` for each entity created, updated or deleted. Permissions, webhooks, notification routing, workflows, validation and docs then act in moments, not at their next poll. The [`catalog.v1` contract](../../kigumi/spec/capabilities/catalog.v1/openapi.yml) describes the event.
+When sources change what the catalog serves, it publishes `catalog.entity.changed.v1` for each entity created, updated or deleted. Permissions, webhooks, notification routing, workflows, validation and docs then act in moments, not at their next poll. With several replicas of the catalog, one of them publishes, once all of them serve the change. The [`catalog.v1` contract](../../kigumi/spec/capabilities/catalog.v1/openapi.yml) describes the event.
 
 ## Permissions
 

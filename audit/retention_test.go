@@ -217,3 +217,39 @@ func TestHoldMatchAgreesWithCore(t *testing.T) {
 		}
 	})
 }
+
+// Replicas' batches can arrive out of order: the holds core read last stay,
+// but a time that has not come yet does not keep new ones out.
+func TestHoldsLatest(t *testing.T) {
+	onBoth(t, func(t *testing.T) {
+		wd := newWorld(t)
+		now := time.Now()
+		chains := map[string]*chain{"kigumi-0": newChain("kigumi-0"), "kigumi-1": newChain("kigumi-1")}
+		for _, tc := range []struct {
+			what, instance string
+			at             time.Time
+			hold           bool
+			want           int64
+		}{
+			{"placed", "kigumi-0", now, true, 1},
+			{"read before that", "kigumi-1", now.Add(-time.Second), false, 1},
+			{"released", "kigumi-1", now.Add(time.Second), false, 0},
+			{"read before that", "kigumi-0", now, true, 0},
+			{"a clock far ahead", "kigumi-0", now.Add(time.Hour), false, 0},
+			{"placed since", "kigumi-1", now.Add(2 * time.Second), true, 1},
+		} {
+			c := chains[tc.instance]
+			b := c.batch(c.write(ev{typ: "a.b.c", actor: bob, at: now}))
+			var holds []specaudit.Hold
+			if tc.hold {
+				holds = []specaudit.Hold{{ID: "hold-1", Reason: "r", Source: specaudit.HoldAPI, Created: now}}
+			}
+			b = withHolds(b, holds...)
+			b.Log.HoldsAt = tc.at
+			wd.send(b)
+			if n, err := wd.s.store.activeHolds(t.Context()); err != nil || n != tc.want {
+				t.Errorf("%s: %d holds, want %d (%v)", tc.what, n, tc.want, err)
+			}
+		}
+	})
+}

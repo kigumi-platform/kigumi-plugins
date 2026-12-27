@@ -57,7 +57,7 @@ func newTestServer(t *testing.T) (*server, *fakeTicks) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	s.stars = &starStore{db}
+	s.stars, s.statuses = &starStore{db}, newStatusStore(db)
 	ft := &fakeTicks{ch: make(chan time.Time), done: make(chan struct{})}
 	s.newTicker, s.ticked = ft.newTicker, ft.polled
 	c := newTestCore(t)

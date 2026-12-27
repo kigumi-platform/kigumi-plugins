@@ -20,6 +20,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -91,6 +92,8 @@ type server struct {
 	health       health.Conditions
 	events       *events.Publisher         // nil without core: no change events
 	statuses     *statusStore              // what plugins observe about entities (see status.go)
+	teller       *teller                   // with PostgreSQL, which replicas share (see teller.go)
+	refreshNow   chan struct{}             // holds one: read the sources now
 	configured   atomic.Bool               // it has a config; idx may be nil while it loads for the first time
 	sourcesReady atomic.Bool               // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated] // what entity validators last said (see validators.go)
@@ -149,9 +152,10 @@ func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout, Transport: logs.Transport(nil)}, sourceClient: &http.Client{Timeout: sourceTimeout, Transport: logs.Transport(nil)}}
 	s.health.ReadyWhen(health.Configured, "SourcesListed")
-	s.health.SetSeverity(store.StoreReady, health.SeverityWarning) // only the stars need it
+	s.health.SetSeverity(store.StoreReady, health.SeverityWarning) // only the stars and statuses need it
 	s.health.SetSeverity("KindStyles", health.SeverityWarning)     // icons alike, nothing broken
-	s.statuses = newStatusStore()
+	s.statuses = newStatusStore(nil)
+	s.refreshNow = make(chan struct{}, 1)
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -401,6 +405,7 @@ func (s *server) applyConfig(raw []byte) error {
 			case <-ticks:
 				ticked = true
 			case <-soon:
+			case <-s.refreshNow:
 			}
 			soon = nil
 			if s.poll(ctx, p) {
@@ -435,7 +440,9 @@ func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
 	// Out of the lock, on the poller's goroutine: its rounds run one after
 	// another, so the events keep the order of the swaps.
 	if idx != nil {
-		s.statuses.prune(idx)
+		if err := s.statuses.prune(ctx, idx, time.Now()); err != nil {
+			slog.WarnContext(ctx, "cannot remove the statuses of entities that are gone; trying again later", "err", err)
+		}
 		s.publishChanges(old, idx)
 		s.countIndex(idx)
 	}

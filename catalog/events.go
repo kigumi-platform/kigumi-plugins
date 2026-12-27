@@ -94,21 +94,36 @@ func entityChanges(old, cur *index) []entityChange {
 	if len(out) <= maxChangeEvents {
 		return out
 	}
-	out = out[:0]
-	refs := make([]string, 0, len(kinds))
-	for k := range kinds {
+	return manyOf(kinds)
+}
+
+// manyOf is a change "many" for each kind of names, kind refs with the kind
+// as entities spell it.
+func manyOf(names map[string]string) []entityChange {
+	refs := make([]string, 0, len(names))
+	for k := range names {
 		refs = append(refs, k)
 	}
 	sort.Strings(refs)
+	out := make([]entityChange, 0, len(refs))
 	for _, k := range refs {
-		out = append(out, entityChange{Kind: k, KindName: kinds[k], Change: changeMany})
+		out = append(out, entityChange{Kind: k, KindName: names[k], Change: changeMany})
 	}
 	return out
 }
 
-// publishChanges tells the hub what changed from old to cur.
+// publishChanges tells the hub what changed from old to cur, with several
+// replicas once all of them have it (see teller.go).
 func (s *server) publishChanges(old, cur *index) {
 	changes := entityChanges(old, cur)
+	if s.teller != nil {
+		s.teller.swapped(cur, changes)
+		return
+	}
+	s.publish(changes)
+}
+
+func (s *server) publish(changes []entityChange) {
 	if len(changes) == 0 || s.events == nil {
 		return
 	}

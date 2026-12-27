@@ -28,7 +28,7 @@ import (
 const (
 	statusPath = "/_kigumi/cap/entity-status.v1/entities/"
 	// DefaultStatusResend is how often a StatusReporter sends every
-	// status again: the catalog keeps them in memory, so one that
+	// status again: the catalog may have lost them, so one that
 	// restarted has them back within it.
 	DefaultStatusResend = 2 * time.Minute
 )

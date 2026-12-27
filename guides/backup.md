@@ -28,7 +28,7 @@ Plugins that aren't listed here keep nothing.
 | `auth-token` | `store.db` | API tokens' hashes, owners and dates; never the tokens | Yes | Every API token stops working |
 | `auth-token` | `token.key` | Hashes the tokens; in production `keyFile` instead | Key, apart | Every API token stops working |
 | `calendar` | `store.db` | People's calendar choices | Yes | People choose their layers again |
-| `catalog` | `store.db` | People's starred entities | Yes | Stars are gone |
+| `catalog` | `store.db` | People's starred entities, what plugins report about entities | Yes | Stars are gone. Plugins report again within minutes |
 | `catalog-source-git` | `checkout/` | Clones of the repositories | Cache | Cloned again at start |
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `store.db` | Users seen signing in | Cache | Users come back as they sign in |
