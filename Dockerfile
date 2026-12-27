@@ -15,9 +15,9 @@
 # Base images are pinned by digest, so a build is the same build until the
 # pins are moved on purpose. RUNTIME_IMAGE is distroless static for every
 # plugin but those that run git (make image picks GIT_IMAGE for them).
-ARG GO_IMAGE=docker.io/library/golang:1.27.2-bookworm@sha256:55395706e9703db746cc507abfc4eb2aea75918f8a8024e4848e2cb81004f5ad
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d
-ARG GIT_IMAGE=cgr.dev/chainguard/git:latest@sha256:98750b70d471bf502d527d398dc4c322f896842108a94ad1f52401f7f3624991
+ARG GO_IMAGE=docker.io/library/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG GIT_IMAGE=cgr.dev/chainguard/git:latest@sha256:f5b448450c84aa50c5ca5032ad9c72e1ea58a3fe1a639f7ef0500cc7c5791958
 
 # The source: this repository at /src/kigumi-plugins and core's next to it,
 # where the plugins' replace directives look.
