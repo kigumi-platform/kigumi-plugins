@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// picker.js, pager.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, icons.svg and the fonts, either at its root or
+// picker.js, pager.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, icons.svg, logo.svg and the fonts, either at its root or
 // under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
@@ -92,16 +92,25 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if n := bytes.Count(js, []byte(configLine)); n != 1 {
 		return nil, fmt.Errorf("render: shell.js must contain %q exactly once, found %d", configLine, n)
 	}
+	// kigumi's own logo shows until one is configured.
+	logo := cfg.logo
+	if logo == nil {
+		b, err := read("logo.svg")
+		if err != nil {
+			return nil, err
+		}
+		logo = &brandImage{body: b, contentType: "image/svg+xml"}
+	}
 	// The shell learns the branding images' URLs; the favicon defaults to the
-	// logo. Absent keys mean none.
+	// logo. An absent logoDark means none.
 	shellConf := map[string]any{"title": cfg.Title}
-	images := map[string]*brandImage{"logo": cfg.logo, "logo-dark": cfg.logoDark, "favicon": cfg.favicon}
+	images := map[string]*brandImage{"logo": logo, "logo-dark": cfg.logoDark, "favicon": cfg.favicon}
 	for key, name := range map[string]string{"logo": "logo", "logoDark": "logo-dark", "favicon": "favicon"} {
 		if images[name] != nil {
 			shellConf[key] = uiURL + name
 		}
 	}
-	if cfg.favicon == nil && cfg.logo != nil {
+	if cfg.favicon == nil {
 		shellConf["favicon"] = uiURL + "logo"
 	}
 	if cfg.Header != nil {

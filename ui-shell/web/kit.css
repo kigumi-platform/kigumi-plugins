@@ -58,7 +58,7 @@
   --k-gap: 1rem;
   --k-font: "Inter", -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --k-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --k-logo-height: 1.6rem; /* a configured logo in the shell's top bar */
+  --k-logo-height: 1.6rem; /* the logo in the shell's top bar */
   --k-surface: #ffffff;
   --k-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03);
   /* <kigumi-shell> geometry, read by shell.js (var(--k-shell-*, same fallback))

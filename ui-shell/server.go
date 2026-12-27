@@ -266,7 +266,7 @@ func (s *server) manifest() map[string]any {
 				"title":    map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
 				"colors":   colorsSchema(),
 				"styles":   stylesSchema(),
-				"logo":     map[string]any{"type": "string", "description": "Path of an SVG, PNG or WebP logo shown in the top bar (at most 512 KiB)"},
+				"logo":     map[string]any{"type": "string", "description": "Path of an SVG, PNG or WebP logo shown in the top bar (at most 512 KiB); default: kigumi's"},
 				"logoDark": map[string]any{"type": "string", "description": "Path of the logo for the dark theme; needs logo"},
 				"favicon":  map[string]any{"type": "string", "description": "Path of an ICO, PNG, SVG or WebP favicon; default: the logo"},
 				"css":      map[string]any{"type": "string", "description": "Path of a stylesheet appended to kit.css (at most 256 KiB)"},

@@ -129,7 +129,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 	body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
-	if !strings.Contains(body, `{"title":"kigumi"}`) {
+	if !strings.Contains(body, `"title":"kigumi"}`) {
 		t.Errorf("default title missing: %q", body)
 	}
 	if !strings.Contains(do(s, "GET", "/_kigumi/cap/ui.v1/kit.css", "").Body.String(), "--k-primary: #2457c5;") {
@@ -172,7 +172,7 @@ func TestConfigHeader(t *testing.T) {
 		t.Error("empty header dropped")
 	}
 	do(s, "PUT", "/_kigumi/config", `{}`)
-	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `const CONFIG = {"title":"kigumi"};`) {
+	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
 		t.Error("unset header in the shell's config")
 	}
 }

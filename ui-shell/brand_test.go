@@ -405,13 +405,21 @@ func TestLogoAndFaviconServed(t *testing.T) {
 		}
 	}
 
-	// No branding: no images and the shell config as before.
+	// No branding: kigumi's own logo, which passes the checks a configured one
+	// does.
 	do(s, "PUT", "/_kigumi/config", `{}`)
-	if rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", ""); rec.Code != 404 {
-		t.Errorf("logo without config: %d", rec.Code)
+	own, err := webFS.ReadFile("web/logo.svg")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(js, `const CONFIG = {"title":"kigumi"};`) {
-		t.Error("shell.js config changed without branding")
+	if ct, err := sniffImage(own, false); ct != "image/svg+xml" || err != nil {
+		t.Errorf("kigumi's logo: %q %v", ct, err)
+	}
+	if rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", ""); rec.Code != 200 || rec.Body.String() != string(own) || rec.Header().Get("Content-Security-Policy") != svgCSP {
+		t.Errorf("logo without config: %d csp %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
+	}
+	if js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
+		t.Errorf("shell.js config without branding: %q", js[:200])
 	}
 }
 
@@ -421,11 +429,11 @@ func TestShellBranding(t *testing.T) {
 	if render == "" {
 		t.Fatal("shell.js has no #render")
 	}
-	// One brand element, used by both the bare and the full header; the logo
-	// replaces the letter mark and keeps the title.
+	// One brand element, used by both the bare and the full header: the logo
+	// and the title.
 	for _, want := range []string{
-		`r.logo = LOGO ? h("img", { class: "logo", src: logoFor(effectiveTheme()), alt: "" }) : null;`,
-		`r.logo ?? h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));`,
+		`r.logo = h("img", { class: "logo", src: logoFor(effectiveTheme()), alt: "" });`,
+		`h("a", { class: "brand", href: "/" }, r.logo, h("span", {}, TITLE));`,
 		`h("header", { part: "header" }, brand, r.theme)`,
 		`h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.head, r.user)`,
 	} {
@@ -443,8 +451,8 @@ func TestShellBranding(t *testing.T) {
 	if sync := block(js, "#syncTheme() {"); !strings.Contains(sync, `logo.setAttribute("src", logoFor(shown))`) {
 		t.Errorf("#syncTheme does not switch the logo: %q", sync)
 	}
-	// The favicon is added only when configured and the page has none.
-	if !strings.Contains(js, `if (FAVICON && !document.querySelector('link[rel~="icon" i]')) {`) ||
+	// The favicon is added only when the page has none.
+	if !strings.Contains(js, `if (!document.querySelector('link[rel~="icon" i]')) {`) ||
 		!strings.Contains(js, `document.head?.append(h("link", { rel: "icon", href: FAVICON }));`) {
 		t.Error("shell.js does not set the favicon")
 	}

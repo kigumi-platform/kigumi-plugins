@@ -34,7 +34,7 @@ Badges that a plugin colours itself, such as the catalog's kinds, always keep th
 
 ```yaml
     config:
-      logo: /etc/kigumi/acme-logo.svg
+      logo: /etc/kigumi/acme-logo.svg             # default: kigumi's
       logoDark: /etc/kigumi/acme-logo-dark.svg   # default: the logo
       favicon: /etc/kigumi/acme.ico              # default: the logo
 ```

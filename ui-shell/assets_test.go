@@ -19,7 +19,7 @@ func TestRender(t *testing.T) {
 	if strings.Contains(css, "#2457c5;") {
 		t.Error("default primary left in css")
 	}
-	if js := string((*set)["shell.js"].body); !strings.Contains(js, `const CONFIG = {"title":"x"};`) {
+	if js := string((*set)["shell.js"].body); !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"x"};`) {
 		t.Errorf("shell.js config: %q", js)
 	}
 	if (*set)["icons.svg"] == nil || !strings.Contains(string((*set)["icons.svg"].body), `id="i-home"`) {
@@ -61,6 +61,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		return fstest.MapFS{
 			"web/kit.css":              {Data: []byte(":root {\n  --k-primary: #2457c5;\n}\n")},
 			"web/shell.js":             {Data: []byte("const CONFIG = {};\nexport {};\n")},
+			"web/logo.svg":             {Data: []byte("<svg/>")},
 			"web/picker.js":            {Data: []byte("export {};\n")},
 			"web/popups.js":            {Data: []byte("export {};\n")},
 			"web/pager.js":             {Data: []byte("export {};\n")},

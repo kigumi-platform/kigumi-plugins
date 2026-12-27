@@ -1,3 +1,5 @@
+<img src="ui-shell/web/logo.svg" alt="" width="72">
+
 # kigumi-plugins
 
 First-party plugins for [kigumi](https://kigumi.sadman.xyz/kigumi), the plugin-first internal developer platform.

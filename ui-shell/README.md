@@ -51,7 +51,7 @@ plugins:
 |---|---|---|
 | `title` | `kigumi` | Name in the top bar |
 | `colors` | `primary: "#2457c5"` | `primary`, `secondary` and `header` brand colours |
-| `logo` | none | SVG, PNG or WebP file for the top bar and sign-in page |
+| `logo` | kigumi's | SVG, PNG or WebP file for the top bar and sign-in page |
 | `logoDark` | `logo` | Logo for the dark theme |
 | `favicon` | `logo` | Browser tab icon |
 | `styles` | none | Fine-tune design tokens: `base` for both themes, `light` and `dark` for one |
