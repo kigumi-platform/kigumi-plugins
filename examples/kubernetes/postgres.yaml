@@ -1,0 +1,56 @@
+# One PostgreSQL, to try the chart with. It has no standby and no backup:
+# in production use a managed one, or an operator such as CloudNativePG.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-setup}
+data:
+  kigumi.sh: |
+    set -eu
+    install -m 600 /secrets/tls-key "$PGDATA/server.key"
+    install -m 644 /secrets/tls-cert "$PGDATA/server.crt"
+    echo "ssl = on" >> "$PGDATA/postgresql.conf"
+    sed -i 's/^host all all all /hostssl all all all /' "$PGDATA/pg_hba.conf"
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v password="$(cat /secrets/admin-password)" <<'SQL'
+    CREATE ROLE kigumi_admin LOGIN CREATEROLE PASSWORD :'password';
+    GRANT CREATE ON DATABASE kigumi TO kigumi_admin;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres}
+spec:
+  serviceName: postgres
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17-alpine
+          args: [-c, max_connections=200]
+          env:
+            - {name: POSTGRES_DB, value: kigumi}
+            - {name: POSTGRES_PASSWORD_FILE, value: /secrets/password}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pg}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, postgres]}, periodSeconds: 2}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: setup, mountPath: /docker-entrypoint-initdb.d}
+            - {name: secrets, mountPath: /secrets}
+      volumes:
+        - {name: setup, configMap: {name: postgres-setup}}
+        - {name: secrets, secret: {secretName: postgres, defaultMode: 0440}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}

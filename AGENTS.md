@@ -16,6 +16,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `guides/` | Cross-plugin guides (pickers, expressions, backup) |
 | `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |
 | `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
+| `examples/kubernetes/` | Values for core's Helm chart (`../kigumi/charts/kigumi`), a PostgreSQL and test keys |
 | `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
 | `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
 

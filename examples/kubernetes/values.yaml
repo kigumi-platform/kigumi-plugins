@@ -1,0 +1,52 @@
+# Values for the kigumi chart: two replicas of core, and two plugins in pods
+# of their own. Everything the chart can do: kigumi's docs/kubernetes.md.
+replicas: 2
+
+secrets: [kigumi, postgres-ca]
+
+config:
+  server:
+    baseUrl: http://localhost:18080 # the address people open; use https in production
+  database:
+    url: postgres://postgres:5432/kigumi?sslrootcert=/etc/kigumi/secrets/postgres-ca/ca.pem
+    keyFile: /etc/kigumi/secrets/kigumi/database-key
+    adminUrlFile: /etc/kigumi/secrets/kigumi/database-admin-url
+  audit:
+    signingKeyFile: /etc/kigumi/secrets/kigumi/audit-key
+  plugins:
+    - name: auth-basic
+      trustRoot: true
+    - name: permission-rbac
+      trustRoot: true
+      requires: [catalog.v1]
+      config:
+        sources:
+          - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/policies}
+          - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/plugins-open}
+    - name: catalog
+      trustRoot: true
+      config:
+        extraKindSchemas:
+          - /usr/lib/kigumi/plugins/permission-rbac/schemas
+          - /usr/lib/kigumi/plugins/notifications/schemas
+    - name: catalog-source-fs
+      config:
+        path: /etc/kigumi/files
+    - name: ui-shell
+
+files:
+  org.yaml: |
+    apiVersion: kigumi/v1
+    kind: Group
+    metadata: {name: admins}
+    spec: {type: team}
+
+plugins:
+  notifications:
+    enabled: true
+    replicas: 2
+    # It connects to PostgreSQL too, so it needs the CA. Never give a plugin
+    # the Secret kigumi: that has core's keys.
+    secrets: [postgres-ca]
+  api-docs:
+    enabled: true

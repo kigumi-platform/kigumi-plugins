@@ -16,6 +16,7 @@ nav:
       - Demo: examples/demo/README.md
       - Compose: examples/compose/README.md
       - Several replicas: examples/ha/README.md
+      - Kubernetes: examples/kubernetes/README.md
   - Guides:
       - How plugins connect: guides/contracts.md
       - Secrets: guides/secrets.md
