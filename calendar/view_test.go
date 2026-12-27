@@ -25,11 +25,14 @@ func TestViewHelpers(t *testing.T) {
 	}
 	script := `
 import assert from "node:assert/strict";
-import { timelineWindow, zoomed, marks, SCALES, readHash, writeHash, rowsOf, position, isoDate, firstWeekday, prepare, rfc3339, useClock, now } from "./view.mjs";
+import { headingOf, timelineWindow, zoomed, marks, SCALES, readHash, writeHash, rowsOf, position, isoDate, firstWeekday, prepare, rfc3339, useClock, now } from "./view.mjs";
 
 // Days are wall clocks: their UTC fields are the clock in the viewer's zone.
 const d = (s) => new Date(s + "T00:00:00Z");
 const iso = ([a, b]) => [isoDate(a), isoDate(b)];
+
+// A month's heading is its own, though its first week starts in November.
+assert.match(headingOf("month", d("2026-12-27")), /12|Dec/);
 
 // A window: whole weeks from a week's start, about three box widths of
 // days around the anchor, at least two weeks, at most 364 days (the API

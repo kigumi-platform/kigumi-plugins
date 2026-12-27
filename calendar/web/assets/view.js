@@ -128,6 +128,14 @@ export function range(view, anchor) {
   }
 }
 
+// headingOf names what a view shows. A month is its anchor's: its first
+// weeks can start in the month before.
+export function headingOf(view, anchor) {
+  if (view === "month") return monthFmt.format(anchor);
+  const [from, to] = range(view, anchor);
+  return rangeFmt.formatRange(from, addDays(to, -1));
+}
+
 // step moves anchor a view's length, by forward -1 or 1; not a
 // timeline's, which scrolls.
 export function step(view, anchor, by) {
@@ -551,9 +559,7 @@ export function calendarView(root, opts) {
       const v = visible();
       return rangeFmt.formatRange(v.first, v.last);
     }
-    const [from, to] = range(state.view, state.anchor);
-    if (state.view === "month") return monthFmt.format(from);
-    return rangeFmt.formatRange(from, addDays(to, -1));
+    return headingOf(state.view, state.anchor);
   }
 
   function drawNotes() {
