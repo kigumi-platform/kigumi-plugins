@@ -667,6 +667,12 @@ func TestUIListNamespaceFilter(t *testing.T) {
 			t.Errorf("missing %q", w)
 		}
 	}
+	// The column shows when it says something: not all default, nor filtered.
+	for query, want := range map[string]bool{"": true, "?q=bank-api": true, "?q=payments": false, "?namespace=ext": false} {
+		if got := strings.Contains(get(s, "/catalog/"+query).Body.String(), "<th>Namespace</th>"); got != want {
+			t.Errorf("%q: namespace column %v, want %v", query, got, want)
+		}
+	}
 	body = get(s, "/catalog/?namespace=EXT").Body.String()
 	if got := strings.Join(listed(body), ","); got != "bank-api" || !strings.Contains(body, `<option value="ext" selected>ext (1)</option>`) {
 		t.Errorf("namespace=EXT: rows %q", got)

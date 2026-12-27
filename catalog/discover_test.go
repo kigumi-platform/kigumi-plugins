@@ -53,13 +53,16 @@ func discoverServer(t *testing.T) (*server, *fakeCore) {
 func TestDiscoverList(t *testing.T) {
 	s, f := discoverServer(t)
 	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
-	if !strings.Contains(body, "Secret Thing") || !strings.Contains(body, "Limited") || !strings.Contains(body, "Owned by Team Two<") {
+	if !strings.Contains(body, "Secret Thing") || !strings.Contains(body, "Limited") || !strings.Contains(body, `<td><a href="/catalog/group/default/g2">Team Two</a></td>`) {
 		t.Errorf("limited row missing: %s", body)
 	}
-	for _, hidden := range []string{"hidden words", "c-gone", "gone words"} {
+	for _, hidden := range []string{"hidden words", "hush-type", "c-gone", "gone words"} {
 		if strings.Contains(body, hidden) {
 			t.Errorf("list shows %q", hidden)
 		}
+	}
+	if !strings.Contains(body, "<th>Type</th>") || !strings.Contains(body, "<td>service</td>") {
+		t.Error("readable row has no type")
 	}
 	if !strings.Contains(body, "open words") {
 		t.Error("readable row lost its description")
@@ -75,6 +78,9 @@ func TestDiscoverList(t *testing.T) {
 	f.mu.Unlock()
 	if n != 2 {
 		t.Errorf("%d discover checks, want 2 (c-secret, c-gone)", n)
+	}
+	if found := get(s, "/catalog/?q=c-secret", userHdr, "a.b.c").Body.String(); strings.Contains(found, "<th>Type</th>") {
+		t.Error("a type column for a page without types to show")
 	}
 }
 
@@ -200,8 +206,13 @@ func TestDiscoverListFilterCounts(t *testing.T) {
 	// An owner the user may not read is no option.
 	s2, f2 := discoverServer(t)
 	f2.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
-	if body := get(s2, "/catalog/", userHdr, "a.b.c").Body.String(); strings.Contains(body, ">g2 (") || strings.Contains(body, "Team Two") || !strings.Contains(body, "Owned by g2<") {
+	if body := get(s2, "/catalog/", userHdr, "a.b.c").Body.String(); strings.Contains(body, ">g2 (") || strings.Contains(body, "Team Two") || !strings.Contains(body, "<td>g2</td>") {
 		t.Error("unreadable owner is an option, or named by its title")
+	}
+	// Of an entity they can read, it is hidden, as on the entity's page.
+	f2.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g1" || discoverDeny(c) }
+	if body := get(s2, "/catalog/?q=c-open", userHdr, "a.b.c").Body.String(); !strings.Contains(body, "open words") || strings.Contains(body, "<th>Owner</th>") || strings.Contains(body, "g1") {
+		t.Error("the list shows an owner the user may not read")
 	}
 }
 

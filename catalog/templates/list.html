@@ -31,13 +31,15 @@
 </form>
 {{if .Entities}}
 <table>
-<thead><tr><th>Name</th><th>Kind</th><th>Namespace</th><th>Description</th></tr></thead>
+<thead><tr><th>Name</th><th>Kind</th>{{if .Columns.Type}}<th>Type</th>{{end}}{{if .Columns.Owner}}<th>Owner</th>{{end}}{{if .Columns.Namespace}}<th>Namespace</th>{{end}}<th>Description</th></tr></thead>
 <tbody>
 {{range .Entities}}<tr>
 <td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
 <td><span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span></td>
-<td>{{.Metadata.Namespace}}</td>
-<td>{{if $.Limited .}}<span class="k-badge" title="You can find this entity but not open it">Limited</span>{{with $.OwnerName .}} <span class="k-muted">Owned by {{.}}</span>{{end}}{{else}}{{.Metadata.Description}}{{end}}</td>
+{{if $.Columns.Type}}<td>{{$.ListType .}}</td>
+{{end}}{{if $.Columns.Owner}}<td>{{with $.ListOwner .}}{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{end}}</td>
+{{end}}{{if $.Columns.Namespace}}<td>{{.Metadata.Namespace}}</td>
+{{end}}<td>{{if $.Limited .}}<span class="k-badge" title="You can find this entity but not open it">Limited</span>{{else}}{{.Metadata.Description}}{{end}}</td>
 </tr>
 {{end}}
 </tbody>

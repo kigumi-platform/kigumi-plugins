@@ -107,6 +107,8 @@ type view struct {
 	// entity ref's preview card (<kigumi-entity-ref>) asks.
 	Picker   string
 	Problems problemRows
+	// Columns are the entity list's optional ones.
+	Columns listColumns
 	// NProbs is how many problems the user may see, on the list.
 	NProbs int
 	// EntityProblems are the problems of the entity of the page.
@@ -806,6 +808,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		matches = slices.DeleteFunc(matches, func(e *Entity) bool { return !v.starred[e.key()] })
 	}
 	v.reads, v.x = rs, x
+	v.setListColumns(matches, f["namespace"])
 	v.paginate(matches, r.URL.Query())
 	render(w, http.StatusOK, "list", v)
 }
@@ -883,6 +886,49 @@ func ownerName(x *index, rs *readSet, e *Entity) string {
 
 // Limited reports whether e is shown only as found, not read; for templates.
 func (v *view) Limited(e *Entity) bool { return v.reads.limited(e) }
+
+// ListType is the type the list shows for e: "" when it has none, and for one
+// the user may only find, whose type is a detail like the rest of its spec.
+func (v *view) ListType(e *Entity) string {
+	if v.Limited(e) {
+		return ""
+	}
+	return specString(e, "type")
+}
+
+// ListOwner is e's owner in the list, nil without one or when the user may
+// not read it, as on e's page. One the user may only find always names its
+// owner: that is who to ask.
+func (v *view) ListOwner(e *Entity) *listOwner {
+	for _, rel := range e.Relations {
+		if rel.Type != "ownedBy" {
+			continue
+		}
+		o := &listOwner{Name: v.OwnerName(e)}
+		if t := v.x.get(rel.TargetRef); t != nil && v.reads.can(t) {
+			o.Href = v.Href(t)
+		} else if t != nil && !v.Limited(e) {
+			return nil
+		}
+		return o
+	}
+	return nil
+}
+
+type listOwner struct{ Name, Href string }
+
+// listColumns are the list's columns that not every list has: one that would
+// be blank, or the same on each row, says nothing. They are of all the
+// matches, so they stay from page to page.
+type listColumns struct{ Type, Owner, Namespace bool }
+
+func (v *view) setListColumns(matches []*Entity, namespace string) {
+	for _, e := range matches {
+		v.Columns.Type = v.Columns.Type || v.ListType(e) != ""
+		v.Columns.Owner = v.Columns.Owner || v.ListOwner(e) != nil
+		v.Columns.Namespace = v.Columns.Namespace || namespace == "" && e.Metadata.Namespace != "default"
+	}
+}
 
 // pageSize is the number of entities on one page of the list, unless the
 // Rows choice says otherwise.
