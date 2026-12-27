@@ -207,15 +207,7 @@ Each plugin here is a Go module of its own, with a README, a Makefile and tests.
 
 ## Contributing
 
-```sh
-make test     # every plugin's tests
-make smoke    # runs the demo and uses every plugin, checking each API contract
-make demo     # try a change by hand
-```
-
-`make smoke` and `make demo` build kigumi from the repository next to this one, `../kigumi`. Set `KIGUMI` to use another binary. Stop the demo before `make smoke`: both use the [same ports](examples/demo/README.md#services-and-ports).
-
-A commit message is a sentence with what changes, then a body with the reason. Sign your commits.
+Issues and pull requests are welcome. [Contributing](CONTRIBUTING.md) covers setting up, the checks to run and how commits are written. Report security problems [privately](SECURITY.md).
 
 ## License
 

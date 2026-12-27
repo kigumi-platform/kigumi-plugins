@@ -129,3 +129,5 @@ nav:
       - The catalog: sdk/docs/catalog.md
       - Events and background work: sdk/docs/events.md
       - Provide a capability or a page: sdk/docs/providing.md
+  - Contributing: CONTRIBUTING.md
+  - Security: SECURITY.md
