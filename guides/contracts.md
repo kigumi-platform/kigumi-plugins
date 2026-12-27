@@ -1,0 +1,211 @@
+<!-- Made from the plugins' manifests by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this file. -->
+
+# How plugins connect
+
+Plugins never call each other directly. One plugin **provides** a contract, others **use** it, and kigumi core passes the calls on. So you can swap a plugin for any other that provides the same contract.
+
+An arrow goes from what uses a contract to the plugins that provide it. Most plugins also use `catalog.v1` and `permission.v1`, which the pictures leave out. [Contracts](../../kigumi/docs/plugins/contracts.md) in core's docs says what each is for.
+
+## Sign-in and access
+
+```mermaid
+flowchart TB
+    core("<b>kigumi core</b>"):::core
+    p_auth_basic_auth_guest_auth_oidc_auth_token("auth-basic<br/>auth-guest<br/>auth-oidc<br/>auth-token"):::plugin
+    browser("<b>Browser,<br/>API clients</b>"):::user
+    p_auth_token("<b>auth-token</b>"):::plugin
+    p_catalog_source_signins("<b>catalog-source-signins</b>"):::plugin
+
+    core -- "auth.v1" --> p_auth_basic_auth_guest_auth_oidc_auth_token
+    browser -- "cli-login.v1<br/>token-exchange.v1" --> p_auth_token
+    core -- "signin-observer.v1" --> p_catalog_source_signins
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `auth.v1` | [auth-basic](../auth-basic/README.md), [auth-guest](../auth-guest/README.md), [auth-oidc](../auth-oidc/README.md), [auth-token](../auth-token/README.md) | Core |
+| `cli-login.v1` | [auth-token](../auth-token/README.md) | Pages and API clients |
+| `permission.v1` | [permission-rbac](../permission-rbac/README.md) | Core and most plugins |
+| `signin-observer.v1` | [catalog-source-signins](../catalog-source-signins/README.md) | Core |
+| `token-exchange.v1` | [auth-token](../auth-token/README.md) | Pages and API clients |
+
+## Catalog
+
+```mermaid
+flowchart TB
+    p_catalog("<b>catalog</b>"):::plugin
+    p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>event-intake<br/>notify-webhook<br/>registry<br/>scm<br/>secrets<br/>workflows"):::plugin
+    p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
+    p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins("catalog-source-fs<br/>catalog-source-git<br/>catalog-source-ical<br/>catalog-source-signins"):::plugin
+
+    p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
+    p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
+    p_catalog -- "catalog-source.v1" --> p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+```mermaid
+flowchart TB
+    p_catalog("<b>catalog</b>"):::plugin
+    p_catalog_defaults("<b>catalog-defaults</b>"):::plugin
+    p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows("event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+    p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+
+    p_catalog -- "entity-defaults.v1" --> p_catalog_defaults
+    p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows -- "entity-status.v1" --> p_catalog
+    p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `catalog-entity-ui.v1` | [audit](../audit/README.md), [auth-token](../auth-token/README.md), [calendar](../calendar/README.md), [catalog-api-docs](../catalog-api-docs/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [event-intake](../event-intake/README.md), [notify-webhook](../notify-webhook/README.md), [registry](../registry/README.md), [scm](../scm/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md), [workflow-dagu](../workflow-dagu/README.md) |
+| `catalog-source.v1` | [catalog-source-fs](../catalog-source-fs/README.md), [catalog-source-git](../catalog-source-git/README.md), [catalog-source-ical](../catalog-source-ical/README.md), [catalog-source-signins](../catalog-source-signins/README.md) | [catalog](../catalog/README.md) |
+| `catalog.v1` | [catalog](../catalog/README.md) | Core and most plugins |
+| `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
+| `entity-status.v1` | [catalog](../catalog/README.md) | [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
+| `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
+
+## Workflows and delivery
+
+```mermaid
+flowchart TB
+    p_workflows("<b>workflows</b>"):::plugin
+    p_event_intake_registry_scm("event-intake<br/>registry<br/>scm"):::plugin
+    p_deployments("<b>deployments</b>"):::plugin
+    p_deployment_source_workflows("<b>deployment-source-workflows</b>"):::plugin
+    p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
+
+    p_workflows -- "cdevents.v1<br/>registry.v1<br/>scm.v1" --> p_event_intake_registry_scm
+    p_deployments -- "deployment-source.v1" --> p_deployment_source_workflows
+    p_deployment_source_workflows -- "workflow.v1" --> p_workflow_dagu
+    p_workflows -- "workflow.v1" --> p_workflow_dagu
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `cdevents.v1` | [event-intake](../event-intake/README.md) | [workflows](../workflows/README.md), pages and API clients |
+| `deployment-source.v1` | [deployment-source-workflows](../deployment-source-workflows/README.md) | [deployments](../deployments/README.md) |
+| `registry.v1` | [registry](../registry/README.md) | [workflows](../workflows/README.md), pages and API clients |
+| `scm.v1` | [scm](../scm/README.md) | [workflows](../workflows/README.md), pages and API clients |
+| `workflow.v1` | [workflow-dagu](../workflow-dagu/README.md) | [deployment-source-workflows](../deployment-source-workflows/README.md), [workflows](../workflows/README.md) |
+
+## Secrets
+
+```mermaid
+flowchart TB
+    p_secrets("<b>secrets</b>"):::plugin
+    p_secret_store_vault("<b>secret-store-vault</b>"):::plugin
+    p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
+    p_workflows("<b>workflows</b>"):::plugin
+
+    p_secrets -- "secret-store.v1" --> p_secret_store_vault
+    p_workflow_dagu -- "secrets.v1" --> p_secrets
+    p_workflows -- "secrets.v1" --> p_secrets
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `secret-store.v1` | [secret-store-vault](../secret-store-vault/README.md) | [secrets](../secrets/README.md) |
+| `secrets.v1` | [secrets](../secrets/README.md) | [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
+
+## Docs
+
+```mermaid
+flowchart TB
+    p_docs("<b>docs</b>"):::plugin
+    p_diagram_d2("<b>diagram-d2</b>"):::plugin
+    p_docs_source_fs_docs_source_git("docs-source-fs<br/>docs-source-git"):::plugin
+
+    p_docs -- "diagram.v1" --> p_diagram_d2
+    p_docs -- "docs-source.v1" --> p_docs_source_fs_docs_source_git
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `diagram.v1` | [diagram-d2](../diagram-d2/README.md) | [docs](../docs/README.md) |
+| `docs-source.v1` | [docs-source-fs](../docs-source-fs/README.md), [docs-source-git](../docs-source-git/README.md) | [docs](../docs/README.md) |
+
+## Notifications and calendar
+
+```mermaid
+flowchart TB
+    p_calendar("<b>calendar</b>"):::plugin
+    p_calendar_notifications("calendar<br/>notifications"):::plugin
+    browser("<b>Browser,<br/>API clients</b>"):::user
+    p_notifications("<b>notifications</b>"):::plugin
+    p_notify_email_notify_webhook("notify-email<br/>notify-webhook"):::plugin
+    p_auth_token_secrets_workflow_dagu_workflows("auth-token<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+
+    p_calendar -- "calendar-source.v1" --> p_calendar_notifications
+    browser -- "inbox.v1" --> p_notifications
+    p_notifications -- "notify-channel.v1" --> p_notify_email_notify_webhook
+    p_auth_token_secrets_workflow_dagu_workflows -- "notify.v1" --> p_notifications
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `calendar-source.v1` | [calendar](../calendar/README.md), [notifications](../notifications/README.md) | [calendar](../calendar/README.md) |
+| `inbox.v1` | [notifications](../notifications/README.md) | Pages and API clients |
+| `notify-channel.v1` | [notify-email](../notify-email/README.md), [notify-webhook](../notify-webhook/README.md) | [notifications](../notifications/README.md) |
+| `notify.v1` | [notifications](../notifications/README.md) | [auth-token](../auth-token/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
+
+## User interface
+
+```mermaid
+flowchart TB
+    browser("<b>Browser,<br/>API clients</b>"):::user
+    p_deployments_notifications_workflows("deployments<br/>notifications<br/>workflows"):::plugin
+    p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
+    p_audit_catalog_picker_static_secrets_workflows("audit<br/>catalog<br/>picker-static<br/>secrets<br/>workflows"):::plugin
+    p_workflows("<b>workflows</b>"):::plugin
+    core("<b>kigumi core</b>"):::core
+    p_ui_shell("<b>ui-shell</b>"):::plugin
+
+    browser -- "badge.v1" --> p_deployments_notifications_workflows
+    p_workflow_dagu -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
+    p_workflows -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
+    core -- "ui.v1" --> p_ui_shell
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `badge.v1` | [deployments](../deployments/README.md), [notifications](../notifications/README.md), [workflows](../workflows/README.md) | Pages and API clients |
+| `picker.v1` | [audit](../audit/README.md), [catalog](../catalog/README.md), [picker-static](../picker-static/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md), pages and API clients |
+| `ui.v1` | [ui-shell](../ui-shell/README.md) | Core |
+
+## Audit
+
+```mermaid
+flowchart TB
+    core("<b>kigumi core</b>"):::core
+    p_audit_audit_sink_http_audit_sink_s3_audit_sink_syslog("audit<br/>audit-sink-http<br/>audit-sink-s3<br/>audit-sink-syslog"):::plugin
+
+    core -- "audit-sink.v1" --> p_audit_audit_sink_http_audit_sink_s3_audit_sink_syslog
+
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+| Contract | Provided by | Used by |
+|---|---|---|
+| `audit-sink.v1` | [audit](../audit/README.md), [audit-sink-http](../audit-sink-http/README.md), [audit-sink-s3](../audit-sink-s3/README.md), [audit-sink-syslog](../audit-sink-syslog/README.md) | Core |

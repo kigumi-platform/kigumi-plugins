@@ -38,6 +38,28 @@ The tool then posts to `https://kigumi.example.com/api/_cap/cdevents.v1/hooks/de
 
 `kigumi catalog validate --server` finds a missing secret. It also finds an account that isn't the owner's, or that doesn't name event-intake.
 
+## How it connects
+
+An arrow goes from the entity that has the field to the one it names. In the catalog, both entities show it as a relation.
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+```mermaid
+flowchart TB
+    incomingwebhook_events_kigumi("<b>IncomingWebhook</b>"):::plugin
+    group("<b>Group</b>"):::core
+    serviceaccount("<b>ServiceAccount</b>"):::signin
+
+    incomingwebhook_events_kigumi -- "ownedBy" --> group
+    incomingwebhook_events_kigumi -- "sendsAs" --> serviceaccount
+
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+<!-- /kinds -->
+
 ## Check that a request is from the tool
 
 Pick one `verify.type`, and add a block with the same name:

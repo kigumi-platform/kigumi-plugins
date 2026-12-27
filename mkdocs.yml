@@ -17,6 +17,7 @@ nav:
       - Compose: examples/compose/README.md
       - Several replicas: examples/ha/README.md
   - Guides:
+      - How plugins connect: guides/contracts.md
       - Secrets: guides/secrets.md
       - Backup: guides/backup.md
       - Repositories: guides/repositories.md

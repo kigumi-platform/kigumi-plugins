@@ -152,6 +152,28 @@ For each person or group, and each channel:
 
 Each delivery records its route, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`. **Details** shows it.
 
+## How it connects
+
+An arrow goes from the entity that has the field to the one it names. In the catalog, both entities show it as a relation.
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+```mermaid
+flowchart TB
+    notificationpolicy_notify_kigumi("<b>NotificationPolicy</b>"):::plugin
+    group("<b>Group</b>"):::core
+    schedule("<b>Schedule</b>"):::data
+
+    notificationpolicy_notify_kigumi -- "routesFor" --> group
+    notificationpolicy_notify_kigumi -- "usesSchedule" --> schedule
+
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef data fill:#64748b1f,stroke:#64748b,stroke-width:1.5px
+```
+
+<!-- /kinds -->
+
 ## While kigumi starts
 
 After a restart, the catalog may not have read every source yet, such as a git repository. The plugin then can't tell whether a group has a policy or a mute. So it waits:

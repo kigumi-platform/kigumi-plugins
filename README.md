@@ -63,6 +63,7 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 | You want to | Read |
 |---|---|
 | Set up Vault or OpenBao for production | [Secrets](guides/secrets.md) |
+| See which plugins provide and use each contract | [How plugins connect](guides/contracts.md) |
 | Back up what plugins keep | [Backup](guides/backup.md) |
 | Connect repositories, and tell CI what a change touches | [Repositories](guides/repositories.md) |
 | Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
@@ -192,7 +193,7 @@ flowchart TB
     classDef ext fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
 ```
 
-An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. Most of them also use `catalog.v1` and `permission.v1`.
+An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. [How plugins connect](guides/contracts.md) has every contract. Most of them also use `catalog.v1` and `permission.v1`.
 
 ## Build your own
 

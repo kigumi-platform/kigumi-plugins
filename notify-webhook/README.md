@@ -151,6 +151,31 @@ spec:
 
 An event is sent only if the service account can read what it is about. The platform team must also allow events to leave kigumi. [Event subscriptions](docs/event-subscriptions.md) has the setup, every field, retries and the **Deliveries** tab.
 
+## How the kinds connect
+
+An arrow goes from the entity that has the field to the one it names. In the catalog, both entities show it as a relation.
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+```mermaid
+flowchart TB
+    eventsubscription_notify_kigumi("<b>EventSubscription</b>"):::plugin
+    group("<b>Group</b>"):::core
+    outgoingwebhook_notify_kigumi("<b>OutgoingWebhook</b>"):::plugin
+    serviceaccount("<b>ServiceAccount</b>"):::signin
+
+    eventsubscription_notify_kigumi -- "ownedBy" --> group
+    eventsubscription_notify_kigumi -- "deliversTo" --> outgoingwebhook_notify_kigumi
+    eventsubscription_notify_kigumi -- "deliversAs" --> serviceaccount
+    outgoingwebhook_notify_kigumi -- "ownedBy<br/>sharedWith" --> group
+
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+<!-- /kinds -->
+
 ## For the platform team
 
 ### Give teams secrets

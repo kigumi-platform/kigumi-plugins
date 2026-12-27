@@ -95,6 +95,33 @@ A rule takes the same `subjects`, `plugins`, `inheritDepth`, `resources` and `wh
 
 A deny covers only the permission it names. Denying `manage` leaves a permission it implies, such as `read`, to the roles that grant it.
 
+## How the kinds connect
+
+An arrow goes from the entity that has the field to the one it names. In the catalog, both entities show it as a relation.
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+```mermaid
+flowchart TB
+    rolebinding_rbac_kigumi("<b>RoleBinding</b>"):::plugin
+    group("<b>Group</b>"):::core
+    user("<b>User</b>"):::user
+    serviceaccount("<b>ServiceAccount</b>"):::signin
+
+    rolebinding_rbac_kigumi -- "grantsTo" --> group
+    rolebinding_rbac_kigumi -- "grantsTo" --> user
+    rolebinding_rbac_kigumi -- "grantsTo" --> serviceaccount
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+<!-- /kinds -->
+
+A RoleBinding's `role` and a Policy's `subjects` are names the plugin checks itself, so they make no relation in the catalog.
+
 ## Subjects
 
 | Subject | Matches |

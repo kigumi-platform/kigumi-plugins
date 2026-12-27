@@ -39,7 +39,7 @@ make failover  # examples/ha with parts killed while it is used; must print "fai
 - When a change also touches `../kigumi/spec`, test plugins against it with a `go.work` that uses every plugin module and replaces `kigumi.sadman.xyz/kigumi/spec` with your core checkout's `spec`.
 - Plugins keep records with `sdk/go/store`, in SQLite or PostgreSQL, never in files of their own. Tests that use `storetest.Run` cover PostgreSQL only when `KIGUMI_TEST_POSTGRES_URL` names a server (15 or later) they may make schemas in: set it when you change SQL.
 - Judge test results by exit code, not by grepping output.
-- Generated docs (such as `ui-shell/docs/plugin-pages.md` icons) are rebuilt with the test's `-update` flag; never hand-edit them. Each plugin's README must document every config option, and every metric it serves: its tests fail otherwise.
+- Generated docs (such as `ui-shell/docs/plugin-pages.md` icons) are rebuilt with the test's `-update` flag; never hand-edit them. After a change to a manifest's capabilities or a kind's schema, run `go test -run TestPluginDocs -update` in `sdk/go/`: it writes `guides/contracts.md` and the kinds' diagrams. Each plugin's README must document every config option, and every metric it serves: its tests fail otherwise.
 
 ## Rules
 

@@ -495,4 +495,26 @@ A plugin or your organization can add kinds, each in a group of its own. permiss
 - **Ref fields the schema declares** make relations, as a built-in kind's do. Any ref can name the kind if its field allows it. The rest of `spec` is kept as written.
 - **Selectors match the kind exactly.** `component` is only the built-in kind, and `policy.rbac.kigumi` only permission-rbac's. So a new kind never changes what your layouts, pickers and extensions select.
 
+### Kinds that plugins add
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+The page of each plugin explains its kinds, with a picture of how they connect where there is more than an owner.
+
+| Kind | Plugin | Group | Relations |
+|---|---|---|---|
+| DefaultRule | [catalog-defaults](../../catalog-defaults/README.md) | `defaults.kigumi` | `ownedBy` |
+| ValidationRule | [catalog-validation](../../catalog-validation/README.md) | `validation.kigumi` | `ownedBy` |
+| IncomingWebhook | [event-intake](../../event-intake/docs/incoming-webhooks.md) | `events.kigumi` | `ownedBy`, `sendsAs` |
+| NotificationPolicy | [notifications](../../notifications/docs/routing.md) | `notify.kigumi` | `routesFor`, `usesSchedule` |
+| EventSubscription | [notify-webhook](../../notify-webhook/README.md) | `notify.kigumi` | `ownedBy`, `deliversTo`, `deliversAs` |
+| OutgoingWebhook | [notify-webhook](../../notify-webhook/README.md) | `notify.kigumi` | `ownedBy`, `sharedWith` |
+| Policy | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | None |
+| Role | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | None |
+| RoleBinding | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | `grantsTo` |
+
+<!-- /kinds -->
+
+### Add your own
+
 [Other kinds](../../../kigumi/docs/catalog-entities/other-kinds.md) in core's docs shows how to write a schema. Checks and editors use the same one.

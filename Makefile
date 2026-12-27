@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -66,7 +66,21 @@ mod:
 race-check:
 	@if grep -n 'go test' */Makefile sdk/go/Makefile | grep -v -e '-race'; then echo "run go test with -race"; exit 1; fi
 
-test: fmt mod race-check agents docs-check docs-lint images-check
+# cache-check fails on a module whose tests read files outside it, such as a
+# guide or another plugin, without -count=1. Go does not see those files
+# change, so a cached pass would hide a doc that no longer matches.
+cache-check:
+	@fail=0; for m in $(filter-out sdk,$(PLUGINS)) sdk/go; do \
+		[ -f $$m/Makefile ] && ! grep -q 'go test.*-count=1' $$m/Makefile || continue; \
+		for f in $$(git ls-files "$$m/*_test.go"); do \
+			grep -q 'WalkDir("\.\."' $$f && { echo "$$f reads outside its module: run go test with -count=1 in $$m/Makefile"; fail=1; }; \
+			for p in $$(grep -oE '"(\.\./)+[a-zA-Z][^" ]*"' $$f | tr -d '"'); do \
+				[ -e "$$(dirname $$f)/$$p" ] || continue; \
+				case "$$(realpath -m --relative-to=$$m $$(dirname $$f)/$$p)" in ../*) \
+					echo "$$f reads $$p: run go test with -count=1 in $$m/Makefile"; fail=1;; esac; done; done; done; \
+	exit $$fail
+
+test: fmt mod race-check cache-check agents docs-check docs-lint images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
