@@ -54,6 +54,12 @@
 .doc-content code { padding: .1rem .3rem; font-family: var(--k-mono); font-size: .88em; background: var(--k-soft); border-radius: 4px; }
 .doc-content pre { padding: .8rem 1rem; overflow: auto; tab-size: 4; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
 .doc-content pre code { padding: 0; background: none; }
+/* The copy button stays in the corner while the code scrolls. */
+.doc-copy-box { position: relative; }
+.doc-copy-box:has(> pre[hidden]) { display: none; }
+.doc-copy { position: absolute; top: .4rem; right: .4rem; display: inline-flex; align-items: center; gap: .3rem; opacity: 0; user-select: none; transition: opacity .12s; }
+.doc-copy-box:hover > .doc-copy, .doc-copy:focus-visible { opacity: 1; }
+@media (hover: none) { .doc-copy { opacity: 1; } }
 .doc-content blockquote { margin: 1rem 0; padding: .5rem 1rem; color: var(--k-muted); border-left: 3px solid var(--k-line); }
 .doc-content blockquote > :first-child { margin-top: 0; }
 .doc-content blockquote > :last-child { margin-bottom: 0; }
@@ -115,11 +121,17 @@
 .doc-diagram svg .edgeLabel, .doc-diagram svg .edgeLabel p, .doc-diagram svg .edgeLabel rect { font-size: 12px; color: var(--k-muted); background: var(--k-surface) !important; }
 .doc-diagram svg .labelBkg { background: transparent !important; }
 .doc-diagram-bar { position: absolute; top: .5rem; right: .5rem; display: flex; gap: .3rem; opacity: 0; transition: opacity .12s; }
-.doc-diagram:hover .doc-diagram-bar, .doc-diagram:focus-within .doc-diagram-bar, .doc-diagram-error .doc-diagram-bar, .doc-diagram-bar:has([aria-pressed=true]) { opacity: 1; }
-.doc-diagram-btn { width: auto; padding: .15rem .55rem; font-size: .78rem; color: var(--k-muted); background: var(--k-surface); border: 1px solid var(--k-line); border-radius: 999px; cursor: pointer; }
+.doc-diagram:hover .doc-diagram-bar, .doc-diagram:focus-within .doc-diagram-bar, .doc-diagram-error .doc-diagram-bar, .doc-diagram-bar:has(details[open]) { opacity: 1; }
+.doc-diagram-bar .k-menu > summary { width: 1.6rem; height: 1.6rem; background: var(--k-surface); }
+.doc-diagram-btn { display: inline-flex; align-items: center; justify-content: center; gap: .25rem; width: auto; padding: .15rem .55rem; font-size: .78rem; color: var(--k-muted); background: var(--k-surface); border: 1px solid var(--k-line); border-radius: 999px; cursor: pointer; }
+.doc-diagram-btn svg { width: .85rem; height: .85rem; }
 .doc-diagram-btn:hover, .doc-diagram-btn[aria-pressed=true] { color: var(--k-fg); border-color: color-mix(in oklab, var(--k-primary) 60%, transparent); }
 .doc-diagram-error { border-color: color-mix(in oklab, var(--k-danger) 45%, var(--k-line)) !important; }
-.doc-diagram-error .doc-diagram-open { display: none; }
+.doc-diagram-error :is(.doc-diagram-open, .doc-diagram-save) { display: none; }
+/* Drawn here in the light theme, to make a picture of (picture.js). */
+.doc-diagram-offscreen { position: fixed; top: 0; left: -10000px; width: max-content; }
+/* While text is copied: the diagram goes as a picture, not as its words. */
+.doc-diagram-copying, .doc-diagram-copying * { user-select: none !important; }
 .doc-diagram-why { margin: 0 6rem .6rem 0; color: var(--k-danger); font-size: .88rem; }
 .doc-diagram-full { overflow: hidden; width: calc(100vw - 2rem); max-width: none; height: calc(100vh - 2rem); max-height: none; padding: 0; background: var(--k-surface); color: var(--k-fg); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
 .doc-diagram-full::backdrop { background: rgb(0 0 0 / .5); }

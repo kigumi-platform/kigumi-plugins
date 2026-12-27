@@ -6,6 +6,8 @@
 // why, with its source. Those in languages drawn on the server (D2…) are
 // images, switched to the page's theme here.
 
+import { copyImage, copyWithText, downloadPNG, downloadSVG, freeze, inLight, toText } from "./picture.js";
+
 const MERMAID = new URL("vendor/mermaid-12.2.0/mermaid.esm.min.mjs", import.meta.url).href;
 
 // The catalog's kind colours, so diagrams' series match the relation graph.
@@ -130,7 +132,7 @@ function theme() {
   return vars;
 }
 
-function init() {
+function init(themeVariables = theme()) {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -138,7 +140,7 @@ function init() {
     theme: "base",
     fontSize: 13,
     look: "classic", // the kit draws its own shadows (docs.css)
-    themeVariables: theme(),
+    themeVariables,
     // Mermaid wraps a label only when it measures exactly wrappingWidth, which
     // it never does on a display scaled to, say, 175%: then it cuts it off.
     themeCSS: "foreignObject > div { white-space: break-spaces !important; overflow-wrap: break-word; }",
@@ -147,11 +149,76 @@ function init() {
   });
 }
 
-function button(label) {
+// Mermaid has one configuration for the page, so drawing takes turns.
+let turn = Promise.resolve();
+function inTurn(f) {
+  const mine = turn.then(f);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+// mermaidPicture draws a figure's diagram again in the light theme, out of
+// sight, as an SVG file.
+async function mermaidPicture(fig) {
+  const box = document.createElement("div");
+  box.className = "doc-content doc-diagram-offscreen";
+  box.setAttribute("aria-hidden", "true");
+  try {
+    const frozen = await inTurn(async () => {
+      init(inLight(theme));
+      try {
+        const { svg } = await mermaid.render(`doc-diagram-${++drawn}`, fig.dataset.source);
+        box.innerHTML = `<figure class="doc-diagram"><div class="doc-diagram-view">${svg}</div></figure>`;
+      } finally {
+        init();
+      }
+      document.body.append(box);
+      const el = box.querySelector("svg");
+      const vb = el.viewBox.baseVal;
+      el.removeAttribute("style");
+      el.setAttribute("width", String(vb.width));
+      el.setAttribute("height", String(vb.height));
+      return freeze(el);
+    });
+    return { text: await toText(frozen), width: frozen.width, height: frozen.height };
+  } finally {
+    box.remove();
+  }
+}
+
+// imagePicture is a server-drawn diagram's own SVG, in the light theme, on
+// white: the page shows behind it here, and could be dark elsewhere.
+async function imagePicture(fig) {
+  const u = new URL(fig.querySelector(".doc-diagram-scroll > img").getAttribute("src"), location.href);
+  u.searchParams.delete("theme");
+  const res = await fetch(u);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const svg = new DOMParser().parseFromString(await res.text(), "image/svg+xml").documentElement;
+  if (svg.localName !== "svg") throw new Error("not an SVG");
+  const [x, y] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [0, 0];
+  const white = document.createElementNS(svg.namespaceURI, "rect");
+  for (const [k, v] of Object.entries({ x, y, width: "100%", height: "100%", fill: "#ffffff" })) white.setAttribute(k, v);
+  svg.prepend(white);
+  return { text: new XMLSerializer().serializeToString(svg) };
+}
+
+// How to make each figure's picture.
+const makers = new Map();
+
+function button(label, className = "doc-diagram-btn") {
   const b = document.createElement("button");
   b.type = "button";
-  b.className = "doc-diagram-btn";
+  b.className = className;
   b.textContent = label;
+  return b;
+}
+
+// menuItem is a row of a diagram's menu; its words are in a span of their
+// own, to change without the icon.
+function menuItem(icon, label, className) {
+  const b = button("", className);
+  b.innerHTML = `<svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-${icon}"/></svg><span></span>`;
+  b.lastChild.textContent = label;
   return b;
 }
 
@@ -245,7 +312,9 @@ async function draw(fig) {
     const msg = lines.length > 1 && lines[0].endsWith(":") ? `${lines[0]} ${lines.at(-1)}` : lines[0];
     why.textContent = `Couldn't draw this diagram: ${msg}`;
     fig.querySelector("pre").hidden = false;
-    fig.querySelector(".doc-diagram-source")?.setAttribute("aria-pressed", "true");
+    const src = fig.querySelector(".doc-diagram-source");
+    src?.setAttribute("aria-pressed", "true");
+    if (src) src.lastChild.textContent = "Hide source";
     delete fig.dataset.drawn;
   }
 }
@@ -265,17 +334,30 @@ function setUp(fig) {
   pre.hidden = true;
   const bar = document.createElement("div");
   bar.className = "doc-diagram-bar";
-  const src = button("Source");
-  src.classList.add("doc-diagram-source");
+  const src = menuItem("code", "Show source", "doc-diagram-source");
   src.addEventListener("click", () => {
     pre.hidden = !pre.hidden;
     src.setAttribute("aria-pressed", String(!pre.hidden));
+    src.lastChild.textContent = pre.hidden ? "Show source" : "Hide source";
   });
   src.setAttribute("aria-pressed", "false");
   const full = button("Full size");
   full.classList.add("doc-diagram-open");
   full.addEventListener("click", () => fullSize(fig));
-  bar.append(src, full);
+  const make = img ? imagePicture : mermaidPicture;
+  makers.set(fig, make);
+  const copy = button("Copy image");
+  copy.classList.add("doc-diagram-open");
+  copy.addEventListener("click", () => copyImage(fig, make, copy));
+  const asPNG = menuItem("download", "Download PNG", "doc-diagram-save");
+  asPNG.addEventListener("click", () => downloadPNG(fig, make));
+  const asSVG = menuItem("download", "Download SVG", "doc-diagram-save");
+  asSVG.addEventListener("click", () => downloadSVG(fig, make));
+  const more = document.createElement("details");
+  more.className = "k-menu";
+  more.innerHTML = '<summary aria-label="More actions for this diagram" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary><div></div>';
+  more.lastChild.append(asPNG, asSVG, src);
+  bar.append(copy, full, more);
   fig.append(bar);
 }
 
@@ -308,7 +390,10 @@ export function showImages(figures) {
       img.setAttribute("src", themed(img.getAttribute("src")));
     }
   };
-  for (const fig of figures) setUp(fig);
+  for (const fig of figures) {
+    setUp(fig);
+    fig.dataset.drawn = "";
+  }
   swap();
   onTheme(swap);
 }
@@ -317,10 +402,12 @@ export async function drawAll(figures) {
   mermaid = (await import(MERMAID)).default;
   init();
   for (const fig of figures) setUp(fig);
-  for (const fig of figures) await draw(fig);
+  for (const fig of figures) await inTurn(() => draw(fig));
   // Draw again in the other theme's colours.
   onTheme(async () => {
-    init();
-    for (const fig of figures) await draw(fig);
+    await inTurn(() => init());
+    for (const fig of figures) await inTurn(() => draw(fig));
   });
 }
+
+copyWithText(makers);

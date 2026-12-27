@@ -60,7 +60,7 @@ func TestRender(t *testing.T) {
 		t.Fatalf("%d %s", light.Code, light.Body)
 	}
 	svg := light.Body.String()
-	for _, want := range []string{"<svg", "writes", `fill="#ffffff"`, "rx: 8px"} {
+	for _, want := range []string{"<svg", "writes", `fill="transparent"`, "rx: 8px"} {
 		if !strings.Contains(svg, want) {
 			t.Errorf("light SVG lacks %q", want)
 		}
@@ -71,8 +71,26 @@ func TestRender(t *testing.T) {
 		}
 	}
 	dark := call(s, "POST", "/_kigumi/cap/diagram.v1/render", `{"language": "d2", "source": "api -> db", "theme": "dark"}`)
-	if dark.Code != http.StatusOK || !strings.Contains(dark.Body.String(), `fill="#131316"`) {
-		t.Errorf("dark: %d, background %v", dark.Code, strings.Contains(dark.Body.String(), "#131316"))
+	if dark.Code != http.StatusOK || !strings.Contains(dark.Body.String(), `fill="#1f1f23"`) {
+		t.Errorf("dark: %d, its shapes' colour %v", dark.Code, strings.Contains(dark.Body.String(), "#1f1f23"))
+	}
+}
+
+// The page shows behind a diagram, but not when it chose its own colours.
+func TestRenderBackground(t *testing.T) {
+	for source, want := range map[string]string{
+		"a -> b":                          `fill="transparent"`,
+		"style.fill: \"#abcdef\"\na -> b": `fill="#abcdef"`,
+		"vars: {d2-config: {theme-id: 200}}\na -> b": `fill="#1E1E2E" class=" fill-N7"`,
+	} {
+		svg, err := renderD2(t.Context(), source, "light")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rect, _ := strings.Cut(string(svg), "<rect")
+		if rect, _, _ = strings.Cut(rect, ">"); !strings.Contains(rect, want) {
+			t.Errorf("%q: background %s, want %s", source, rect, want)
+		}
 	}
 }
 

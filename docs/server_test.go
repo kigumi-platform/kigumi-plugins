@@ -765,7 +765,7 @@ func TestServerDrawnDiagrams(t *testing.T) {
 
 	// No provider: the block is code, the mermaid one the browser's.
 	page := wd.get("/docs/default/receipts-runbook/").Body.String()
-	mustContain(t, "no provider", page, `<code class="language-d2">a -&gt; b`, `data-diagram="mermaid"`)
+	mustContain(t, "no provider", page, `<code class="language-d2">a <span class="k-hl-keyword">-&gt;</span> b`, `data-diagram="mermaid"`)
 	mustNotContain(t, "no provider", page, "/-/diagrams/")
 
 	// A provider appears: the page is rendered again, with images.
@@ -776,7 +776,7 @@ func TestServerDrawnDiagrams(t *testing.T) {
 	page = wd.get("/docs/default/receipts-runbook/").Body.String()
 	key, bad := diagramKey("d2", "a -> b\n"), diagramKey("d2", "bad\n")
 	mustContain(t, "provider", page,
-		`<figure class="doc-diagram" data-diagram="d2"><img src="/docs/-/diagrams/`+key+`.svg" alt="d2 diagram" loading="lazy"><pre hidden><code class="language-d2">a -&gt; b`,
+		`<figure class="doc-diagram" data-diagram="d2"><img src="/docs/-/diagrams/`+key+`.svg" alt="d2 diagram" loading="lazy"><pre hidden><code class="language-d2">a <span class="k-hl-keyword">-&gt;</span> b`,
 		`<figure class="doc-diagram" data-diagram="mermaid"><img src="/docs/-/diagrams/`+diagramKey("mermaid", "graph LR\n")+`.svg"`, // the provider lists it
 	)
 

@@ -262,8 +262,8 @@ const spriteIcon = (name) => svg((el) => {
   el.append(use);
 });
 
-// copied shows a tick and "Copied" on a copy button for a moment, then its
-// own content again; the toast may be under an open modal dialog.
+// copied shows a tick on a copy button for a moment, with "Copied" when the
+// button has words and not only an icon, then its own content again; the toast may be under an open modal dialog.
 const COPIED_FOR = 2000;
 const copying = new WeakSet();
 function copied(btn) {
@@ -277,7 +277,7 @@ function copied(btn) {
   const use = document.createElementNS(SVG_NS, "use");
   use.setAttribute("href", `${ICONS}#i-check`);
   tick.append(use);
-  btn.replaceChildren(tick, "Copied");
+  btn.replaceChildren(tick, ...(btn.textContent.trim() ? ["Copied"] : []));
   setTimeout(() => {
     btn.replaceChildren(...own);
     copying.delete(btn);

@@ -108,7 +108,7 @@ func (codeRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 			// Drawn by docs.js in the reader's browser; the source stays as
 			// code for the entity tab, search, and when it cannot be drawn.
 			_, _ = w.WriteString(`<figure class="doc-diagram" data-diagram="mermaid"><pre><code class="language-mermaid">` +
-				html.EscapeString(code.String()) + "</code></pre></figure>\n")
+				highlight(lexerFor(lang), code.String()) + "</code></pre></figure>\n")
 			return ast.WalkSkipChildren, nil
 		}
 		_, _ = w.WriteString("<pre><code")
@@ -131,7 +131,7 @@ func renderDiagram(w util.BufWriter, src []byte, node ast.Node, entering bool) (
 	lang := html.EscapeString(n.lang)
 	_, _ = w.WriteString(`<figure class="doc-diagram" data-diagram="` + lang + `"><img src="` + html.EscapeString(n.href) +
 		`" alt="` + lang + ` diagram" loading="lazy"><pre hidden><code class="language-` + lang + `">` +
-		html.EscapeString(n.source) + "</code></pre></figure>\n")
+		highlight(lexerFor(n.lang), n.source) + "</code></pre></figure>\n")
 	return ast.WalkSkipChildren, nil
 }
 

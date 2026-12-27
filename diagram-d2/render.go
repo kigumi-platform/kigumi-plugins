@@ -112,16 +112,20 @@ func renderD2(ctx context.Context, source, theme string) ([]byte, error) {
 	}
 	// 0.8 brings D2's 16px text to the kit's 13px, as the relation graph has.
 	pad, scale, noXML, omitVersion := int64(16), 0.8, true, true
-	themeID := int64(0)
-	renderOpts := &d2svg.RenderOpts{Pad: &pad, Scale: &scale, NoXMLTag: &noXML, OmitVersion: &omitVersion, ThemeID: &themeID}
+	// No theme here: D2 would take it over the diagram's own.
+	renderOpts := &d2svg.RenderOpts{Pad: &pad, Scale: &scale, NoXMLTag: &noXML, OmitVersion: &omitVersion}
 	diagram, _, err := d2lib.Compile(log.WithDefault(ctx), source, compileOpts, renderOpts)
 	if err != nil {
 		return nil, &badSource{firstLines(err.Error(), 3)}
 	}
 	// Compile takes a diagram's own d2-config, which replaces the overrides;
 	// kigumi's colours apply unless it chose its own.
-	if renderOpts.ThemeOverrides == nil && themeID == 0 {
+	if renderOpts.ThemeOverrides == nil && *renderOpts.ThemeID == 0 {
 		renderOpts.ThemeOverrides = &colours
+		// The page's own background shows through, unless the diagram set one.
+		if diagram.Root.Fill == "N7" {
+			diagram.Root.Fill = "transparent"
+		}
 	}
 	svg, err := d2svg.Render(diagram, renderOpts)
 	if err != nil {

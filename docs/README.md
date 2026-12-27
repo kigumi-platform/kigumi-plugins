@@ -9,7 +9,7 @@ The pages stay where you write them. A docs source reads them: [docs-source-git]
 - **A Docs page** with every doc the user can read, with filters by type, owner and what it is about.
 - **Search** in all docs or in one. Each result opens at the right section. It finds other forms of English words, words with a typo, and Japanese, Chinese and Korean text.
 - **A Docs tab** on each entity a doc is about, and on its instances.
-- **Markdown** with highlighted code, footnotes, definition lists, admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`).
+- **Markdown** with highlighted code and a copy button on it, footnotes, definition lists, admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`).
 - **[Diagrams](#diagrams)** in Mermaid, D2 and other languages, for the light and the dark theme.
 - **Navigation** from `mkdocs.yml`, so TechDocs sites work as they are, or else from the folders.
 - **Links** between docs and to entities, the pages that link to each page, and related docs.
@@ -151,11 +151,21 @@ When search has read all docs, the plugin's `LinksResolved` condition, on the St
 Write a ```` ```mermaid ```` block for any of [Mermaid's diagrams](https://mermaid.js.org/intro/), such as flowcharts, sequence, class, state and Gantt. It takes kigumi's colours, and follows the theme.
 
 - **A diagram a little too wide** shrinks to fit the page. A wider one scrolls.
-- **Full size** shows a wide diagram alone. **Source** shows its text. One with a mistake shows why.
+- **Full size** shows a wide diagram alone. **Show source** in its menu shows its text, coloured as code. One with a mistake shows why.
 - **Nothing is loaded from other sites.** The reader's browser draws it, with Mermaid 12.2.0 from this plugin (`web/vendor`, MIT). Only pages with a diagram load it.
 - **Diagrams can't run anything.** Mermaid's `securityLevel` is `strict`: labels are text, and links and clicks do nothing.
 - **In an entity's Docs tab,** a card opens the page in Docs instead. The tab can't run Mermaid.
 - **Search** finds the words in a diagram.
+
+### Copy or download a diagram
+
+Point at a diagram for its buttons:
+
+- **Copy image** puts it on the clipboard, to paste into a chat, a document or slides.
+- **Download PNG** and **Download SVG** are in its menu. The SVG has its font inside, and drawing tools can open it.
+- **Select text with diagrams in it,** and copy as usual. The diagrams are copied as pictures between the text, for apps that take pasted pictures.
+
+Pictures are always in the light theme, so they are readable in any document. Browsers let a page copy images only over HTTPS or on `localhost`. Elsewhere **Copy image** downloads the PNG.
 
 ### Other languages
 

@@ -4,7 +4,7 @@ Draws [D2](https://d2lang.com) diagrams in your [docs](../docs/README.md). A ```
 
 ## Features
 
-- **kigumi's look:** its colours, font and rounded cards, for the light and the dark theme. A diagram with its own `theme-id` or `theme-overrides` keeps them.
+- **kigumi's look:** its colours, font and rounded cards, for the light and the dark theme. The page shows behind it. A diagram with its own `theme-id` or `theme-overrides` keeps its colours and background.
 - **Two layouts:** dagre, which is the default, and ELK. Choose ELK in the diagram with `vars: {d2-config: {layout-engine: elk}}`.
 - **Nothing else to install:** no Java, Node or browser.
 - **Safe with diagrams from anyone:** see [Security](#security).

@@ -19,10 +19,10 @@ func renderString(src string) string {
 func TestMermaid(t *testing.T) {
 	out := renderString("```mermaid\ngraph LR\n  a[\"<img src=x onerror=alert(1)>\"] --> b\n```\n")
 	mustContain(t, "mermaid", out,
-		`<figure class="doc-diagram" data-diagram="mermaid"><pre><code class="language-mermaid">graph LR`, // drawn in the browser
-		`a[&#34;&lt;img src=x onerror=alert(1)&gt;&#34;] --&gt; b`,                                        // its source escaped, unhighlighted
+		`<figure class="doc-diagram" data-diagram="mermaid"><pre><code class="language-mermaid"><span class="k-hl-keyword">graph</span> <span class="k-hl-constant">LR</span>`, // drawn in the browser
+		`a[<span class="k-hl-string">&#34;&lt;img src=x onerror=alert(1)&gt;&#34;</span>] <span class="k-hl-keyword">--&gt;</span> b`,                                          // its source escaped
 	)
-	mustNotContain(t, "mermaid", out, "<img", "k-hl-")
+	mustNotContain(t, "mermaid", out, "<img")
 }
 
 func TestHighlight(t *testing.T) {
