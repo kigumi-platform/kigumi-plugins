@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -237,3 +237,12 @@ scan-vuln scan-secrets scan-code:
 
 scan-image:
 	$(KIGUMI_DIR)/tools/scan.sh image $(IMAGE)
+
+# release-check makes a release in a temporary folder and installs it with go
+# install, which refuses what a build here accepts. release VERSION=1.2.3 makes
+# the real commit and tags, and prints what to push. See CONTRIBUTING.md.
+release:
+	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh "$(VERSION)"
+
+release-check:
+	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh --check

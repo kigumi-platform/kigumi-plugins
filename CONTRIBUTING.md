@@ -53,7 +53,7 @@ If a change needs both repositories, open a pull request in each and link them. 
 
 ## Release
 
-For maintainers. Release kigumi first, then push a tag with the same version here. kigumi's [contributing guide](https://kigumi.sadman.xyz/kigumi) has the steps.
+For maintainers. Release kigumi first, then run `make release` with the same version here. kigumi's [contributing guide](https://kigumi.sadman.xyz/kigumi) has the steps.
 
 ## License
 

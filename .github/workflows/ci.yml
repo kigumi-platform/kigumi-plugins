@@ -32,6 +32,20 @@ jobs:
       - run: make checks
         working-directory: kigumi-plugins
 
+  install:
+    name: Install with go install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
+      - run: make release-check
+        working-directory: kigumi-plugins
+
   test:
     name: Tests (${{ matrix.shard }})
     runs-on: ubuntu-24.04

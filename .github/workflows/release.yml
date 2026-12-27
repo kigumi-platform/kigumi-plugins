@@ -109,7 +109,18 @@ jobs:
     name: Release
     needs: [version, chart]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions: {contents: write}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ github.ref_name }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache: false}
+      # The modules' tags are pushed before this one: anyone can install them.
+      - run: ../kigumi/tools/install-check.sh "${TAG#v}"
+        env: {TAG: "${{ github.ref_name }}"}
+        working-directory: kigumi-plugins
       - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", GH_REPO: "${{ github.repository }}"}
         run: gh release create "$TAG" --verify-tag --generate-notes --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
