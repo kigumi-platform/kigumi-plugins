@@ -38,17 +38,22 @@ It builds kigumi from `../kigumi`. The [demo's page](examples/demo/README.md) li
 ```sh
 make test     # formatting, docs and every plugin's tests
 make smoke    # runs the demo and uses every plugin
+make scan     # known vulnerabilities, secrets and insecure code; needs podman or docker
 ```
 
 `make smoke` uses the [same ports](examples/demo/README.md#services-and-ports) as the demo, so stop the demo first.
 
-To work on one plugin, run `make test` in its directory. [AGENTS.md](AGENTS.md) has the layout, the generated files and the rules a change follows.
+To work on one plugin, run `make test` in its directory. The file `AGENTS.md` has the layout, the generated files and the rules a change follows.
 
 ## Commit
 
 Start the message with a sentence that says what changes. Leave a blank line, then write the reason. Sign your commits: [GitHub's guide](https://docs.github.com/en/authentication/managing-commit-signature-verification) shows how.
 
 If a change needs both repositories, open a pull request in each and link them. The one in kigumi is merged first.
+
+## Release
+
+For maintainers. Release kigumi first, then push a tag with the same version here. kigumi's [contributing guide](https://kigumi.sadman.xyz/kigumi) has the steps.
 
 ## License
 

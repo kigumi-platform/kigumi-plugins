@@ -138,6 +138,8 @@ func (d *DB) expected(ctx context.Context) (map[string]int64, error) {
 	}
 	for _, t := range now {
 		var n int64
+		// quoted escapes the name.
+		// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoted(t)).Scan(&n); err != nil {
 			return nil, err
 		}

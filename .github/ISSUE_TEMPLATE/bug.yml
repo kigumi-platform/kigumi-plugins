@@ -1,0 +1,29 @@
+name: Bug
+description: Something doesn't work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Found a security problem? Don't write it here: the Security tab has a private form."
+  - type: input
+    id: plugin
+    attributes: {label: Plugin, placeholder: catalog}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: How to see it, description: "The steps, and the part of kigumi.yml that matters. Leave out passwords and tokens."}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: What you expected, and what happened}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, description: What `kigumi version` prints}
+    validations: {required: true}
+  - type: dropdown
+    id: runs
+    attributes: {label: How you run it, options: [Binary, Compose, Kubernetes, The demo]}
+  - type: textarea
+    id: logs
+    attributes: {label: Logs, render: text}

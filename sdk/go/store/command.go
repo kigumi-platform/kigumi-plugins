@@ -284,6 +284,8 @@ func (d *DB) integrity(ctx context.Context) error {
 		return err
 	}
 	for _, t := range tables {
+		// t is a table the database listed.
+		// nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query
 		if err := each(d.db.QueryContext(ctx, `SELECT * FROM "`+t+`"`))(func(func(...any) error) error { return nil }); err != nil {
 			return fmt.Errorf("the table %s cannot be read: %w", t, err)
 		}

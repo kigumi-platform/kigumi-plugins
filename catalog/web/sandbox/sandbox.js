@@ -552,4 +552,6 @@ addEventListener("message", (e) => {
   started = true;
   start(e.data, e.ports[0]).catch((err) => e.ports[0].postMessage({ type: "error", message: String(err?.message ?? err) }));
 });
+// It carries nothing, and the frame can't see its parent's origin.
+// nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
 parent.postMessage({ type: "kigumi:ready" }, "*");

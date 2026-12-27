@@ -88,6 +88,8 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request) {
 	case len(logins) == 0:
 		data.Problem = "No sign-in methods are configured."
 	case len(logins) == 1:
+		// Href is core's, and safeNext let next through.
+		// nosemgrep: go.lang.security.injection.open-redirect.open-redirect
 		http.Redirect(w, r, withNext(logins[0].Href, next), http.StatusFound)
 		return
 	default:

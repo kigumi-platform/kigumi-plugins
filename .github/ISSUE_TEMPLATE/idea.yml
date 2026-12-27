@@ -1,0 +1,11 @@
+name: Idea
+description: Something kigumi should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes: {label: What you want to get done, description: "The need, before how to solve it."}
+    validations: {required: true}
+  - type: textarea
+    id: how
+    attributes: {label: How it could work}

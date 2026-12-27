@@ -13,6 +13,8 @@ try {
   const res = await fetch("/_kigumi/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
   const me = res.ok ? await res.json() : null;
   const user = me && typeof me.user === "object" ? me.user : null;
+  // next passed isPath.
+  // nosemgrep: javascript.browser.security.open-redirect.js-open-redirect
   if (user && !user.guest) location.replace(next);
 } catch {
   // Stay: the choices are on the page.

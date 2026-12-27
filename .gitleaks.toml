@@ -1,0 +1,17 @@
+# Examples and code that look like secrets to make scan. Add the exact text
+# of a new one here, never a whole file.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "examples in the docs, tests and demo"
+regexTarget = "line"
+regexes = [
+  '''idp-group\.auth-oidc: 3f2b9''',
+  '''curl -u alice:secret https://''',
+  '''kv metadata put -mount=secret -custom-metadata''',
+  '''whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''', # the example of the Standard Webhooks spec
+  '''"api:default/missing", user, 404''',
+  '''"default/private", // links to what the user may not read''',
+  '''code\(\) \{ curl -s''',
+]

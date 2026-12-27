@@ -18,6 +18,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
 | `examples/kubernetes/` | Values for core's Helm chart (`../kigumi/charts/kigumi`), a PostgreSQL and test keys |
 | `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
+| `.github/workflows` | CI, and the release a version tag starts. Actions are pinned by commit |
 | `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
 
 A plugin that connects a capability to one tool is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`; plugins that are a feature of their own keep a plain name, such as `catalog` or `workflows`.
@@ -33,6 +34,7 @@ make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports
 make smoke-postgres   # the same with plugins' records in PostgreSQL, in a container (podman or docker)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
 make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
+make scan      # known vulnerabilities, secrets in the history and insecure code, as CI does; make scan-image IMAGE=<image> for an image
 make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
 make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
 ```

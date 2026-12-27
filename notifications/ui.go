@@ -146,6 +146,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		// from where they were loaded.
 		w.Write(pages[rest].body)
 	case pages[rest+"/"].body != nil:
+		// rest is the path of one of the pages.
+		// nosemgrep: go.lang.security.injection.open-redirect.open-redirect
 		http.Redirect(w, r, prefix+rest+"/", http.StatusMovedPermanently)
 	default:
 		http.NotFound(w, r)

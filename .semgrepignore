@@ -1,0 +1,14 @@
+# What make scan leaves out: tests, bundled libraries, and the examples,
+# which run on one machine to try things out.
+*_test.go
+testdata/
+storetest/
+oidctest/
+/examples/
+bin/
+api-docs/web/scalar/
+catalog-api-docs/web/scalar/
+docs/web/vendor/
+ui-shell/web/telemetry.js
+node_modules/
+.worktrees/

@@ -1,0 +1,14 @@
+# Weekly pull requests with newer actions and base images.
+# Go libraries are updated by hand: go.mod files name kigumi in the folder next
+# to this one, which Dependabot does not have. make scan-vuln says when one
+# has to be.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups: {actions: {patterns: ["*"]}}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+    groups: {images: {patterns: ["*"]}}

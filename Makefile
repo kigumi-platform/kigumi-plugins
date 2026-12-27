@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -80,11 +80,26 @@ cache-check:
 					echo "$$f reads $$p: run go test with -count=1 in $$m/Makefile"; fail=1;; esac; done; done; done; \
 	exit $$fail
 
-test: fmt mod race-check cache-check agents docs-check docs-lint images-check
-	@for p in $(PLUGINS); do \
-		echo "==> $$p: $@"; \
-		$(MAKE) -C $$p $@ || exit 1; \
-	done
+checks: fmt mod race-check cache-check agents docs-check docs-lint images-check
+
+test: checks
+	@for p in $(PLUGINS); do $(MAKE) --no-print-directory test/$$p || exit 1; done
+
+test/%:
+	@echo "==> $*: test"
+	@$(MAKE) -C $* test
+
+# CI runs the tests, and builds the images, on several machines: SHARD=2/4 is
+# the second of four.
+shard = $(shell echo $(1) | tr ' ' '\n' | awk -v s=$(SHARD) 'BEGIN {split(s, a, "/")} NR % a[2] == a[1] % a[2]')
+
+test-shard:
+	@test -n "$(SHARD)" || { echo "test-shard: set SHARD, such as SHARD=1/4" >&2; exit 1; }
+	@$(MAKE) --no-print-directory -k $(addprefix test/,$(call shard,$(PLUGINS)))
+
+image-shard:
+	@test -n "$(SHARD)" || { echo "image-shard: set SHARD, such as SHARD=1/6" >&2; exit 1; }
+	@echo $(call shard,$(IMAGE_PLUGINS))
 
 # Both run kigumi from KIGUMI, else built from ../kigumi, else from PATH.
 
@@ -136,12 +151,14 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 BUILDER ?= $(shell docker buildx version >/dev/null 2>&1 && echo buildx || { command -v podman >/dev/null && echo podman; })
 plugin_version = $(shell sed -n 's/^[[:space:]]*pluginVersion[[:space:]]*= "\(.*\)"/\1/p' $(1)/*.go | head -1)
 repo_of = $(shell echo "$(1)" | sed 's/:[^:/]*$$//')
-image_ref = $(REGISTRY)/kigumi-$(1):$(call plugin_version,$(1))-$(COMMIT)
-BUNDLE_REF ?= $(REGISTRY)/kigumi-bundle:dev-$(COMMIT)
+# A release sets VERSION, which then is every image's tag.
+image_ref = $(REGISTRY)/kigumi-$(1):$(or $(VERSION),$(call plugin_version,$(1))-$(COMMIT))
+bundle_version = $(or $(VERSION),dev-$(COMMIT))
+BUNDLE_REF ?= $(REGISTRY)/kigumi-bundle:$(bundle_version)
 image_args = --build-context kigumi=$(KIGUMI_DIR) --build-arg REVISION=$(REVISION) \
 	--build-arg CREATED=$(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
-plugin_args = --build-arg PLUGIN=$(1) --build-arg VERSION=$(call plugin_version,$(1)) \
+plugin_args = --build-arg PLUGIN=$(1) --build-arg VERSION=$(or $(VERSION),$(call plugin_version,$(1))) \
 	$(if $(filter $(1),$(GIT_PLUGINS)),--build-arg RUNTIME_IMAGE=$(GIT_IMAGE))
 ifeq ($(BUILDER),buildx)
 build_local = docker buildx build --load $(image_args) $(2) -t $(1) -t $(call repo_of,$(1)):local .
@@ -164,13 +181,13 @@ images: image-tools
 	@for p in $(IMAGE_PLUGINS); do $(MAKE) --no-print-directory image PLUGIN=$$p || exit 1; done
 
 bundle: image-tools
-	$(call build_local,$(BUNDLE_REF),--target bundle --build-arg VERSION=dev-$(COMMIT))
+	$(call build_local,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(bundle_version))
 	@echo "image: $(BUNDLE_REF)"
 
 image-push: image-tools
 	@test "$(REGISTRY)" != localhost || { echo "image-push: set REGISTRY, such as REGISTRY=ghcr.io/acme" >&2; exit 1; }
 ifdef BUNDLE
-	$(call build_push,$(BUNDLE_REF),--target bundle --build-arg VERSION=dev-$(COMMIT))
+	$(call build_push,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(bundle_version))
 else
 	@test -n "$(PLUGIN)" && test -f "$(PLUGIN)/main.go" || { echo "image-push: PLUGIN must name a plugin, or set BUNDLE=1" >&2; exit 1; }
 	$(call build_push,$(call image_ref,$(PLUGIN)),--target plugin $(call plugin_args,$(PLUGIN)))
@@ -208,3 +225,14 @@ helm-smoke:
 failover:
 	cd examples/ha/failover && go build -o bin/failover .
 	cd examples/ha && failover/bin/failover $(FAILOVER_ARGS)
+
+# scan looks for security problems: known vulnerabilities, secrets in the
+# history and insecure code. scan-image checks an image built here. They need
+# podman or docker; tools/scan.sh says what each does.
+scan: scan-vuln scan-secrets scan-code
+
+scan-vuln scan-secrets scan-code:
+	$(KIGUMI_DIR)/tools/scan.sh $(@:scan-%=%)
+
+scan-image:
+	$(KIGUMI_DIR)/tools/scan.sh image $(IMAGE)

@@ -52,6 +52,8 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
       port = ch.port1;
       port.onmessage = (m) => handle(m.data);
       const context = { ...data, theme: theme(), isolation: layout === "kit" ? "kit" : "frame", viewport: visiblePart(viewportBox) };
+      // The frame's origin is opaque, so "*" is the only one that reaches it.
+      // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
       frame.contentWindow.postMessage(
         { type: "kigumi:init", module: d.module, element: d.element, layout, hash: tab ? location.hash : "", dialog, context },
         "*",
