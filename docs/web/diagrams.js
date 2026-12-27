@@ -139,8 +139,11 @@ function init() {
     fontSize: 13,
     look: "classic", // the kit draws its own shadows (docs.css)
     themeVariables: theme(),
-    flowchart: { curve: "basis", padding: 12, nodeSpacing: 32, rankSpacing: 40 },
-    sequence: { height: 40, actorMargin: 60, boxMargin: 8, messageFontSize: 13, actorFontSize: 13, noteFontSize: 13, mirrorActors: false },
+    // Mermaid wraps a label only when it measures exactly wrappingWidth, which
+    // it never does on a display scaled to, say, 175%: then it cuts it off.
+    themeCSS: "foreignObject > div { white-space: break-spaces !important; overflow-wrap: break-word; }",
+    flowchart: { wrappingWidth: 200, minNodeWidth: 90, curve: "basis", padding: 13, nodeSpacing: 22, rankSpacing: 40 },
+    sequence: { width: 88, height: 40, actorMargin: 16, boxMargin: 7, messageFontSize: 13, actorFontSize: 13, noteFontSize: 13, mirrorActors: false },
   });
 }
 
@@ -209,12 +212,16 @@ async function draw(fig) {
     // Mermaid's own sanitizer has cleaned it (securityLevel strict), and the
     // page's CSP runs no inline script or handler should anything slip by.
     view.innerHTML = svg;
-    // At its own size, as the relation graph's cards are: a wide one scrolls
-    // rather than shrinking its text.
+    // At its own size, as the relation graph's cards are. One a little too
+    // wide shrinks to fit; a wider one scrolls, so its text stays readable.
     const el = view.querySelector("svg");
     const vb = el?.viewBox.baseVal;
     if (vb?.width) {
-      el.style.maxWidth = "none";
+      const least = Math.ceil(vb.width * 0.8);
+      const fits = view.parentElement.clientWidth >= least;
+      el.style.maxWidth = fits ? "100%" : "none";
+      el.style.minWidth = fits ? `${least}px` : "";
+      el.style.height = fits ? "auto" : "";
       el.setAttribute("width", String(Math.ceil(vb.width)));
       el.setAttribute("height", String(Math.ceil(vb.height)));
     }

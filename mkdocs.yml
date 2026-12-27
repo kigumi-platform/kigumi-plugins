@@ -17,14 +17,14 @@ nav:
       - Compose: examples/compose/README.md
       - Several replicas: examples/ha/README.md
   - Guides:
-      - Events: guides/events.md
+      - Secrets: guides/secrets.md
+      - Backup: guides/backup.md
       - Repositories: guides/repositories.md
+      - Events: guides/events.md
       - Expressions: guides/expressions.md
       - Pickers: guides/pickers.md
       - Workflow fields: guides/workflow-fields.md
       - Writing pickers: guides/writing-pickers.md
-      - Secrets: guides/secrets.md
-      - Backup: guides/backup.md
   - Sign-in and access:
       - auth-oidc:
           - Overview: auth-oidc/README.md
@@ -43,7 +43,7 @@ nav:
           - Writing policies: permission-rbac/docs/policies.md
           - Conditions: permission-rbac/docs/conditions.md
           - permission-rbac reference: permission-rbac/docs/reference.md
-  - Catalog:
+  - Software catalog:
       - catalog:
           - Overview: catalog/README.md
           - Entity kinds: catalog/docs/kinds.md
@@ -56,12 +56,12 @@ nav:
           - Catalog reference: catalog/docs/reference.md
       - catalog-source-git: catalog-source-git/README.md
       - catalog-source-fs: catalog-source-fs/README.md
-      - catalog-source-ical: catalog-source-ical/README.md
       - catalog-source-signins: catalog-source-signins/README.md
+      - catalog-source-ical: catalog-source-ical/README.md
+      - catalog-api-docs: catalog-api-docs/README.md
       - catalog-defaults: catalog-defaults/README.md
       - catalog-validation: catalog-validation/README.md
-      - catalog-api-docs: catalog-api-docs/README.md
-  - Workflows and delivery:
+  - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md
           - Forms: workflows/docs/forms.md
@@ -76,6 +76,7 @@ nav:
           - Checks: workflow-dagu/docs/checks.md
       - deployments: deployments/README.md
       - deployment-source-workflows: deployment-source-workflows/README.md
+  - Repositories, registries and events:
       - scm: scm/README.md
       - registry:
           - Overview: registry/README.md
@@ -91,7 +92,6 @@ nav:
       - docs-source-git: docs-source-git/README.md
       - docs-source-fs: docs-source-fs/README.md
       - diagram-d2: diagram-d2/README.md
-      - api-docs: api-docs/README.md
   - Notifications and calendar:
       - notifications:
           - Overview: notifications/README.md
@@ -119,6 +119,7 @@ nav:
           - Build plugin pages: ui-shell/docs/plugin-pages.md
           - Styles: ui-shell/docs/styles.md
       - picker-static: picker-static/README.md
+      - api-docs: api-docs/README.md
   - Go SDK:
       - Overview: sdk/README.md
       - Run a plugin: sdk/docs/running.md

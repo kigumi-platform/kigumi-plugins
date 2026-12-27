@@ -104,11 +104,15 @@
 .doc-content .doc-diagram > img, .doc-diagram-scroll > img { display: block; max-width: none; margin: 0 auto; }
 .doc-content .doc-diagram.doc-diagram-live { overflow: visible; }
 .doc-diagram-scroll { overflow: auto; }
+/* A fine dot grid behind diagrams, drawn or in full size. */
+.doc-content .doc-diagram[data-drawn], .doc-diagram-full { background-image: radial-gradient(color-mix(in oklab, var(--k-muted) 22%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
+.doc-diagram svg .edgePaths path { stroke-width: 1.5px; }
+.doc-diagram svg rect.rect { rx: 10px; ry: 10px; stroke: none !important; filter: none !important; }
 .doc-diagram svg .node rect, .doc-diagram svg .node polygon, .doc-diagram svg .node circle, .doc-diagram svg .node path,
 .doc-diagram svg rect.actor, .doc-diagram svg .cluster rect, .doc-diagram svg .note { filter: drop-shadow(0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4))) !important; }
 .doc-diagram svg .node rect, .doc-diagram svg rect.actor { rx: 8px; ry: 8px; }
 .doc-diagram svg .cluster rect { rx: 10px; ry: 10px; }
-.doc-diagram svg .edgeLabel, .doc-diagram svg .edgeLabel p, .doc-diagram svg .edgeLabel rect { font-size: 11px; color: var(--k-muted); background: var(--k-surface) !important; }
+.doc-diagram svg .edgeLabel, .doc-diagram svg .edgeLabel p, .doc-diagram svg .edgeLabel rect { font-size: 12px; color: var(--k-muted); background: var(--k-surface) !important; }
 .doc-diagram svg .labelBkg { background: transparent !important; }
 .doc-diagram-bar { position: absolute; top: .5rem; right: .5rem; display: flex; gap: .3rem; opacity: 0; transition: opacity .12s; }
 .doc-diagram:hover .doc-diagram-bar, .doc-diagram:focus-within .doc-diagram-bar, .doc-diagram-error .doc-diagram-bar, .doc-diagram-bar:has([aria-pressed=true]) { opacity: 1; }

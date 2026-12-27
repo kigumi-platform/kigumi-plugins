@@ -209,14 +209,22 @@ Open Grafana at http://127.0.0.1:3000 for kigumi's dashboard, without signing in
 Core pushes its metrics every 10 seconds, as [production can](../../../kigumi/docs/observability.md). Nothing scrapes:
 
 ```mermaid
-flowchart LR
-  browser["Browser pages"] -- "OTLP: vitals, errors, spans" --> core["kigumi core<br/>counts kigumi_browser_*"]
-  plugins["Plugins"] -- "OTLP: their own spans" --> sink
-  core -- "OTLP: spans, logs, metrics" --> sink["tracesink :4318<br/>keeps spans and logs for smoke"]
-  sink -- "OTLP, with make monitoring" --> otel["OpenTelemetry Collector :4320<br/>stores nothing"]
-  otel -- "OTLP: metrics" --> prom["Prometheus :9090<br/>stores, runs the rules"]
-  otel -. "spans, logs" .-> stores["Tempo, Loki<br/>in production, not in the demo"]
-  prom --> grafana["Grafana :3000"]
+flowchart TB
+    browser(["Browser pages"]):::user -- "vitals, errors,<br/>spans" --> core(["<b>kigumi core</b><br/>counts kigumi_browser_*"]):::core
+    plugins("Plugins"):::plugin -- "their spans" --> sink
+    core -- "spans, logs,<br/>metrics" --> sink("<b>tracesink :4318</b><br/>keeps spans and logs<br/>for the smoke test"):::platform
+    sink -- "with make monitoring" --> otel("<b>OpenTelemetry<br/>Collector :4320</b><br/>stores nothing"):::platform
+    otel -- "metrics" --> prom[("<b>Prometheus :9090</b><br/>stores, runs the rules")]:::data
+    otel -. "spans, logs" .-> stores[("<b>Tempo, Loki</b><br/>not in the demo")]:::ext
+    prom --> grafana("<b>Grafana :3000</b>"):::ok
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef data fill:#64748b1f,stroke:#64748b,stroke-width:1.5px
+    classDef ext fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
+    classDef ok fill:#16a34a2e,stroke:#16a34a,stroke-width:1.5px
 ```
 
 The rules and dashboard come from core's `monitoring` folder, copied at each start.

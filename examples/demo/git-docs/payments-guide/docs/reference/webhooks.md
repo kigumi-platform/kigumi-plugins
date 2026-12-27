@@ -4,12 +4,17 @@ The API calls your endpoint when a payment settles or fails.
 
 ```mermaid
 sequenceDiagram
-  participant P as Payments API
-  participant Y as Your endpoint
-  P->>Y: POST payment.failed (signed)
-  Y->>Y: Check Payments-Signature
-  Y-->>P: 204 within 10 s
-  Note over P,Y: No 2xx in time? Sent again later.
+    box rgba(124,58,237,0.1)
+        participant P as Payments API
+    end
+    box rgba(14,165,233,0.1)
+        participant Y as Your endpoint
+    end
+
+    P->>Y: POST payment.failed (signed)
+    Y->>Y: check Payments-Signature
+    Y-->>P: 204 within 10 s
+    Note over P,Y: No 2xx in time? Sent again later.
 ```
 
 ```json

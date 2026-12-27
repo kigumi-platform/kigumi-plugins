@@ -69,30 +69,22 @@ spec:
 - A **Policy** is a list of allow and deny rules. Any matching deny wins over every allow.
 
 ```mermaid
-flowchart LR
-    files("Policy files") & cat("Catalog<br/><small>kigumi-system</small>") --> load("Load and validate<br/><small>a bad set is rejected,<br/>the last good one stays</small>")
-    check(["Check<br/><small>user · permission · resource</small>"]) --> deny{"Any matching<br/>deny rule?"}
+flowchart TB
+    check(["<b>Check</b><br/>user, permission, resource"]):::user --> deny{"Does a deny<br/>rule match?"}:::core
+    files("Policy files"):::data & cat("Catalog<br/>kigumi-system"):::plugin --> load("<b>Load and validate</b><br/>a bad set is rejected,<br/>the last good one stays"):::platform
     load -.-> deny
-    deny -- yes --> D(["Deny"])
-    deny -- no --> allow{"Role binding, allow rule<br/>or entity grant?"}
-    allow -- yes --> A(["Allow"])
-    allow -- no --> D2(["Deny<br/><small>default</small>"])
+    deny -- "yes" --> D(["<b>Deny</b>"]):::bad
+    deny -- "no" --> allow{"Does a binding,<br/>allow rule or<br/>grant match?"}:::core
+    allow -- "yes" --> A(["<b>Allow</b>"]):::ok
+    allow -- "no" --> D2(["<b>Deny</b><br/>by default"]):::bad
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
-    classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
-    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
-    classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
-    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
     classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
-    classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
-    linkStyle default stroke:#94a3b8,stroke-width:1.5px
-    classDef allow fill:#16a34a2e,stroke:#16a34a,stroke-width:2px
-    classDef deny fill:#dc26262e,stroke:#dc2626,stroke-width:2px
-    class files,cat,load platform
-    class check user
-    class deny,allow core
-    class A allow
-    class D,D2 deny
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef data fill:#64748b1f,stroke:#64748b,stroke-width:1.5px
+    classDef ok fill:#16a34a2e,stroke:#16a34a,stroke-width:1.5px
+    classDef bad fill:#dc26262e,stroke:#dc2626,stroke-width:1.5px
 ```
 
 Who can open a plugin is the permission `plugin.access` on that plugin. Each plugin's README lists the permissions it checks.

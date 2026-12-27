@@ -3,14 +3,20 @@
 Restarting rolls the replicas one at a time, so receipts keep being written.
 
 ```mermaid
-flowchart LR
-  start([Restart]) --> new[Start a new replica]
-  new --> ready{Ready?}
-  ready -- yes --> stop[Stop an old replica]
-  ready -- "no, 5 min" --> fail([Rollout failed])
-  stop --> more{Old ones left?}
-  more -- yes --> new
-  more -- no --> done([Done])
+flowchart TB
+    start(["Restart"]):::user --> new("Start a new replica"):::workflow
+    new --> ready{"Ready?"}:::core
+    ready -- "yes" --> stop("Stop an old replica"):::workflow
+    ready -- "no, 5 min" --> fail(["Rollout failed"]):::bad
+    stop --> more{"Old ones left?"}:::core
+    more -- "yes" --> new
+    more -- "no" --> done(["Done"]):::ok
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef ok fill:#16a34a2e,stroke:#16a34a,stroke-width:1.5px
+    classDef bad fill:#dc26262e,stroke:#dc2626,stroke-width:1.5px
 ```
 
 ## From kigumi

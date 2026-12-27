@@ -150,6 +150,7 @@ When search has read all docs, the plugin's `LinksResolved` condition, on the St
 
 Write a ```` ```mermaid ```` block for any of [Mermaid's diagrams](https://mermaid.js.org/intro/), such as flowcharts, sequence, class, state and Gantt. It takes kigumi's colours, and follows the theme.
 
+- **A diagram a little too wide** shrinks to fit the page. A wider one scrolls.
 - **Full size** shows a wide diagram alone. **Source** shows its text. One with a mistake shows why.
 - **Nothing is loaded from other sites.** The reader's browser draws it, with Mermaid 12.2.0 from this plugin (`web/vendor`, MIT). Only pages with a diagram load it.
 - **Diagrams can't run anything.** Mermaid's `securityLevel` is `strict`: labels are text, and links and clicks do nothing.

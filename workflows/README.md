@@ -56,29 +56,29 @@ The form's fields come from the engine. `steps` puts them on pages, and fields i
 ```mermaid
 sequenceDiagram
     autonumber
-    box rgba(14,165,233,0.08) Client
-        actor U as User
+    box rgba(14,165,233,0.1)
+        participant U as User
     end
-    box rgba(22,163,74,0.08) Workflows
+    box rgba(22,163,74,0.1)
         participant W as workflows
-        participant E as engine plugin
+        participant E as Engine plugin
     end
-    box rgba(100,116,139,0.08) External
+    box rgba(100,116,139,0.1)
         participant D as Engine
     end
 
     U->>W: open a workflow
-    W->>E: fields (workflow.v1)
-    E->>D: workflow params
+    W->>E: its fields?
+    E->>D: its parameters?
     E-->>W: form fields
-    U->>W: fill in, review, start
-    W->>E: start run with values (and entity)
-    E->>E: check workflow.run.start, validate values
-    E->>D: start run with labels
+    U->>W: fill in, start
+    W->>E: start, with<br/>values, entity
+    Note over E: checks permission<br/>and values
+    E->>D: start, with<br/>labels
     E-->>W: link to the run
-    U->>W: Runs tab on the entity
-    W->>E: runs of the entity (listRuns, every engine)
-    E->>D: runs with the entity's labels
+    U->>W: open Runs tab
+    W->>E: its runs?
+    E->>D: runs with<br/>its labels?
 ```
 
 A workflow's form shows "Runs on" and its engine, linked to the workflow there. The name is the engine plugin's `title` in `kigumi.yml`, else its own.

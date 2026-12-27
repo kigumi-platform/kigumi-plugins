@@ -132,28 +132,28 @@ Each extension is mounted on its own, so a failure shows only in its place.
 ```mermaid
 sequenceDiagram
     autonumber
-    box rgba(14,165,233,0.08) Client
+    box rgba(14,165,233,0.1)
         participant B as Browser
     end
-    box rgba(124,58,237,0.08) Catalog
+    box rgba(124,58,237,0.1)
         participant C as catalog
     end
-    box rgba(37,99,235,0.08) kigumi core
+    box rgba(59,130,246,0.1)
         participant K as core
     end
-    box rgba(22,163,74,0.08) Extension
-        participant X as Extension plugin
+    box rgba(22,163,74,0.1)
+        participant X as Extension
     end
 
     B->>C: open entity page
-    C->>K: providers of catalog-entity-ui.v1 (as the user)
-    K-->>C: plugins the user may access
+    C->>K: who extends<br/>entity pages?
+    K-->>C: plugins this<br/>user may use
     C->>X: extensions (cached)
     X-->>C: tabs and cards, each with a match
-    C-->>B: page with the matching tabs and cards
+    C-->>B: the matching<br/>tabs and cards
     B->>X: load the extension's module
-    Note over B: kit: sandboxed, drawn by the page with its UI kit<br/>frame: sandboxed frame<br/>native: in the page (trusted plugins only)
-    B->>X: extension's own API calls, as the user
+    Note over B,C: kit: drawn by the page<br/>frame: sandboxed frame<br/>native: in the page
+    B->>X: its own API calls, as the user
 ```
 
 Pages with extensions have a Content-Security-Policy that runs scripts from this site only.

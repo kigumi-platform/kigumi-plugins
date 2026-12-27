@@ -85,36 +85,19 @@ Start each file with `# yaml-language-server: $schema=./catalog.schema.json`. Yo
 ## Sources
 
 ```mermaid
-flowchart LR
-    subgraph sources["Catalog sources"]
-        git("catalog-source-git")
-        fs("catalog-source-fs")
-    end
-
-    subgraph catalog["catalog"]
-        merge("Merge<br/><small>first source wins</small>") --> check("Validate<br/>resolve refs") --> rel("Relations") --> index[("Index")]
-    end
-
-    git & fs -- "catalog-source.v1" --> merge
-    index --> filter{{"Permission filter<br/><small>catalog.entity.read</small>"}}
-    filter --> ui(["/catalog pages"])
-    filter --> api(["catalog.v1 API"])
-    check -. "bad YAML, broken refs" .-> problems("Problems page")
+flowchart TB
+    git("catalog-source-git"):::plugin & fs("catalog-source-fs"):::plugin -- "catalog-source.v1" --> merge("<b>Merge</b><br/>first source wins"):::plugin
+    merge --> check("<b>Validate</b><br/>and resolve refs"):::plugin
+    check --> index[("<b>Index</b><br/>with relations")]:::plugin
+    check -. "bad YAML,<br/>broken refs" .-> problems("Problems page"):::bad
+    index --> filter{{"<b>Permission filter</b><br/>catalog.entity.read"}}:::platform
+    filter --> ui(["/catalog pages"]):::user
+    filter --> api(["catalog.v1 API"]):::user
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
-    classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
-    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
-    classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
-    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
     classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
-    classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
-    linkStyle default stroke:#94a3b8,stroke-width:1.5px
-    class git,fs,merge,check,rel,index catalog
-    class filter platform
-    class ui,api user
-    class problems ext
-    style sources fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
-    style catalog fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef bad fill:#dc26262e,stroke:#dc2626,stroke-width:1.5px
 ```
 
 The catalog reads every installed source:
