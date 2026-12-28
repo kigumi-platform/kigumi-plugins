@@ -15,10 +15,12 @@ x-hardened: &hardened
 services:
   kigumi:
     <<: *hardened
-    image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+    image: ${KIGUMI_BUNDLE_IMAGE:-ghcr.io/kigumi-platform/kigumi-bundle:latest}
     ports: ["127.0.0.1:${KIGUMI_PORT:-8080}:8080"]
     environment:
       KIGUMI_BASE_URL: http://127.0.0.1:${KIGUMI_PORT:-8080} # server.baseUrl in kigumi.yml
+    # The images have these checks too, but Podman loses them when it pulls.
+    healthcheck: {test: [CMD, kigumi, plugins, health], interval: 10s, timeout: 5s, start_period: 60s}
     volumes:
       - ./kigumi.yml:/etc/kigumi/kigumi.yml:ro
       - kigumi-data:/data
@@ -26,11 +28,12 @@ services:
 
   api-docs:
     <<: *hardened
-    image: ${KIGUMI_API_DOCS_IMAGE:-localhost/kigumi-api-docs:local}
+    image: ${KIGUMI_API_DOCS_IMAGE:-ghcr.io/kigumi-platform/kigumi-api-docs:latest}
     environment:
       KIGUMI_PLUGIN_NAME: api-docs
       KIGUMI_CORE: http://kigumi:8080
       KIGUMI_TOKEN_FILE: /run/secrets/api-docs-token
+    healthcheck: {test: [CMD, kigumi-plugin, -probe], interval: 10s, timeout: 5s, start_period: 60s}
     secrets: [api-docs-token]
 
 # The token core sends api-docs and api-docs shows it is core's. Make it

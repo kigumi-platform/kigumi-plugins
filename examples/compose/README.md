@@ -9,37 +9,34 @@ Both run as a non-root user with a read-only file system, no capabilities and no
 
 ## Run it
 
-1. Build the images in this repository. The kigumi core repository must be next to it:
-
-   ```sh
-   make bundle
-   make image PLUGIN=api-docs
-   ```
-
-   To use published images instead, set `KIGUMI_BUNDLE_IMAGE` and `KIGUMI_API_DOCS_IMAGE`. Pin them by digest.
-
-2. In this folder, make the token that core and api-docs share:
+1. In this folder, make the token that core and api-docs share:
 
    ```sh
    ./make-secrets.sh
    ```
 
-3. Start it:
+2. Start it:
 
    ```sh
    docker compose up -d      # or: podman compose up -d
    ```
 
-4. Add an admin. You choose the password at the prompt:
+3. Add an admin. You choose the password at the prompt:
 
    ```sh
    docker compose exec kigumi /usr/lib/kigumi/plugins/auth-basic/auth-basic \
      users add admin --groups admins --data-dir /data/auth-basic
    ```
 
-5. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
+4. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
 
 `docker compose ps` shows both containers as healthy once people can sign in. `kigumi status` tells when every plugin is ready.
+
+## Which images
+
+It runs the newest release. In production, set `KIGUMI_BUNDLE_IMAGE` and `KIGUMI_API_DOCS_IMAGE` to a version, or better a digest, so that you choose when it changes.
+
+To run images you built, use `make bundle` and `make image PLUGIN=api-docs` in this repository, and set the variables to `localhost/kigumi-bundle:local` and `localhost/kigumi-api-docs:local`.
 
 ## Make it yours
 

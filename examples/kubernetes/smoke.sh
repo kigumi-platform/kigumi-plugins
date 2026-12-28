@@ -69,7 +69,7 @@ step "installing"
 ./make-secrets.sh | k create -f - >/dev/null
 k apply -f postgres.yaml >/dev/null
 k rollout status statefulset/postgres --timeout=120s >/dev/null || fail "PostgreSQL did not start"
-values=(-f values.yaml --set "image.tag=$tag" --set service.type=NodePort)
+values=(-f values.yaml --set image.registry=localhost --set "image.tag=$tag" --set service.type=NodePort)
 upgrade() { h upgrade --install kigumi "$chart" "${values[@]}" "$@" --wait --timeout 150s >/dev/null 2>"$work/helm" || fail "$(cat "$work/helm")"; }
 upgrade
 h test kigumi >/dev/null || fail "helm test"

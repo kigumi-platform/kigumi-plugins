@@ -11,34 +11,30 @@ It isn't highly available itself: everything is on one machine, and there is one
 
 ## Run it
 
-1. Build the image in this repository. The kigumi core repository must be next to it:
-
-   ```sh
-   make bundle
-   ```
-
-2. In this folder, make the keys, tokens and certificate:
+1. In this folder, make the keys, tokens and certificate:
 
    ```sh
    ./make-secrets.sh
    ```
 
-3. Start it:
+2. Start it:
 
    ```sh
    docker compose up -d      # or: podman compose up -d
    ```
 
-4. Add an admin. You choose the password at the prompt:
+3. Add an admin. You choose the password at the prompt:
 
    ```sh
    docker compose exec kigumi-0 kigumi plugins exec -c /etc/kigumi/kigumi.yml auth-basic \
      users add admin --groups admins
    ```
 
-5. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
+4. Open <http://127.0.0.1:8080> and sign in as `admin`. For another port, set `KIGUMI_PORT` before `up`.
 
 **Home → Status** lists the replicas of core, and how many of each plugin are ready.
+
+It runs the newest release. For another image, set `KIGUMI_BUNDLE_IMAGE`, such as to `localhost/kigumi-bundle:local` after `make bundle`.
 
 ## Break it
 

@@ -14,8 +14,9 @@ x-hardened: &hardened
 # A replica of core. Each has a volume of its own, for its audit log.
 x-core: &core
   <<: *hardened
-  image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+  image: ${KIGUMI_BUNDLE_IMAGE:-ghcr.io/kigumi-platform/kigumi-bundle:latest}
   depends_on: [postgres] # it may still be starting: core waits for it, and takes no traffic until then
+  healthcheck: {test: [CMD, kigumi, plugins, health], interval: 10s, timeout: 5s, start_period: 60s}
   stop_grace_period: 90s # it leaves the load balancer, then finishes requests and stops its plugins
   secrets: [database-key, database-admin-url, postgres-ca, audit-key, notifications-token, notify-webhook-token]
 
@@ -23,7 +24,7 @@ x-core: &core
 # address of every replica: core finds them there (plugins[].url).
 x-plugin: &plugin
   <<: *hardened
-  image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+  image: ${KIGUMI_BUNDLE_IMAGE:-ghcr.io/kigumi-platform/kigumi-bundle:latest}
 
 x-notifications: &notifications
   <<: *plugin

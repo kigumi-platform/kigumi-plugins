@@ -10,13 +10,7 @@ Your cluster needs a default StorageClass, and a network plugin that enforces ne
 
 ## Run it
 
-1. Build the image, and push it to a registry your cluster can pull from:
-
-   ```sh
-   make image-push BUNDLE=1 REGISTRY=registry.example.com/kigumi
-   ```
-
-2. In this folder, make the keys, the tokens and a certificate for PostgreSQL:
+1. In this folder, make the keys, the tokens and a certificate for PostgreSQL:
 
    ```sh
    kubectl create namespace kigumi
@@ -25,22 +19,22 @@ Your cluster needs a default StorageClass, and a network plugin that enforces ne
 
    Do this once. With another database key, kigumi can't use its database any more.
 
-3. Start PostgreSQL and kigumi. The chart is in the kigumi core repository:
+2. Start PostgreSQL and kigumi:
 
    ```sh
    kubectl -n kigumi apply -f postgres.yaml
-   helm install kigumi ../../../kigumi/charts/kigumi -n kigumi -f values.yaml \
-     --set image.registry=registry.example.com/kigumi --set image.tag=<tag> --wait
+   helm install kigumi oci://ghcr.io/kigumi-platform/charts/kigumi --devel \
+     -n kigumi -f values.yaml --wait
    ```
 
-4. Add an admin. You choose the password at the prompt:
+3. Add an admin. You choose the password at the prompt:
 
    ```sh
    kubectl -n kigumi exec -it kigumi-0 -- \
      kigumi plugins exec -c /etc/kigumi/kigumi.yml auth-basic users add admin --groups admins
    ```
 
-5. Open <http://localhost:18080> and sign in as `admin`:
+4. Open <http://localhost:18080> and sign in as `admin`:
 
    ```sh
    kubectl -n kigumi port-forward service/kigumi 18080:80
@@ -59,6 +53,6 @@ kubectl -n kigumi delete pod kigumi-0 --grace-period=0 --force
 A `kigumi.yml` with a mistake stops at the first replica, and the other goes on:
 
 ```sh
-helm upgrade kigumi ../../../kigumi/charts/kigumi -n kigumi --reuse-values --set config.server.nonsense=1
+helm upgrade kigumi oci://ghcr.io/kigumi-platform/charts/kigumi --devel -n kigumi --reuse-values --set config.server.nonsense=1
 helm rollback kigumi -n kigumi
 ```

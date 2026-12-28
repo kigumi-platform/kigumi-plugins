@@ -212,7 +212,7 @@ images-check:
 # it as its README says; build them first with make bundle and make image
 # PLUGIN=api-docs.
 compose-smoke:
-	examples/compose/smoke.sh
+	KIGUMI_BUNDLE_IMAGE=localhost/kigumi-bundle:local KIGUMI_API_DOCS_IMAGE=localhost/kigumi-api-docs:local examples/compose/smoke.sh
 
 # helm-smoke installs core's Helm chart with examples/kubernetes on the
 # minikube that is running, and breaks it while it is used; build the image
@@ -225,7 +225,7 @@ helm-smoke:
 # docker compose or podman compose, and takes about 5 minutes.
 failover:
 	cd examples/ha/failover && go build -o bin/failover .
-	cd examples/ha && failover/bin/failover $(FAILOVER_ARGS)
+	cd examples/ha && KIGUMI_BUNDLE_IMAGE=localhost/kigumi-bundle:local failover/bin/failover $(FAILOVER_ARGS)
 
 # scan looks for security problems: known vulnerabilities, secrets in the
 # history and insecure code. scan-image checks an image built here. They need

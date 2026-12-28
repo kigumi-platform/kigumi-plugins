@@ -6,12 +6,13 @@ New to plugins? Start with [Writing a plugin](../../kigumi/docs/plugin-developme
 
 ## Use it
 
-The plugins in this repository take the SDK from the folder next to them. In `go.mod`:
+In your plugin's module:
 
+```sh
+go get kigumi.sadman.xyz/kigumi-plugins/sdk/go@latest
 ```
-require kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
-```
+
+The plugins in this repository take it from the folder next to them instead, with a `replace` line in their `go.mod`.
 
 [`notify-email/main.go`](../notify-email/main.go) is a good `main` to copy. It sets up the token, logs, traces, the address and the health check.
 

@@ -110,7 +110,10 @@ jobs:
     needs: [version, chart]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions: {contents: write}
+    permissions: {contents: write, packages: write}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      REGISTRY: ${{ needs.version.outputs.registry }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ github.ref_name }}", persist-credentials: false}
@@ -118,15 +121,19 @@ jobs:
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache: false}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
       # The modules' tags are pushed before this one: anyone can install them.
-      - run: ../kigumi/tools/install-check.sh "${TAG#v}"
-        env: {TAG: "${{ github.ref_name }}"}
+      - run: ../kigumi/tools/install-check.sh "$VERSION"
         working-directory: kigumi-plugins
       - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", GH_REPO: "${{ github.repository }}"}
         run: gh release create "$TAG" --verify-tag --generate-notes --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)
+          kigumi/tools/latest.sh "$VERSION" "$REGISTRY/kigumi-bundle" $(printf "$REGISTRY/kigumi-%s " $plugins)
       # Last, so that the release is complete when a new package is still private.
       - if: ${{ !github.event.repository.private }}
-        env: {VERSION: "${{ needs.version.outputs.version }}", REGISTRY: "${{ needs.version.outputs.registry }}"}
         run: |
           plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)
           kigumi/tools/public-check.sh "$VERSION" "$REGISTRY/kigumi-bundle" "$REGISTRY/charts/kigumi" $(printf "$REGISTRY/kigumi-%s " $plugins)

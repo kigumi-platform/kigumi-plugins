@@ -31,10 +31,12 @@ To build your own portal from an empty folder, follow [Getting started](../kigum
 
 ## Install a plugin
 
-Build the plugins, then add the ones you want to `kigumi.yml`:
+Install the plugins you want, then add them to `kigumi.yml`:
 
 ```sh
-make build    # each plugin goes to <plugin>/bin/<plugin>
+export GOBIN="$PWD/bin"
+go install kigumi.sadman.xyz/kigumi-plugins/catalog@latest
+go install kigumi.sadman.xyz/kigumi-plugins/catalog-source-git@latest
 ```
 
 ```yaml
@@ -42,15 +44,15 @@ apiVersion: kigumi/v1
 
 plugins:
   - name: catalog
-    run: ./kigumi-plugins/catalog/bin/catalog
+    run: bin/catalog
     trustRoot: true
   - name: catalog-source-git
-    run: ./kigumi-plugins/catalog-source-git/bin/catalog-source-git
+    run: bin/catalog-source-git
     config:
       url: https://git.example.com/platform/catalog.git
 ```
 
-kigumi starts each plugin, restarts it if it fails and gives it a private data directory. Each plugin's README lists its settings. A plugin can also run [as a separate service](../kigumi/docs/plugins/running.md).
+kigumi starts each plugin, restarts it if it fails and gives it a private data directory. Each plugin's README lists its settings. Its examples run the plugin from a checkout of this repository after `make build`: put your own path there. There are [container images](../kigumi/docs/containers.md) too. A plugin can also run [as a separate service](../kigumi/docs/plugins/running.md).
 
 **Check the config** before you deploy, such as in CI:
 
@@ -58,7 +60,7 @@ kigumi starts each plugin, restarts it if it fails and gives it a private data d
 kigumi validate -c kigumi.yml
 ```
 
-It checks every plugin's settings and dependencies and starts nothing. For completion and errors in your editor, `kigumi schema -c kigumi.yml` prints a JSON Schema. Both read the `bin/plugin.yml` next to each binary, which `make build` writes. A plugin also prints it with `--manifest`.
+It checks every plugin's settings and dependencies and starts nothing. For completion and errors in your editor, `kigumi schema -c kigumi.yml` prints a JSON Schema. Both read the `plugin.yml` next to each binary, which `make build` writes. After `go install`, [keep a copy](../kigumi/docs/configuration/plugins.md#keep-a-copy-of-the-manifest) of what the plugin prints with `--manifest`.
 
 ## Guides
 
