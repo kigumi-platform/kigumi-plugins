@@ -151,3 +151,7 @@ gopkg.in/ini.v1 v1.67.3/go.mod h1:x/cyOwCgZqOkJoDIJ3c1KNHMo10+nLGAhh+kn3Zizss=
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.3 h1:jbNeDFlfHnD5DDt3Y+mqA/eEqhacG9afVLWKVHF1h7M=
+kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.3/go.mod h1:sagBYR4Xx8GKqhXmo0wLIcRY7eou+HuFG7Y4LWjfMj8=
+kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.3 h1:QfipCALDO0hHbvJo2F8I4z+rymkknMIxPJt8b5oM17o=
+kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.3/go.mod h1:Njh7LLHDwDIDQ8qmJfBohkDd0btV5+nkM2ZTuY913so=
