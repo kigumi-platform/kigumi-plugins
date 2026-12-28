@@ -359,7 +359,11 @@ func (m *Match) Matches(e Entity) bool { return m.MatchesFor(e, nil) }
 // MatchesFor reports whether m selects e for the user who. A match that
 // asks for me or my-groups, in itself or in an entry of its not, selects
 // nothing when who is nil.
-func (m *Match) MatchesFor(e Entity, who *Identity) bool {
+func (m *Match) MatchesFor(e Entity, who *Identity) bool { return m.Selects(&e, who) }
+
+// Selects is MatchesFor for a caller that asks about many entities it keeps:
+// e is read, not copied.
+func (m *Match) Selects(e *Entity, who *Identity) bool {
 	if who == nil && m.asksWho() {
 		return false
 	}
@@ -377,7 +381,7 @@ func (m *Match) MatchesFor(e Entity, who *Identity) bool {
 }
 
 // fields reports whether e has what every field of m, but not, asks for.
-func (m *Match) fields(e Entity, who *Identity) bool {
+func (m *Match) fields(e *Entity, who *Identity) bool {
 	if ref := KindRef(e.APIVersion, e.Kind); len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, ref) }) {
 		return false
 	}
@@ -427,7 +431,7 @@ func (m *Match) fields(e Entity, who *Identity) bool {
 	default:
 		return false
 	}
-	return m.filterHolds(e, who)
+	return m.filterHolds(*e, who)
 }
 
 // MayMatchRef reports whether m may select the entity ref names, such as
@@ -489,7 +493,7 @@ func allGlob(want, have map[string]string) bool {
 
 // fieldText reads the value at a dotted path of metadata or spec, as text:
 // a string, number or boolean. ok is false for anything else, or no value.
-func fieldText(e Entity, path string) (string, bool) {
+func fieldText(e *Entity, path string) (string, bool) {
 	root, rest, _ := strings.Cut(path, ".")
 	var v any
 	switch root {
@@ -528,14 +532,14 @@ func fieldText(e Entity, path string) (string, bool) {
 
 // related reports whether m names no refs in items, or e has a relation of
 // the type to one of them.
-func (m *Match) related(typ string, items []string, kind string, e Entity, who *Identity) bool {
+func (m *Match) related(typ string, items []string, kind string, e *Entity, who *Identity) bool {
 	if len(items) == 0 {
 		return true
 	}
 	return hasRelation(e, typ, m.refs(items, kind, who))
 }
 
-func hasRelation(e Entity, typ string, targets []string) bool {
+func hasRelation(e *Entity, typ string, targets []string) bool {
 	return slices.ContainsFunc(e.Relations, func(r Relation) bool {
 		return r.Type == typ && slices.Contains(targets, strings.ToLower(strings.TrimSpace(r.Target)))
 	})

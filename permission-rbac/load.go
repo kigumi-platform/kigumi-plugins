@@ -184,6 +184,7 @@ type snapshot struct {
 	set      *PolicySet // nil until the first successful load
 	problems []Problem
 	loadedAt time.Time // of the active set
+	revision string    // names what the active set decides by
 }
 
 // loader keeps the policy set of one or more directories current, built as one
@@ -247,7 +248,7 @@ func (l *loader) LoadedAt() time.Time { return l.load().loadedAt }
 // snapshot, so they always belong together.
 func (l *loader) View() snapshot {
 	s := l.load()
-	return snapshot{set: s.set, problems: append([]Problem(nil), s.problems...), loadedAt: s.loadedAt}
+	return snapshot{set: s.set, problems: append([]Problem(nil), s.problems...), loadedAt: s.loadedAt, revision: s.revision}
 }
 
 // fail publishes problems while keeping the active set, and logs each one so an
@@ -255,7 +256,7 @@ func (l *loader) View() snapshot {
 func (l *loader) fail(probs []Problem) {
 	old := l.load()
 	l.logNew(old, probs)
-	snap := &snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt}
+	snap := &snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt, revision: old.revision}
 	l.snap.Store(snap)
 	l.metrics.stored(snap, false)
 }
@@ -535,7 +536,13 @@ func (l *loader) Reload(ctx context.Context) bool {
 	set.expandInherited(tree)
 	old := l.load()
 	l.logNew(old, probs)
-	snap := &snapshot{set: set, problems: probs, loadedAt: time.Now()}
+	basis := []any{digestOf(docs), groupKey}
+	for _, f := range feeds {
+		if r := got[f]; r != nil {
+			basis = append(basis, f.kind, r.key)
+		}
+	}
+	snap := &snapshot{set: set, problems: probs, loadedAt: time.Now(), revision: revisionOf(basis...)}
 	l.snap.Store(snap)
 	l.metrics.stored(snap, true)
 	l.built(catEntities, probs, true)

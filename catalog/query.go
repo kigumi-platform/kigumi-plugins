@@ -125,7 +125,7 @@ type countsCache struct {
 // "" for none. With stars (the user's, asked for: non-nil), the starred
 // entities come first (starredHits). Permissions are asked for in batches,
 // and no more of them than a page needs. It fails closed:
-// errPermissionUnavailable. With discover, the page also has the entities
+// authz.ErrUnavailable. With discover, the page also has the entities
 // the user may only find (catalog.entity.discover) that finding finds, as
 // the list finds them: only when m is narrowed by findBy alone, and text is
 // in their name or title (foundBy); rs.limited says which they are.
@@ -162,8 +162,8 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 	}
 	var last hit
 	more := false
-	for pos < len(hits) && !more {
-		end := min(pos+pickerBatch, len(hits))
+	for size := pickerBatch; pos < len(hits) && !more; size = min(4*size, maxPickerBatch) {
+		end := min(pos+size, len(hits))
 		batch := make([]*Entity, 0, end-pos)
 		for _, h := range hits[pos:end] {
 			batch = append(batch, x.entities[h.at])

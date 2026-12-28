@@ -52,7 +52,7 @@ A plugin's own call, without `X-Kigumi-Identity`, isn't filtered. Core uses this
 
 ## How soon a change applies
 
-The catalog keeps no permission answers, so a change applies as soon as the permission plugin has it:
+A change applies as soon as the permission plugin has it. The catalog checks that the rules are still the same for every page, so it never shows something by old ones:
 
 - **Its policies:** after its `pollInterval`, 10 seconds by default.
 - **Policies kept in this catalog:** also after the catalog's `refresh`, and the source's own interval.
@@ -64,8 +64,15 @@ The catalog asks [`permission.v1`](../../../kigumi/spec/capabilities/permission.
 
 | Check | Resource |
 |---|---|
-| `catalog.entity.read` | The entity: type `catalog-entity`, its ref, and its full JSON as attributes. Also each entity its relations point to. |
+| `catalog.entity.read` | The entity: type `catalog-entity`, its ref, and the attributes the rules read. Also each entity its relations point to. |
 | `catalog.entity.discover` | The same, only for entities they can't read. |
 | `catalog.problems.read` | None. |
 
-A list checks every match and everything those relate to, not only the page you see. It sends 1000 checks at a time, one batch after another. A very large catalog with a slow permission plugin lists slowly.
+A list checks every match and everything those relate to, not only the page you see. In a large catalog that is a lot, so the catalog asks as little as it can:
+
+- **It keeps a person's answers** for up to 10 minutes, as long as the permission plugin says its rules haven't changed. An entity that changes is asked about again.
+- **It asks once** for entities the rules can't tell apart, such as all components of one owner.
+
+This needs a permission plugin that says what its rules read, as permission-rbac does. With another, the catalog asks about every entity for every page. To add it to yours, see [Deciding permissions](../../../kigumi/docs/plugins/providing.md#deciding-permissions).
+
+A policy that depends on the time (`now`, `activeDuring`) is asked about every time. One that reads the whole entity (`within`) is asked about for each entity. In a large catalog, use these only where you need them.

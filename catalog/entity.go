@@ -43,12 +43,13 @@ type Entity struct {
 	// many steps away the farthest is.
 	ancestors []string
 	depth     int
-	// ref, search and sel are made when the index is built (prepare): the
-	// ref, the text a search looks in, and the entity as a selector looks
-	// at it.
-	ref    string
-	search searchText
-	sel    entitymatch.Entity
+	// ref, kindRef, search and sel are made when the index is built
+	// (prepare): the ref and its kind, the text a search looks in, and the
+	// entity as a selector looks at it.
+	ref     string
+	kindRef string
+	search  searchText
+	sel     entitymatch.Entity
 }
 
 // key is the entity's ref, as Ref answers it.
@@ -62,7 +63,7 @@ func (e *Entity) key() string {
 // prepare makes what searches and selectors read, once the entity's
 // relations and tier are known.
 func (e *Entity) prepare() {
-	e.ref = e.Ref()
+	e.ref, e.kindRef = e.Ref(), e.KindRef()
 	e.search = newSearchText(e)
 	e.sel = matchEntity(e)
 }
@@ -123,7 +124,12 @@ func (e *Entity) Ref() string {
 
 // KindRef returns the entity's kind ref: component, or policy.rbac.kigumi
 // for a kind that is not built in.
-func (e *Entity) KindRef() string { return catalogspec.KindRefOf(e.APIVersion, e.Kind) }
+func (e *Entity) KindRef() string {
+	if e.kindRef != "" {
+		return e.kindRef
+	}
+	return catalogspec.KindRefOf(e.APIVersion, e.Kind)
+}
 
 // is reports whether the entity is of the built-in kind, such as User.
 func (e *Entity) is(kind string) bool { return e.KindRef() == strings.ToLower(kind) }

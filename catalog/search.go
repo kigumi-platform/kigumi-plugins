@@ -226,6 +226,12 @@ func readsMetadata(m *entitymatch.Match) bool {
 	return len(m.Fields) > 0 || slices.ContainsFunc(m.Not, func(n entitymatch.Match) bool { return len(n.Fields) > 0 })
 }
 
+// readsProblems reports whether m, or an entry of its not, asks how many
+// problems an entity has.
+func readsProblems(m *entitymatch.Match) bool {
+	return m.Problems != "" || slices.ContainsFunc(m.Not, func(n entitymatch.Match) bool { return n.Problems != "" })
+}
+
 // resolveKinds makes the kinds of m, and of its not entries, kind refs, as
 // the catalog resolves a kind as written; one it does not load, or that is
 // of several groups, selects nothing. It leaves m's own lists alone.
@@ -259,10 +265,10 @@ func (x *index) kindRefs(kinds []string) []string {
 // ref, name and title have every word ranks by those alone (shown), so that
 // where one they may only find falls says nothing of what is hidden.
 func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []string, counts problemCounts, found bool) []hit {
-	meta := readsMetadata(m)
+	meta, all := readsMetadata(m), m.SelectsAll()
 	var hits []hit
 	for at, e := range x.entities {
-		if !x.selects(m, meta, who, e, counts) {
+		if !all && !x.selects(m, meta, who, e, counts) {
 			continue
 		}
 		rank := 0
@@ -290,6 +296,9 @@ func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []
 // but a filter, which reads the user's view (see offers). meta is whether m
 // reads metadata by path (readsMetadata).
 func (x *index) selects(m *entitymatch.Match, meta bool, who *entitymatch.Identity, e *Entity, counts problemCounts) bool {
+	if e.sel.Name != "" && !meta && !readsProblems(m) {
+		return m.Selects(&e.sel, who)
+	}
 	me := e.sel
 	if me.Name == "" { // not prepared
 		me = matchEntity(e)

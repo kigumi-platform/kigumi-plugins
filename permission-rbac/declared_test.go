@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const declaredList = `{"items":[
@@ -224,5 +227,36 @@ spec:
 	frozen := Identity{Sub: "user:default/fred", Groups: []string{"group:default/ops", "group:default/frozen"}}
 	if d := ps.Decide(frozen, read, nil); !d.Allow {
 		t.Errorf("frozen read: %+v", d)
+	}
+}
+
+// Core may still be starting when the plugin first asks what implies what: it
+// asks again soon, not only with the next round.
+func TestDeclaredAgainSoon(t *testing.T) {
+	r := newRig(t)
+	r.s.core = &coreClient{base: r.core.srv.URL, token: testToken}
+	var every []time.Duration
+	ticks := make(chan time.Time)
+	r.s.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		every = append(every, d)
+		return ticks, func() {}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.s.watchDeclared(ctx); close(done) }()
+	ticks <- time.Now() // it asked once, and waits
+	ticks <- time.Now()
+	if r.s.granting.Load() != nil {
+		t.Fatal("it has a list that core did not give")
+	}
+	r.core.mu.Lock()
+	r.core.perms = declaredList
+	r.core.mu.Unlock()
+	ticks <- time.Now()
+	ticks <- time.Now() // of the second ticker
+	cancel()
+	<-done
+	if r.s.granting.Load() == nil || !slices.Equal(every, []time.Duration{declaredAgain, declaredEvery}) {
+		t.Errorf("tickers %v, list %v", every, r.s.granting.Load())
 	}
 }

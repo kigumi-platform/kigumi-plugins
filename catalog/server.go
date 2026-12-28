@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/prometheus/client_golang/prometheus"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -100,16 +101,14 @@ type server struct {
 	kick         chan struct{}             // asks the validate loop to run
 
 	// core is core's local URL for capability calls; empty means permissions
-	// cannot be enforced. The npMu fields remember core's answer that nobody
-	// provides permission.v1 for a short while (see authz.go); a config push
-	// resets them.
+	// cannot be enforced (see permissions).
 	core      string
 	coreToken string
 	client    *http.Client
 	now       func() time.Time // replaceable for tests
-	npMu      sync.Mutex
-	npGen     uint64
-	npUntil   time.Time
+	permsOnce sync.Once
+	perms     *authz.Client
+	decisions *decisions
 
 	// sourceCore is core's local URL for listing and calling catalog-source.v1
 	// providers (see sources.go). It is the same URL as core; tests set them
@@ -156,6 +155,7 @@ func newServer(token string) *server {
 	s.health.SetSeverity("KindStyles", health.SeverityWarning)     // icons alike, nothing broken
 	s.statuses = newStatusStore(nil)
 	s.refreshNow = make(chan struct{}, 1)
+	s.decisions = newDecisions()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -207,6 +207,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
+	r = r.WithContext(withAsked(r.Context()))
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
 		route.Named(s.api).ServeHTTP(w, r)
@@ -368,7 +369,10 @@ func (s *server) applyConfig(raw []byte) error {
 	} else {
 		s.health.Set("KindStyles", true, "Distinct", "Every kind of another group has its own icon, and every group its own tone")
 	}
-	s.resetNoProvider() // ask core again whether permission.v1 is provided
+	if s.core != "" {
+		s.decisions.reset()
+		s.permissions().Reset() // ask core again whether permission.v1 is provided
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
@@ -423,6 +427,9 @@ func (s *server) applyConfig(raw []byte) error {
 // current poller. It reports whether to poll again soon.
 func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
 	idx, listed, soon := s.round(ctx, p)
+	if idx != nil {
+		idx.follow(s.index())
+	}
 	s.mu.Lock()
 	if s.cur != p || ctx.Err() != nil {
 		s.mu.Unlock()

@@ -133,7 +133,10 @@ func (t *tally) key(v string) string {
 	return v
 }
 
-func (t *tally) add(v string) {
+func (t *tally) add(v string) { t.addN(v, 1) }
+
+// addN counts v n times.
+func (t *tally) addN(v string, n int) {
 	if v == "" {
 		return
 	}
@@ -147,7 +150,7 @@ func (t *tally) add(v string) {
 		t.opts[k] = o
 		t.keys = append(t.keys, k)
 	}
-	o.Count++
+	o.Count += n
 }
 
 // options returns the options sorted by label, with selected marked. A
@@ -177,8 +180,8 @@ func (t *tally) options(selected string) []filterOption {
 }
 
 // listFilters builds the sidebar dropdowns. Options and counts come from the
-// entities the user may read (readable), narrowed by the kind filter except
-// for Kind itself. Owners are read from the redacted entities, so an owner
+// entities rs says the user may read, narrowed by the kind filter except
+// for Kind itself. Owners are counted as redact leaves them, so an owner
 // the user may not read is never offered. A dropdown other than Kind with no
 // options is left out, and so is Namespace while every readable entity is in
 // one namespace.
@@ -186,15 +189,39 @@ func (t *tally) options(selected string) []filterOption {
 // A default (named in defaulted) that is not among its dropdown's options
 // falls back to All: it is removed from f, so the list is not filtered by it
 // either. The kind is settled first, since it narrows the other dropdowns.
-// found, the entities the user may only find, count only in what finds them:
-// kind, namespace, name and owner. starred are the user's stars, by ref; Starred
+// Entities the user may only find count only in what finds them: kind,
+// namespace, name and owner. starred are the user's stars, by ref; Starred
 // counts those they may read, and is left out when there are none.
-func listFilters(x *index, rs *readSet, readable, found []*Entity, starred map[string]bool, f map[string]string, defaulted map[string]bool) []filterSelect {
+func listFilters(x *index, rs *readSet, starred map[string]bool, f map[string]string, defaulted map[string]bool) []filterSelect {
+	c := x.columns()
+	kinds, namespaces := newCounter(c.kind), newCounter(c.namespace)
+	for i := range int32(len(x.entities)) {
+		if rs.canAt(i) || rs.findsAt(i) {
+			kinds.add(i)
+			namespaces.add(i)
+		}
+	}
 	kind := x.filterKind(f["kind"])
-	ofKind := func(e *Entity) bool { return e.KindRef() == kind }
-	if defaulted["kind"] && !slices.ContainsFunc(readable, ofKind) && !slices.ContainsFunc(found, ofKind) {
+	number := c.kind.number(kind)
+	if defaulted["kind"] && (number < 0 || kinds.n[number] == 0) {
 		delete(f, "kind")
 		kind = ""
+	}
+	types, owners, lifecycles, tags, inKind := newCounter(c.typ), newCounter(c.owner), newCounter(c.lifecycle), newCounter(c.tag), newCounter(c.namespace)
+	for i := range int32(len(x.entities)) {
+		if kind != "" && !c.kind.is(i, number) {
+			continue
+		}
+		switch {
+		case rs.canAt(i):
+			types.add(i)
+			lifecycles.add(i)
+			tags.add(i)
+		case !rs.findsAt(i):
+			continue
+		}
+		inKind.add(i)
+		owners.add(i)
 	}
 	tallies := map[string]*tally{
 		"kind": newTally(true), "type": newTally(true), "owner": newTally(false),
@@ -208,41 +235,18 @@ func listFilters(x *index, rs *readSet, readable, found []*Entity, starred map[s
 		}
 		return ref[strings.LastIndex(ref, "/")+1:]
 	}
-	namespaces := map[string]bool{}
-	for _, e := range readable {
-		namespaces[e.Metadata.Namespace] = true
-		tallies["kind"].add(e.KindRef())
-		if kind != "" && e.KindRef() != kind {
-			continue
-		}
-		tallies["type"].add(specString(e, "type"))
-		tallies["lifecycle"].add(specString(e, "lifecycle"))
-		tallies["namespace"].add(e.Metadata.Namespace)
-		if starred[e.key()] {
+	kinds.into(tallies["kind"], nil)
+	types.into(tallies["type"], nil)
+	lifecycles.into(tallies["lifecycle"], nil)
+	tags.into(tallies["tag"], nil)
+	inKind.into(tallies["namespace"], nil)
+	owners.into(tallies["owner"], func(ref string) bool { // as redact leaves them
+		t := x.get(ref)
+		return t != nil && !rs.can(t)
+	})
+	for ref := range starred {
+		if e := x.get(ref); e != nil && rs.can(e) && (kind == "" || e.KindRef() == kind) {
 			tallies["starred"].add(starredOn)
-		}
-		var tags []string
-		for _, tag := range e.Metadata.Tags {
-			if !slices.Contains(tags, tag) {
-				tags = append(tags, tag)
-				tallies["tag"].add(tag)
-			}
-		}
-		for _, rel := range rs.redact(x, e).Relations {
-			if rel.Type == "ownedBy" {
-				tallies["owner"].add(rel.TargetRef)
-			}
-		}
-	}
-	for _, e := range found {
-		namespaces[e.Metadata.Namespace] = true
-		tallies["kind"].add(e.KindRef())
-		if kind != "" && e.KindRef() != kind {
-			continue
-		}
-		tallies["namespace"].add(e.Metadata.Namespace)
-		for _, rel := range rs.redact(x, stub(e)).Relations {
-			tallies["owner"].add(rel.TargetRef) // a stub's only relation is ownedBy
 		}
 	}
 	// The kind is matched as a kind ref and the owner as a full ref; select
@@ -269,7 +273,7 @@ func listFilters(x *index, rs *readSet, readable, found []*Entity, starred map[s
 		if p.name != "kind" && len(opts) == 0 {
 			continue
 		}
-		if p.name == "namespace" && len(namespaces) < 2 && f["namespace"] == "" {
+		if p.name == "namespace" && len(namespaces.order) < 2 && f["namespace"] == "" {
 			continue
 		}
 		out = append(out, filterSelect{Name: p.name, Label: p.label, Options: opts})

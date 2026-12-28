@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,7 @@ type poller struct {
 	listErr  string         // why the last discovery failed; "" when it succeeded
 	sources  []*sourceState // in the order core lists them
 	defaults defaultsState  // the entity-defaults.v1 providers (see defaults.go)
+	read     readOnce       // what was read of the documents
 }
 
 // round lists the sources, asks each one (in parallel) for its documents,
@@ -142,7 +144,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	if !changed && !p.defaults.pending && provErr == nil && sameProviders(provs, p.defaults.providers) {
 		return nil, p.listed, false
 	}
-	docs, probs := decodeSources(p.listErr, p.sources, p.cfg.Kinds)
+	docs, probs := decodeSources(p.listErr, p.sources, p.cfg.Kinds, &p.read)
 	kept := keptEntities(docs)
 	var fill []*Entity
 	for _, e := range kept {
@@ -163,7 +165,8 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	if schema == nil {
 		schema, _ = entitySchema()
 	}
-	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces)
+	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces, &p.read)
+	p.read.built()
 	idx.schema, idx.global = p.cfg.Schema, p.cfg.GlobalNamespaces
 	idx.warnDeep(cmp.Or(p.cfg.WarnDepth, defaultWarnDepth))
 	// Consumers that act on an entity being absent wait for every source,
@@ -416,10 +419,11 @@ func nodeOf(v any) *yaml.Node {
 // entity-defaults providers: only what instances take from what they are
 // instances of.
 func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet, schema *catalogspec.Schema) *index {
-	docs, probs := decodeSources(listErr, sources, kinds)
+	var read readOnce
+	docs, probs := decodeSources(listErr, sources, kinds, &read)
 	kept := keptEntities(docs)
 	fills, _ := inheritFills(kept, kept, nil, nil, defaultPluginName)
-	return buildDecoded(docs, probs, &defaulted{Fills: fills}, kinds, schema, nil)
+	return buildDecoded(docs, probs, &defaulted{Fills: fills}, kinds, schema, nil, &read)
 }
 
 // decodedDoc is one source document decoded as its source has it, before
@@ -427,7 +431,8 @@ func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec
 type decodedDoc struct {
 	where string // "<plugin>:<location>"
 	doc   sourceDoc
-	e     *Entity // nil when it cannot be used
+	key   [sha256.Size]byte // names what the document says
+	e     *Entity           // nil when it cannot be used
 	msgs  []string
 	// kept is whether the index keeps this definition of its ref: of
 	// several, the one of highest precedence, the first of the same.
@@ -436,7 +441,7 @@ type decodedDoc struct {
 
 // decodeSources decodes every source's documents, in source order then
 // location order, with the problems of the sources themselves.
-func decodeSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet) ([]*decodedDoc, []Problem) {
+func decodeSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet, read *readOnce) ([]*decodedDoc, []Problem) {
 	var docs []*decodedDoc
 	var probs []Problem
 	if listErr != "" {
@@ -449,8 +454,13 @@ func decodeSources(listErr string, sources []*sourceState, kinds *catalogspec.Ki
 			probs = append(probs, loadError(src.name, 0, "source "+src.name+" unavailable: "+src.err, ""))
 		}
 		for _, d := range src.docs {
-			e, msgs := decodeEntity(d.node(), kinds)
-			dd := &decodedDoc{where: src.name + ":" + d.location, doc: d, e: e, msgs: msgs}
+			key := sha256.Sum256(d.raw)
+			got := read.decoded.get(key, func() decodedOnce {
+				e, msgs := decodeEntity(d.node(), kinds)
+				return decodedOnce{newAsRead(e), msgs}
+			})
+			e := got.as.entity()
+			dd := &decodedDoc{where: src.name + ":" + d.location, doc: d, key: key, e: e, msgs: got.msgs}
 			docs = append(docs, dd)
 			if e == nil {
 				continue
@@ -487,15 +497,34 @@ func keptEntities(docs []*decodedDoc) []*Entity {
 // kigumi catalog validate say: the entity loads, and its page shows why it
 // may not be as meant. A fill the catalog refuses, and what the providers
 // say, are problems of the entities they are about.
-func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *catalogspec.KindSet, schema *catalogspec.Schema, global []string) *index {
+func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *catalogspec.KindSet, schema *catalogspec.Schema, global []string, read *readOnce) *index {
 	var ents []*Entity
 	at := map[string]*Entity{} // ref → the entity kept, for the providers' problems
 	for _, dd := range docs {
-		node, e, msgs := dd.doc.node(), dd.e, dd.msgs
-		var refused []refusal
+		e := dd.e
+		var fills []pendingFill
 		if e != nil && dd.kept && d != nil {
-			f := fillIn(node, e, msgs, d.Fills[e.Ref()], kinds, global)
-			node, e, msgs, refused = f.node, f.e, f.msgs, f.refused
+			fills = d.Fills[e.Ref()]
+		}
+		got := read.filled.get(fillKey(dd.key, fills), func() (out filledOnce) {
+			f := filling{node: dd.doc.node(), e: e, msgs: dd.msgs}
+			if len(fills) > 0 {
+				f = fillIn(f.node, e, dd.msgs, fills, kinds, global)
+			}
+			if f.e != e {
+				out.as, out.defaults = newAsRead(f.e), f.e.Defaults
+			}
+			out.msgs, out.refused = f.msgs, f.refused
+			if len(f.msgs) == 0 {
+				out.warnings = schemaWarnings(schema, kinds, f.node)
+			}
+			return out
+		})
+		msgs := got.msgs
+		if got.as != nil {
+			filled := got.as.entity()
+			filled.Defaults, filled.authored = got.defaults, e
+			e = filled
 		}
 		for _, m := range msgs {
 			// The node came from JSON, so YAML errors know no line of their own.
@@ -510,14 +539,12 @@ func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *cata
 			if dd.kept {
 				at[e.Ref()] = e
 			}
-			for _, r := range refused {
+			for _, r := range got.refused {
 				probs = append(probs, fillProblem(e, r))
 			}
 		}
-		if len(msgs) == 0 {
-			for _, m := range schemaWarnings(schema, kinds, node) {
-				probs = append(probs, loadWarning(dd.where, dd.doc.line, m))
-			}
+		for _, m := range got.warnings {
+			probs = append(probs, loadWarning(dd.where, dd.doc.line, m))
 		}
 	}
 	if d != nil {

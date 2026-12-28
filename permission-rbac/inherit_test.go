@@ -151,7 +151,7 @@ func TestInheritDepthHierarchyUnavailable(t *testing.T) {
 	if cd(member("engineering")) || cd(member("sales")) {
 		t.Error("deny with inheritDepth let a group member through without the hierarchy")
 	}
-	if ruleMatches(ps.Policies[0].Rules[0], Identity{Sub: "user:default/x"}, Check{Permission: "c.d"}) {
+	if ruleNames(ps.Policies[0].Rules[0], Identity{Sub: "user:default/x"}, Check{Permission: "c.d"}) {
 		t.Error("deny rule matched an identity without groups")
 	}
 }

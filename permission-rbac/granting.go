@@ -14,9 +14,13 @@ import (
 // read silences too, whatever the plugin checks. The plugin reads core's
 // list at start and every declaredEvery, and keeps the last it read while
 // core does not answer; before the first, nothing implies anything, which
-// grants less, never more.
+// grants less, never more. So the first is asked for again soon: core may
+// still be starting.
 
-const declaredEvery = 30 * time.Second
+const (
+	declaredEvery = 30 * time.Second
+	declaredAgain = time.Second
+)
 
 // granting maps a permission to the others that grant it: those that imply
 // it, directly or through others.
@@ -56,17 +60,27 @@ func (s *server) grantedBy(permission string) []string {
 	return nil
 }
 
-// watchDeclared reads core's list now and every declaredEvery until ctx
-// ends.
+// watchDeclared reads core's list, every declaredAgain until it has one, then
+// every declaredEvery, until ctx ends.
 func (s *server) watchDeclared(ctx context.Context) {
+	again, stopAgain := s.newTicker(declaredAgain)
+	for s.refreshDeclared(ctx); s.granting.Load() == nil; s.refreshDeclared(ctx) {
+		select {
+		case <-ctx.Done():
+			stopAgain()
+			return
+		case <-again:
+		}
+	}
+	stopAgain()
 	tick, stop := s.newTicker(declaredEvery)
 	defer stop()
 	for {
-		s.refreshDeclared(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick:
+			s.refreshDeclared(ctx)
 		}
 	}
 }
@@ -80,6 +94,8 @@ func (s *server) refreshDeclared(ctx context.Context) {
 	}
 	g := grantingOf(decl)
 	s.granting.Store(&g)
+	rev := revisionOf(g)
+	s.grantingRevision.Store(&rev)
 }
 
 // undeclaredMessage says names grant nothing.

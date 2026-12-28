@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -55,8 +56,10 @@ type fakeCore struct {
 	deny     func(check map[string]any) bool
 	failIf   func(check map[string]any) bool // answers 503 to a call with any such check
 	badToken bool
-	raw      int    // answers with this status and body verbatim when set
-	hook     func() // runs at the start of every request, before it is answered
+	raw      int                        // answers with this status and body verbatim when set
+	about    map[string]any             // what an answer has besides its results
+	seen     func(check map[string]any) // each check asked
+	hook     func()                     // runs at the start of every request, before it is answered
 
 	// key signs the identities of tokens, which core's keys (jwks) verify.
 	key  ed25519.PrivateKey
@@ -141,9 +144,14 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	results := make([]map[string]any, len(req.Checks))
 	for i, c := range req.Checks {
+		if f.seen != nil {
+			f.seen(c)
+		}
 		results[i] = map[string]any{"allow": f.deny == nil || !f.deny(c), "reason": "test"}
 	}
-	json.NewEncoder(w).Encode(map[string]any{"results": results})
+	out := map[string]any{"results": results}
+	maps.Copy(out, f.about)
+	json.NewEncoder(w).Encode(out)
 }
 
 func (f *fakeCore) stats() (calls int, chunks []int) {
@@ -382,7 +390,8 @@ func TestAuthzChunking(t *testing.T) {
 	if rec.Code != 200 || l.Total != 2499 {
 		t.Fatalf("%d total %d", rec.Code, l.Total)
 	}
-	if _, chunks := f.stats(); len(chunks) != 3 || chunks[0] != 1000 || chunks[1] != 1000 || chunks[2] != 500 {
+	// One first, to hear what the provider reads of an entity.
+	if _, chunks := f.stats(); !slices.Equal(chunks, []int{1, 1000, 1000, 500}) {
 		t.Fatalf("chunks %v", chunks)
 	}
 }
@@ -557,18 +566,18 @@ func TestAuthzNoProviderExpiresAfterTTL(t *testing.T) {
 	s.now = clk.now
 	f.status = 404
 	for i := 0; i < 3; i++ {
-		clk.advance(noProviderTTL / 4)
+		clk.advance(time.Second / 4)
 		if rec := unprovidedCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
 			t.Fatal(rec.Code)
 		}
 	}
 	if n, _ := f.stats(); n != 1 {
-		t.Fatalf("%d calls within %s, want 1", n, noProviderTTL)
+		t.Fatalf("%d calls within %s, want 1", n, time.Second)
 	}
 	// A provider appears; the next call after the TTL notices.
 	f.status = 0
 	f.deny = denyRefs("group:default/g2")
-	clk.advance(noProviderTTL)
+	clk.advance(time.Second)
 	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
 	var l listResp
 	json.Unmarshal(rec.Body.Bytes(), &l)

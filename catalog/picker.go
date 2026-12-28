@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 )
@@ -23,7 +24,11 @@ const (
 	entityPicker     = "entity"
 	// pickerBatch is how many matches are checked for read access at a time:
 	// a short query matches much of the catalog, but only limit are shown.
-	pickerBatch = 100
+	// Each further batch is four times as large, up to maxPickerBatch, so
+	// that someone who may read few of them waits for a few calls, not for
+	// hundreds.
+	pickerBatch    = 100
+	maxPickerBatch = 25600
 	// requiresParam names a permission the user must hold on each entity.
 	requiresParam = "requires"
 	// discoverParam, true, also offers the entities the user may only find,
@@ -156,9 +161,9 @@ func (s *server) useReasons(ctx context.Context, identity, requires string, es [
 	if requires == "" || len(es) == 0 {
 		return make([]string, len(es))
 	}
-	checks := make([]authzCheck, len(es))
+	checks := make([]authz.Check, len(es))
 	for i, e := range es {
-		checks[i] = authzCheck{requires, &authzResource{typeEntity, e.Ref(), e}}
+		checks[i] = entityCheck(requires, e)
 	}
 	allow, enforced, err := s.authorize(ctx, identity, checks)
 	if err != nil {

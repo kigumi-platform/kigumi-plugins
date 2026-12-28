@@ -56,6 +56,8 @@ const activeDuringFn = "activeDuring"
 // as literals, which can be checked when it loads.
 type condUses struct {
 	owner bool
+	timed bool // the answer may differ later though nothing changed
+	reads reads
 	feeds []*feed
 	refs  []feedRef
 }
@@ -73,6 +75,11 @@ func compileWhen(src string) (cel.Program, condUses, error) {
 	}
 	for _, r := range checked.NativeRep().ReferenceMap() {
 		uses.owner = uses.owner || r.Name == ownerDepthVar
+		uses.timed = uses.timed || r.Name == "now"
+	}
+	uses.reads.visit(checked.NativeRep().Expr())
+	if uses.owner {
+		uses.reads.add([]string{"spec", "owner"})
 	}
 	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
 		if e.Kind() != ast.CallKind {
@@ -83,6 +90,7 @@ func compileWhen(src string) (cel.Program, condUses, error) {
 			return
 		}
 		uses.feeds = append(uses.feeds, f)
+		uses.timed = uses.timed || f == scheduleFeed
 		// The ref a literal names: the argument, or within's last.
 		args := e.AsCall().Args()
 		if f == hierarchyFeed && len(args) > 0 {

@@ -60,6 +60,12 @@ type index struct {
 	global   []string             // config globalNamespaces, for the fills catalog.v1 check makes
 	fp       fingerprints         // the entities' hashes, for change events (see events.go)
 	repos    repoIndex            // Repositories by identity and who is kept in them
+	place    places               // where the entities are, for the decisions kept about them (see decisions.go)
+	cols     columns              // what the list's filters count
+
+	// partsOf is what the permission provider reads of each entity.
+	partsMu sync.Mutex
+	partsOf *partsOf
 
 	// hierarchy is the listAncestors answer for no user, and its ETag,
 	// made once when first asked.
@@ -371,11 +377,21 @@ type Filter struct {
 // query returns the matching entities in index order, or best first with
 // a search text (Q), ties in index order.
 func (x *index) query(f Filter) []*Entity {
+	at := x.queryAt(f)
+	out := make([]*Entity, len(at))
+	for i, p := range at {
+		out[i] = x.entities[p]
+	}
+	return out
+}
+
+// queryAt is query, answering the entities' places in the index.
+func (x *index) queryAt(f Filter) []int32 {
 	words := tokens(f.Q)
 	f.Kind = x.filterKind(f.Kind)
-	out := []*Entity{}
+	out := []int32{}
 	var ranks []int
-	for _, e := range x.entities {
+	for i, e := range x.entities {
 		if f.Kind != "" && e.KindRef() != f.Kind {
 			continue
 		}
@@ -411,7 +427,7 @@ func (x *index) query(f Filter) []*Entity {
 			}
 			ranks = append(ranks, rank)
 		}
-		out = append(out, e)
+		out = append(out, int32(i))
 	}
 	if len(ranks) > 0 {
 		order := make([]int, len(out))
@@ -419,7 +435,7 @@ func (x *index) query(f Filter) []*Entity {
 			order[i] = i
 		}
 		sort.SliceStable(order, func(i, j int) bool { return ranks[order[i]] < ranks[order[j]] })
-		ranked := make([]*Entity, len(out))
+		ranked := make([]int32, len(out))
 		for i, at := range order {
 			ranked[i] = out[at]
 		}

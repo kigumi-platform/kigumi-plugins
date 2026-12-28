@@ -747,22 +747,17 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	v.NProbs = len(problemsFor(s.problems(x), x, rs))
 	// What the user may only find shows too, as stubs: asked about at once.
-	var hidden, found []*Entity
+	var hidden []int32
 	if rs.enforced {
-		for _, e := range x.entities {
-			if !rs.can(e) {
-				hidden = append(hidden, e)
+		for i := range int32(len(x.entities)) {
+			if !rs.canAt(i) {
+				hidden = append(hidden, i)
 			}
 		}
 	}
-	if err := s.discover(r.Context(), identity, rs, hidden); err != nil {
+	if err := s.discoverAt(r.Context(), identity, rs, hidden, nil, nil); err != nil {
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return
-	}
-	for _, e := range hidden {
-		if rs.limited(e) {
-			found = append(found, e)
-		}
 	}
 	if user, _ := s.starrer(r.Context(), identity); user != "" {
 		v.starred = map[string]bool{}
@@ -773,7 +768,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 			}
 		}
 	}
-	v.Filters = listFilters(x, rs, rs.filter(x.entities), found, v.starred, f, defaulted)
+	v.Filters = listFilters(x, rs, v.starred, f, defaulted)
 	v.Active = activeFilters(f)
 	v.Carry = carriedFilters(f, defaults)
 	// The rows a page holds, when chosen, stay as the filters change or
@@ -795,7 +790,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	if len(clear) > 0 {
 		v.ClearHref += "?" + clear.Encode()
 	}
-	var matches []*Entity
+	var matches []int32
 	qf, ok := queryFilter(f, v.Q)
 	// An owner the user may not read matches nothing, as if it did not exist.
 	if t := x.get(qf.Owner); t != nil && !rs.can(t) {
@@ -805,7 +800,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		matches = listMatches(x, rs, f, qf)
 	}
 	if f["starred"] != "" {
-		matches = slices.DeleteFunc(matches, func(e *Entity) bool { return !v.starred[e.key()] })
+		matches = slices.DeleteFunc(matches, func(i int32) bool { return !v.starred[x.entities[i].key()] })
 	}
 	v.reads, v.x = rs, x
 	v.setListColumns(matches, f["namespace"])
@@ -814,28 +809,28 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 }
 
 // listMatches is what the list shows for qf: the entities the user may read
-// that match it and, as stubs, those they may only find. Entities are found
+// that match it and those they may only find, which are shown as stubs. Entities are found
 // only by what finding shows (findable, foundBy), so a filter on anything
 // else, or a search matching only what is hidden, never finds one. rs knows
-// what the user may find.
-func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entity {
-	matches := []*Entity{}
+// what the user may find. It answers their places in x.
+func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []int32 {
+	matches := []int32{}
 	if !rs.enforced || !findable(maps.Keys(f)) {
-		for _, e := range x.query(qf) {
-			if rs.can(e) {
-				matches = append(matches, e)
+		for _, i := range x.queryAt(qf) {
+			if rs.canAt(i) {
+				matches = append(matches, i)
 			}
 		}
 		return matches
 	}
 	wide := qf
 	wide.Q = ""
-	for _, e := range x.query(wide) {
-		switch {
-		case rs.can(e) && (qf.Q == "" || textMatches(e, strings.ToLower(qf.Q))):
-			matches = append(matches, e)
-		case rs.limited(e) && foundBy(e, qf.Q):
-			matches = append(matches, stub(e))
+	for _, i := range x.queryAt(wide) {
+		switch e := x.entities[i]; {
+		case rs.canAt(i) && (qf.Q == "" || textMatches(e, strings.ToLower(qf.Q))):
+			matches = append(matches, i)
+		case rs.findsAt(i) && foundBy(e, qf.Q):
+			matches = append(matches, i) // paginate shows its stub
 		}
 	}
 	return matches
@@ -862,8 +857,12 @@ func findable(names iter.Seq[string]) bool {
 // find it: q, ignoring case, is in its name or title, which finding shows.
 // An empty q finds it.
 func foundBy(e *Entity, q string) bool {
+	if q == "" {
+		return true
+	}
 	q = strings.ToLower(q)
-	return strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)
+	t := e.text()
+	return strings.Contains(t.name, q) || strings.Contains(t.title, q)
 }
 
 // OwnerName names e's owner: its title when the user may read it, else the
@@ -922,9 +921,13 @@ type listOwner struct{ Name, Href string }
 // matches, so they stay from page to page.
 type listColumns struct{ Type, Owner, Namespace bool }
 
-func (v *view) setListColumns(matches []*Entity, namespace string) {
-	for _, e := range matches {
-		v.Columns.Type = v.Columns.Type || v.ListType(e) != ""
+func (v *view) setListColumns(matches []int32, namespace string) {
+	for _, i := range matches {
+		if v.Columns.Type && v.Columns.Owner && (v.Columns.Namespace || namespace != "") {
+			return
+		}
+		e := v.x.entities[i]
+		v.Columns.Type = v.Columns.Type || v.reads.canAt(i) && specString(e, "type") != ""
 		v.Columns.Owner = v.Columns.Owner || v.ListOwner(e) != nil
 		v.Columns.Namespace = v.Columns.Namespace || namespace == "" && e.Metadata.Namespace != "default"
 	}
@@ -937,7 +940,7 @@ const pageSize = 50
 // paginate keeps the matches on the page and of the size query asks for. A
 // page that is not a number or is out of range shows the nearest page
 // instead. Its links keep the filters and search.
-func (v *view) paginate(matches []*Entity, query url.Values) {
+func (v *view) paginate(matches []int32, query url.Values) {
 	page, size := pager.Parse(query, pageSize)
 	q := url.Values{}
 	for _, p := range v.Carry {
@@ -951,7 +954,14 @@ func (v *view) paginate(matches []*Entity, query url.Values) {
 	v.Pager = pager.Pager{Size: size, DefaultSize: pageSize, Total: len(matches), Query: q, Path: v.Prefix + "/", Label: "Pages of entities"}
 	page = min(page, v.Pager.Pages())
 	from, to := (page-1)*size, min(page*size, len(matches))
-	v.Entities = append([]*Entity{}, matches[from:to]...)
+	v.Entities = make([]*Entity, 0, to-from)
+	for _, i := range matches[from:to] {
+		e := v.x.entities[i]
+		if v.reads.findsAt(i) {
+			e = stub(e)
+		}
+		v.Entities = append(v.Entities, e)
+	}
 	v.Pager.Page, v.Pager.Count = page, len(v.Entities)
 }
 

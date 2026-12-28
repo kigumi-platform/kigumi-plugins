@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,7 +17,10 @@ import (
 )
 
 const (
-	chunkSize   = 1000 // most checks core accepts in one call
+	chunkSize = 1000 // most checks core accepts in one call
+	// chunkBytes is the most checks sent in one call, unless one alone is
+	// larger: a provider reads at least 8 MB, and takes the time for it.
+	chunkBytes  = 1 << 20
 	timeout     = 2 * time.Second
 	maxResponse = 4 << 20
 
@@ -76,15 +80,74 @@ type Client struct {
 // Every other failure
 // is an error wrapping ErrUnavailable, to be treated as a denial.
 func (c *Client) Authorize(ctx context.Context, identity string, checks []Check) (allow []bool, enforced bool, err error) {
-	ds, enforced, err := c.decide(ctx, identity, checks)
+	a, err := c.Ask(ctx, identity, checks)
+	return a.Allow, a.Enforced, err
+}
+
+// Answer is what Ask answers: Authorize's, with how long it holds and what
+// the provider looked at.
+type Answer struct {
+	Allow    []bool
+	Enforced bool
+	// Revision names the rules the answers were made by: while another call
+	// for the same identity answers the same one, they still hold for what
+	// has not changed itself. "" when they are not to be kept.
+	Revision string
+	// Reads are the attributes, as paths such as spec.owner, that the rules
+	// read of a resource, so the rest need not be sent; nil for all of them.
+	Reads []string
+	// ReadsRef are the parts of a resource's ref (kind, namespace, name) the
+	// rules read: resources of one type with the same in these and in Reads
+	// get the same answer, but for those NamedRefs names. nil for all of them.
+	ReadsRef  []string
+	NamedRefs []string
+}
+
+// Ask is Authorize for a caller in the trust root that asks about many
+// resources, and wants to ask less: the provider tells only the trust root
+// a Revision and Reads.
+func (c *Client) Ask(ctx context.Context, identity string, checks []Check) (Answer, error) {
+	ds, about, enforced, err := c.decide(ctx, identity, checks)
 	if err != nil || !enforced {
-		return nil, enforced, err
+		return Answer{Enforced: enforced}, err
 	}
-	allow = make([]bool, len(ds))
+	a := Answer{Allow: make([]bool, len(ds)), Enforced: true, Revision: about.Revision, Reads: about.Reads, ReadsRef: about.ReadsRef, NamedRefs: about.NamedRefs}
 	for i, d := range ds {
-		allow[i] = d.Allow
+		a.Allow[i] = d.Allow
 	}
-	return allow, true, nil
+	return a, nil
+}
+
+// about is what an answer says besides its results.
+type about struct {
+	Revision  string   `json:"revision"`
+	Reads     []string `json:"reads"`
+	ReadsRef  []string `json:"readsRef"`
+	NamedRefs []string `json:"namedRefs"`
+}
+
+// and is what two calls' answers say together: rules that changed between
+// them make no one revision.
+func (a about) and(b about) about {
+	if a.Revision != b.Revision {
+		a.Revision = ""
+	}
+	a.Reads, a.ReadsRef = either(a.Reads, b.Reads), either(a.ReadsRef, b.ReadsRef)
+	a.NamedRefs = append(slices.Clone(a.NamedRefs), b.NamedRefs...)
+	slices.Sort(a.NamedRefs)
+	a.NamedRefs = slices.Compact(a.NamedRefs)
+	return a
+}
+
+// either is what is in a or b, in order; nil, which is everything, when one
+// of them is.
+func either(a, b []string) []string {
+	if a == nil || b == nil {
+		return nil
+	}
+	out := append(append([]string{}, a...), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Decision is the answer to one check: whether it is allowed, and the
@@ -99,7 +162,7 @@ type Decision struct {
 // decided: Reason is "" when permissions are off, which allows it; err
 // (wrapping ErrUnavailable) means denied.
 func (c *Client) Decide(ctx context.Context, identity string, check Check) (Decision, error) {
-	ds, enforced, err := c.decide(ctx, identity, []Check{check})
+	ds, _, enforced, err := c.decide(ctx, identity, []Check{check})
 	switch {
 	case err != nil:
 		return Decision{}, err
@@ -110,34 +173,42 @@ func (c *Client) Decide(ctx context.Context, identity string, check Check) (Deci
 }
 
 // decide is Authorize with each check's deciding rule.
-func (c *Client) decide(ctx context.Context, identity string, checks []Check) (out []Decision, enforced bool, err error) {
+func (c *Client) decide(ctx context.Context, identity string, checks []Check) (out []Decision, says about, enforced bool, err error) {
 	off, gen := c.noProvider()
 	if off {
-		return nil, false, nil
+		return nil, says, false, nil
 	}
 	if c.Core == "" {
-		return nil, true, fmt.Errorf("%w: core's address is not known", ErrUnavailable)
+		return nil, says, true, fmt.Errorf("%w: core's address is not known", ErrUnavailable)
+	}
+	calls, err := chunks(checks)
+	if err != nil {
+		return nil, says, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	out = make([]Decision, 0, len(checks))
-	for start := 0; start < len(checks); start += chunkSize {
-		chunk := checks[start:min(start+chunkSize, len(checks))]
-		res, provided, err := c.chunk(ctx, identity, chunk)
+	for i, call := range calls {
+		res, more, provided, err := c.chunk(ctx, identity, call)
 		if err != nil {
-			return nil, true, err
+			return nil, says, true, err
 		}
 		if !provided && c.Required {
-			return nil, true, fmt.Errorf("%w: no permission plugin is installed", ErrUnavailable)
+			return nil, says, true, fmt.Errorf("%w: no permission plugin is installed", ErrUnavailable)
 		}
 		if !provided {
-			if start > 0 {
-				return nil, true, fmt.Errorf("%w: provider disappeared mid-request", ErrUnavailable)
+			if i > 0 {
+				return nil, says, true, fmt.Errorf("%w: provider disappeared mid-request", ErrUnavailable)
 			}
 			c.setNoProvider(gen)
-			return nil, false, nil
+			return nil, says, false, nil
+		}
+		if i == 0 {
+			says = more
+		} else {
+			says = says.and(more)
 		}
 		out = append(out, res...)
 	}
-	return out, true, nil
+	return out, says, true, nil
 }
 
 // Allowed asks one check. It is true when permissions are off or the check
@@ -165,6 +236,13 @@ func (c *Client) AllowedBatch(ctx context.Context, identity string, checks []Che
 		}
 	}
 	return allow, nil
+}
+
+// Off reports whether permissions were off a moment ago: nobody provides
+// permission.v1. A caller can then skip work that only checks need.
+func (c *Client) Off() bool {
+	off, _ := c.noProvider()
+	return off
 }
 
 // Reset forgets that nobody provides permission.v1, for example after a
@@ -197,10 +275,28 @@ func (c *Client) setNoProvider(gen uint64) {
 	}
 }
 
-func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]Decision, bool, error) {
+// chunks splits checks, as JSON, into calls a provider takes: by their
+// number, and by their size, since each may hold a whole resource.
+func chunks(checks []Check) (calls [][]json.RawMessage, err error) {
+	var call []json.RawMessage
+	size := 0
+	for _, check := range checks {
+		b, err := json.Marshal(check)
+		if err != nil {
+			return nil, err
+		}
+		if len(call) == chunkSize || len(call) > 0 && size+len(b) > chunkBytes {
+			calls, call, size = append(calls, call), nil, 0
+		}
+		call, size = append(call, b), size+len(b)
+	}
+	return append(calls, call), nil
+}
+
+func (c *Client) chunk(ctx context.Context, identity string, chunk []json.RawMessage) (ds []Decision, says about, provided bool, err error) {
 	body, err := json.Marshal(map[string]any{"checks": chunk})
 	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, says, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -208,29 +304,30 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 	resp, err := (&core.Client{URL: c.Core, Token: c.Token, HTTP: c.HTTP}).Do(ctx, core.Request{Method: http.MethodPost,
 		Path: core.Path("permission.v1", "", "/authorize"), Identity: identity, Body: body, MaxAnswer: maxResponse, Repeatable: true})
 	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, says, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	if errors.Is(resp.Err(), core.ErrNotInstalled) {
-		return nil, false, nil
+		return nil, says, false, nil
 	}
 	if resp.Status != http.StatusOK {
-		return nil, true, fmt.Errorf("%w: core answered %d", ErrUnavailable, resp.Status)
+		return nil, says, true, fmt.Errorf("%w: core answered %d", ErrUnavailable, resp.Status)
 	}
 	var out struct {
 		Results []struct {
 			Allow  *bool  `json:"allow"`
 			Reason string `json:"reason"`
 		} `json:"results"`
+		about
 	}
 	if err := json.Unmarshal(resp.Body, &out); err != nil || len(out.Results) != len(chunk) {
-		return nil, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
+		return nil, says, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
 	}
-	ds := make([]Decision, len(chunk))
+	ds = make([]Decision, len(chunk))
 	for i, r := range out.Results {
 		if r.Allow == nil {
-			return nil, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
+			return nil, says, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
 		}
 		ds[i] = Decision{Allow: *r.Allow, Reason: r.Reason}
 	}
-	return ds, true, nil
+	return ds, out.about, true, nil
 }

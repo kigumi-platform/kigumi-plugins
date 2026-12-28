@@ -272,6 +272,9 @@ func TestAuthorizeErrors(t *testing.T) {
 	many := func(n int) string {
 		return `{"checks":[` + strings.TrimSuffix(strings.Repeat(`{"permission":"a.b"},`, n), ",") + `]}`
 	}
+	large := func(n int) string {
+		return `{"checks":[{"permission":"a.b","resource":{"type":"x","ref":"y","attributes":{"a":"` + strings.Repeat("x", n) + `"}}}]}`
+	}
 	ok := `{"checks":[{"permission":"a.b"}]}`
 	cases := []struct {
 		name   string
@@ -295,7 +298,8 @@ func TestAuthorizeErrors(t *testing.T) {
 		{"bad permission names the index", good, `{"checks":[{"permission":"a.b"},{"permission":"Bad_Name"}]}`, 400, "bad_request"},
 		{"single segment permission", good, `{"checks":[{"permission":"read"}]}`, 400, "bad_request"},
 		{"resource without ref", good, `{"checks":[{"permission":"a.b","resource":{"type":"x"}}]}`, 400, "bad_request"},
-		{"body over 1 MiB", good, `{"checks":[{"permission":"a.b","resource":{"type":"x","ref":"y","attributes":{"a":"` + strings.Repeat("x", 1<<20) + `"}}}]}`, 400, "bad_request"},
+		{"7 MB", good, large(7 << 20), 200, ""},
+		{"over 8 MB", good, large(8 << 20), 413, "too_large"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

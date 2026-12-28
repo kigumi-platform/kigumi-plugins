@@ -66,6 +66,7 @@ type RoleBinding struct {
 	When         string
 	WhenLine     int
 	WhenProg     cel.Program
+	Timed        bool // When depends on the time
 }
 
 // Rule is one allow or deny statement of a Policy.
@@ -81,6 +82,7 @@ type Rule struct {
 	When         string
 	WhenLine     int
 	WhenProg     cel.Program
+	Timed        bool // When depends on the time
 }
 
 // Policy is an ordered list of rules.
@@ -105,6 +107,8 @@ type PolicySet struct {
 	feedsUsed map[*feed]bool
 	feedRefs  []feedRef
 	feedData  map[*feed]feedSet
+	// reads is what conditions read of a resource's attributes.
+	reads reads
 	// clock is the time of a check; time.Now when nil.
 	clock func() time.Time
 }
@@ -200,12 +204,14 @@ func Build(docs []any) (*PolicySet, []Problem) {
 			probs = append(probs, Problem{b.Source, b.Line, fmt.Sprintf("RoleBinding %q references missing role %q", b.Name, b.Role)})
 		}
 	}
-	compile := func(m Meta, what, src string, line int) cel.Program {
+	set.reads.add([]string{"metadata", "access"}) // what a resource grants itself
+	compile := func(m Meta, what, src string, line int) (cel.Program, bool) {
 		if strings.TrimSpace(src) == "" {
-			return nil
+			return nil, false
 		}
 		prog, uses, err := compileWhen(src)
 		set.usesOwner = set.usesOwner || uses.owner
+		set.reads.addAll(uses.reads)
 		for _, f := range uses.feeds {
 			if set.feedsUsed == nil {
 				set.feedsUsed = map[*feed]bool{}
@@ -219,14 +225,16 @@ func Build(docs []any) (*PolicySet, []Problem) {
 		if err != nil {
 			probs = append(probs, Problem{m.Source, line, fmt.Sprintf("%s: invalid when: %v", what, err)})
 		}
-		return prog
+		return prog, uses.timed
 	}
 	for _, b := range set.Bindings {
-		b.WhenProg = compile(b.Meta, fmt.Sprintf("RoleBinding %q", b.Name), b.When, b.WhenLine)
+		set.reads.addSelector(b.Resources)
+		b.WhenProg, b.Timed = compile(b.Meta, fmt.Sprintf("RoleBinding %q", b.Name), b.When, b.WhenLine)
 	}
 	for _, p := range set.Policies {
 		for i, r := range p.Rules {
-			r.WhenProg = compile(p.Meta, fmt.Sprintf("Policy %q rule %d", p.Name, i), r.When, r.WhenLine)
+			set.reads.addSelector(r.Resources)
+			r.WhenProg, r.Timed = compile(p.Meta, fmt.Sprintf("Policy %q rule %d", p.Name, i), r.When, r.WhenLine)
 		}
 	}
 	sortProblems(probs)

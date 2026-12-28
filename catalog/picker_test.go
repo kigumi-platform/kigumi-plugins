@@ -599,3 +599,17 @@ func TestPickerCreateHref(t *testing.T) {
 		}
 	}
 }
+
+// Someone who may read few of the matches gets them after a few calls.
+func TestSuggestFewReadable(t *testing.T) {
+	const n = 5000
+	s, f := authzServer(t, decisionsDoc(n, nil), "")
+	last := fmt.Sprintf("component:default/c%d", n-1)
+	f.deny = func(c map[string]any) bool { return refOf(c) != last }
+	if code, items := suggest(t, s, "?q=c&limit=5"); code != 200 || len(items) != 1 {
+		t.Fatalf("%d %v", code, items)
+	}
+	if calls, _ := f.stats(); calls > 12 {
+		t.Errorf("%d calls for %d matches", calls, n)
+	}
+}

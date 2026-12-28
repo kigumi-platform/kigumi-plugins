@@ -31,6 +31,9 @@ const (
 	pluginVersion = "0.1.0"
 	maxBodyBytes  = 1 << 20
 	maxChecks     = 1000
+	// maxAuthorize is the most the checks of one call may take, the least
+	// permission.v1 has a provider read.
+	maxAuthorize = 8 << 20
 )
 
 // policyReadPerm is the permission to read the loaded policies, named for
@@ -53,8 +56,9 @@ type server struct {
 	decl     declaredCache
 	// granting is what the declared permissions imply, inverted (see
 	// granting.go); nil until core's list is first read.
-	granting atomic.Pointer[granting]
-	api      *http.ServeMux
+	granting         atomic.Pointer[granting]
+	grantingRevision atomic.Pointer[string] // names what granting has
+	api              *http.ServeMux
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
 
@@ -369,6 +373,14 @@ type authorizeRequest struct {
 	} `json:"checks"`
 }
 
+type authorizeAnswer struct {
+	Results   []authorizeResult `json:"results"`
+	Revision  string            `json:"revision,omitempty"`
+	Reads     []string          `json:"reads,omitzero"`
+	ReadsRef  []string          `json:"readsRef,omitzero"`
+	NamedRefs []string          `json:"namedRefs,omitempty"`
+}
+
 type authorizeResult struct {
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
@@ -400,9 +412,12 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req authorizeRequest
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthorize))
 	if err := dec.Decode(&req); err != nil {
+		if big := (*http.MaxBytesError)(nil); errors.As(err, &big) {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "checks are at most 8 MB in one call")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", "malformed request body")
 		return
 	}
@@ -451,9 +466,15 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	results := make([]authorizeResult, len(checks))
 	allowed := 0
+	plans := map[string]*plan{} // by permission: a call is for one person
 	plugin, isPlugin := strings.CutPrefix(id.Sub, "plugin:default/")
 	for i, c := range checks {
-		d := ps.Decide(id, c, run.cfg.AllowedGrantPermissions)
+		p := plans[c.Permission]
+		if p == nil {
+			p = ps.plan(id, c.Permission, c.GrantedBy, run.cfg.AllowedGrantPermissions)
+			plans[c.Permission] = p
+		}
+		d := p.decide(c)
 		results[i] = authorizeResult{d.Allow, d.Reason}
 		if d.Allow {
 			allowed++
@@ -465,7 +486,21 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	metrics.Observe(r.Context(), s.metrics.authorize, time.Since(start).Seconds())
 	s.metrics.decisions.WithLabelValues("allow").Add(float64(allowed))
 	s.metrics.decisions.WithLabelValues("deny").Add(float64(len(checks) - allowed))
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	out := authorizeAnswer{Results: results}
+	if trustRoot(r) {
+		// Only the trust root sends the entities it asks about, so only it
+		// can tell when one of them changed.
+		out.Reads = ps.reads.list()
+		out.ReadsRef, out.NamedRefs = ps.reads.refList()
+		timed := false
+		for _, p := range plans {
+			timed = timed || p.timed
+		}
+		if granting := s.grantingRevision.Load(); !timed && granting != nil {
+			out.Revision = revisionOf(snap.revision, *granting, run.cfg.AllowedGrantPermissions)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // apiRoutes names the API's requests for core's metrics, by the API

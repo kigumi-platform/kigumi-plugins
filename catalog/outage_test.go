@@ -59,8 +59,9 @@ func TestOutages(t *testing.T) {
 	s, _ = authzServer(t, authzFixture, "")
 	faults, url = coretest.Break(t, contracts, s.core)
 	s.core = url
+	s.permissions().Core = url // made with the address before
 	coretest.Outages(t, contracts, s, faults, map[string]plugintest.Outage{
-		"permission.v1": {Request: get("/_kigumi/cap/catalog.v1/entities"), Before: s.resetNoProvider},
+		"permission.v1": {Request: get("/_kigumi/cap/catalog.v1/entities"), Before: s.permissions().Reset},
 	})
 	s, _ = extServer(t)
 	faults, url = coretest.Break(t, contracts, s.core)

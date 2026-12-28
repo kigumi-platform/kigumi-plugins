@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,5 +171,78 @@ func TestDecide(t *testing.T) {
 	c = &Client{Core: down.URL, Token: "tok"}
 	if d, err := c.Decide(context.Background(), "id", Check{Permission: "a.start"}); d.Allow || !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: Decide = %+v, %v", d, err)
+	}
+}
+
+// Checks that hold whole resources go in calls small enough for a provider,
+// in order; one that is larger than that alone still goes.
+func TestAuthorizeBySize(t *testing.T) {
+	var most atomic.Int64
+	srv, calls := fakeCore(t, func(w http.ResponseWriter, checks []Check) {
+		res := []map[string]bool{}
+		size := 0
+		for _, c := range checks {
+			b, _ := json.Marshal(c)
+			size += len(b)
+			res = append(res, map[string]bool{"allow": c.Resource.Ref == "yes"})
+		}
+		if len(checks) > 1 {
+			most.Store(max(most.Load(), int64(size)))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": res})
+	})
+	c := &Client{Core: srv.URL, Token: "tok"}
+	checks := make([]Check, 500) // of 10 KB: 5 MB
+	for i := range checks {
+		ref := "no"
+		if i%7 == 0 {
+			ref = "yes"
+		}
+		checks[i] = Check{Permission: "a.read", Resource: &Resource{Type: "t", Ref: ref, Attributes: strings.Repeat("x", 10<<10)}}
+	}
+	checks[250].Resource.Attributes = strings.Repeat("x", 3<<20)
+	allow, _, err := c.Authorize(context.Background(), "id", checks)
+	if err != nil || len(allow) != len(checks) {
+		t.Fatalf("%d answers, %v", len(allow), err)
+	}
+	for i, a := range allow {
+		if a != (i%7 == 0) {
+			t.Fatalf("check %d has another's answer", i)
+		}
+	}
+	if most.Load() > chunkBytes || calls.Load() != 7 {
+		t.Errorf("%d calls, the largest of several checks %d bytes", calls.Load(), most.Load())
+	}
+}
+
+// Several calls name one revision only when each names the same, and read
+// what any of them reads.
+func TestAsk(t *testing.T) {
+	var says []string
+	srv, _ := fakeCore(t, func(w http.ResponseWriter, checks []Check) {
+		res := strings.TrimSuffix(strings.Repeat(`{"allow":true,"reason":"r"},`, len(checks)), ",")
+		w.Write([]byte(`{"results":[` + res + `]` + says[0] + `}`))
+		says = says[1:]
+	})
+	c := &Client{Core: srv.URL, Token: "tok"}
+	checks := make([]Check, 1500)
+	for i := range checks {
+		checks[i] = Check{Permission: "a.read"}
+	}
+	for name, tc := range map[string]struct {
+		says     []string
+		revision string
+		reads    []string
+	}{
+		"the same":      {[]string{`,"revision":"1","reads":["b","a"]`, `,"revision":"1","reads":["c","a"]`}, "1", []string{"a", "b", "c"}},
+		"changed":       {[]string{`,"revision":"1","reads":["a"]`, `,"revision":"2","reads":["a"]`}, "", []string{"a"}},
+		"one says less": {[]string{`,"revision":"1","reads":["a"]`, ``}, "", nil},
+		"nothing read":  {[]string{`,"revision":"1","reads":[]`, `,"revision":"1","reads":[]`}, "1", []string{}},
+	} {
+		says = tc.says
+		a, err := c.Ask(context.Background(), "id", checks)
+		if err != nil || !a.Enforced || len(a.Allow) != len(checks) || a.Revision != tc.revision || !slices.Equal(a.Reads, tc.reads) || (a.Reads == nil) != (tc.reads == nil) {
+			t.Errorf("%s: revision %q, reads %#v, %v", name, a.Revision, a.Reads, err)
+		}
 	}
 }

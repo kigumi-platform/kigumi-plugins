@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
-	"net/http"
 	"time"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
@@ -22,130 +19,50 @@ const (
 	permProblemsRead   = permissions.CatalogProblemsRead
 	typeEntity         = "catalog-entity"
 
-	authorizeChunk   = 1000 // most checks core accepts in one call
 	authorizeTimeout = 2 * time.Second
-	maxAuthzResponse = 4 << 20
-
-	// noProviderTTL is how long "nobody provides permission.v1" is believed; a
-	// provider may be installed later without a config push reaching us.
-	noProviderTTL = time.Second
 )
-
-var errPermissionUnavailable = errors.New("permission check unavailable")
-
-type authzResource struct {
-	Type       string  `json:"type"`
-	Ref        string  `json:"ref"`
-	Attributes *Entity `json:"attributes,omitempty"`
-}
-
-type authzCheck struct {
-	Permission string         `json:"permission"`
-	Resource   *authzResource `json:"resource,omitempty"`
-}
 
 // authorize asks the permission.v1 provider, through core, about checks on
 // behalf of the user identified by identity (the X-Kigumi-Identity token, sent
 // on unchanged). enforced is false when nobody provides permission.v1, in which
 // case permissions are off. Every other failure is an error and must be treated
 // as a denial.
-func (s *server) authorize(ctx context.Context, identity string, checks []authzCheck) (allow []bool, enforced bool, err error) {
-	cached, gen := s.noProviderState()
-	if s.core == "" || cached {
+func (s *server) authorize(ctx context.Context, identity string, checks []authz.Check) (allow []bool, enforced bool, err error) {
+	if s.core == "" {
 		return nil, false, nil
 	}
-	allow = make([]bool, 0, len(checks))
-	for start := 0; start < len(checks); start += authorizeChunk {
-		chunk := checks[start:min(start+authorizeChunk, len(checks))]
-		res, provided, err := s.authorizeChunk(ctx, identity, chunk)
-		if err != nil {
-			return nil, true, err
-		}
-		if !provided {
-			if start > 0 {
-				return nil, true, fmt.Errorf("%w: provider disappeared mid-request", errPermissionUnavailable)
-			}
-			s.setNoProvider(gen)
-			return nil, false, nil
-		}
-		allow = append(allow, res...)
-	}
-	return allow, true, nil
+	return s.permissions().Authorize(ctx, identity, checks)
 }
 
-func (s *server) authorizeChunk(ctx context.Context, identity string, chunk []authzCheck) ([]bool, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, authorizeTimeout)
-	defer cancel()
-	// A check changes nothing, so it may be asked twice.
-	ans, err := s.calls().Do(ctx, core.Request{Method: http.MethodPost, Path: core.Path("permission.v1", "", "/authorize"), Identity: identity,
-		Body: map[string]any{"checks": chunk}, MaxAnswer: maxAuthzResponse, Repeatable: true})
-	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", errPermissionUnavailable, err)
-	}
-	if errors.Is(ans.Err(), core.ErrNotInstalled) {
-		return nil, false, nil
-	}
-	if ans.Status != http.StatusOK {
-		return nil, true, fmt.Errorf("%w: core answered %d", errPermissionUnavailable, ans.Status)
-	}
-	var out struct {
-		Results []struct {
-			Allow *bool `json:"allow"`
-		} `json:"results"`
-	}
-	if err := ans.Decode(&out); err != nil || len(out.Results) != len(chunk) {
-		return nil, true, fmt.Errorf("%w: malformed response", errPermissionUnavailable)
-	}
-	allow := make([]bool, len(chunk))
-	for i, r := range out.Results {
-		if r.Allow == nil {
-			return nil, true, fmt.Errorf("%w: malformed response", errPermissionUnavailable)
-		}
-		allow[i] = *r.Allow
-	}
-	return allow, true, nil
+// permissions is the client for permission.v1. Core's address is known only
+// once the server runs.
+func (s *server) permissions() *authz.Client {
+	s.permsOnce.Do(func() {
+		s.perms = &authz.Client{Core: s.core, Token: s.coreToken, HTTP: s.client, Now: func() time.Time { return s.now() }}
+	})
+	return s.perms
 }
 
-// noProviderState reports whether a recent answer said nobody provides
-// permission.v1, and the generation that answer would belong to.
-func (s *server) noProviderState() (cached bool, gen uint64) {
-	s.npMu.Lock()
-	defer s.npMu.Unlock()
-	return s.now().Before(s.npUntil), s.npGen
-}
-
-// setNoProvider remembers the answer for noProviderTTL, unless a config push
-// (which bumps the generation) happened since the request that got it began.
-func (s *server) setNoProvider(gen uint64) {
-	s.npMu.Lock()
-	defer s.npMu.Unlock()
-	if s.npGen == gen {
-		s.npUntil = s.now().Add(noProviderTTL)
-	}
-}
-
-// resetNoProvider forgets the cached answer and invalidates in-flight ones.
-func (s *server) resetNoProvider() {
-	s.npMu.Lock()
-	defer s.npMu.Unlock()
-	s.npGen++
-	s.npUntil = time.Time{}
+// entityCheck asks whether the user has permission on e. It holds e itself,
+// since the provider may not have read this version yet.
+func entityCheck(permission string, e *Entity) authz.Check {
+	return authz.Check{Permission: permission, Resource: &authz.Resource{Type: typeEntity, Ref: e.Ref(), Attributes: e}}
 }
 
 // enforcing reports whether permission checks may be on, so callers can skip
 // work that only matters then.
-func (s *server) enforcing() bool {
-	cached, _ := s.noProviderState()
-	return s.core != "" && !cached
-}
+func (s *server) enforcing() bool { return s.core != "" && !s.permissions().Off() }
 
 // readSet is the answer to one authorize batch: which entities (and relation
 // targets) the user may read, and the global permissions asked about.
 type readSet struct {
 	enforced bool
-	ok       map[string]bool // entity ref -> readable
 	global   map[string]bool
-	found    map[string]bool // entity ref -> may be found, though not read; see discover
+
+	// Of the index's entities, by their place in it.
+	x           *index
+	read, finds bitset          // finds: may be found, though not read; see discover
+	ok, found   map[string]bool // of others, such as proposed ones, by ref
 }
 
 // readable checks entity.read for entities and for every relation target and
@@ -158,20 +75,31 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 	if !s.enforcing() {
 		return rs, nil
 	}
-	var checks []authzCheck
-	var refs []string
-	seen := map[string]bool{}
+	var want []int32
+	var extra []authz.Check
+	var others []string
+	at := x.places().at
+	about := entities
+	if len(entities) > 0 && len(entities) == len(x.entities) && &entities[0] == &x.entities[0] {
+		want = x.places().all
+		about = nil // what they refer to is among them
+	}
+	seen := newBitset(len(x.entities))
 	add := func(e *Entity) {
-		if ref := e.Ref(); !seen[ref] {
-			seen[ref] = true
-			refs = append(refs, ref)
-			checks = append(checks, authzCheck{permEntityRead, &authzResource{typeEntity, ref, e}})
+		i, ok := at[e]
+		switch {
+		case !ok:
+			others = append(others, e.Ref())
+			extra = append(extra, entityCheck(permEntityRead, e))
+		case !seen.has(i):
+			seen.add(i)
+			want = append(want, i)
 		}
 	}
-	for _, e := range entities {
+	for _, e := range about {
 		add(e)
 	}
-	for _, e := range entities {
+	for _, e := range about {
 		for _, rel := range e.Relations {
 			if t := x.get(rel.TargetRef); t != nil {
 				add(t)
@@ -206,30 +134,30 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		}
 	}
 	if probe != "" {
-		checks = append(checks, authzCheck{permEntityRead, &authzResource{Type: typeEntity, Ref: probe}})
+		extra = append(extra, authz.Check{Permission: permEntityRead, Resource: &authz.Resource{Type: typeEntity, Ref: probe}})
 	}
 	for _, g := range globals {
-		checks = append(checks, authzCheck{Permission: g})
+		extra = append(extra, authz.Check{Permission: g})
 	}
-	if len(checks) == 0 {
+	if len(want)+len(extra) == 0 {
 		// Nothing to decide, but ask anyway so that an empty match set shows an
 		// outage the same way a non-empty one does; the answer is ignored.
-		checks = append(checks, authzCheck{Permission: permEntityRead})
+		extra = append(extra, authz.Check{Permission: permEntityRead})
 	}
-	allow, enforced, err := s.authorize(ctx, identity, checks)
+	a, err := s.decide(ctx, identity, x, permEntityRead, want, extra)
 	if err != nil {
 		slog.ErrorContext(ctx, "permission check failed", "err", err)
 		return nil, err
 	}
-	if !enforced {
+	if !a.enforced {
 		return rs, nil
 	}
-	rs.enforced = true
-	for i, ref := range refs {
-		rs.ok[ref] = allow[i]
+	rs.enforced, rs.x, rs.read = true, x, a.allow
+	for i, ref := range others {
+		rs.ok[ref] = a.extra[i]
 	}
 	for i, g := range globals {
-		rs.global[g] = allow[len(allow)-len(globals)+i]
+		rs.global[g] = a.extra[len(a.extra)-len(globals)+i]
 	}
 	return rs, nil
 }
@@ -238,37 +166,54 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 // they may find them (catalog.entity.discover), in one batch, and keeps the
 // answer in rs.
 func (s *server) discover(ctx context.Context, identity string, rs *readSet, es []*Entity) error {
-	if !rs.enforced {
+	if !rs.enforced || len(es) == 0 {
 		return nil
 	}
-	var checks []authzCheck
-	var refs []string
-	seen := map[string]bool{}
+	var want []int32
+	var extra []authz.Check
+	var others []string
+	at := rs.x.places().at
 	for _, e := range es {
-		if ref := e.Ref(); !seen[ref] {
-			seen[ref] = true
-			refs = append(refs, ref)
-			checks = append(checks, authzCheck{permEntityDiscover, &authzResource{typeEntity, ref, e}})
+		if i, ok := at[e]; ok {
+			want = append(want, i)
+		} else {
+			others = append(others, e.Ref())
+			extra = append(extra, entityCheck(permEntityDiscover, e))
 		}
 	}
-	if len(checks) == 0 {
+	return s.discoverAt(ctx, identity, rs, want, extra, others)
+}
+
+// discoverAt is discover for the entities at want of the index, and others,
+// by ref, that extra asks about.
+func (s *server) discoverAt(ctx context.Context, identity string, rs *readSet, want []int32, extra []authz.Check, others []string) error {
+	if !rs.enforced || len(want)+len(extra) == 0 {
 		return nil
 	}
-	allow, enforced, err := s.authorize(ctx, identity, checks)
+	a, err := s.decide(ctx, identity, rs.x, permEntityDiscover, want, extra)
 	if err != nil {
 		slog.ErrorContext(ctx, "permission check failed", "err", err)
 		return err
 	}
-	rs.found = map[string]bool{}
-	for i, ref := range refs {
-		rs.found[ref] = enforced && allow[i]
+	rs.finds, rs.found = nil, map[string]bool{}
+	if a.enforced {
+		rs.finds = newBitset(len(rs.x.entities))
+		for _, i := range want { // only of these: what is kept may know more
+			rs.finds.set(i, a.allow.has(i))
+		}
+		for i, ref := range others {
+			rs.found[ref] = a.extra[i]
+		}
 	}
 	return nil
 }
 
 // limited reports whether e may be found but not read.
 func (rs *readSet) limited(e *Entity) bool {
-	return rs != nil && rs.enforced && !rs.ok[e.Ref()] && rs.found[e.Ref()]
+	if rs == nil || rs.can(e) {
+		return false
+	}
+	return rs.answer(e, rs.found, rs.finds)
 }
 
 // stub is e as someone who may only find it sees it: its kind, name, title
@@ -288,10 +233,44 @@ func stub(e *Entity) *Entity {
 }
 
 // can reports whether e may be read.
-func (rs *readSet) can(e *Entity) bool { return !rs.enforced || rs.ok[e.Ref()] }
+func (rs *readSet) can(e *Entity) bool {
+	if !rs.enforced {
+		return true
+	}
+	return rs.answer(e, rs.ok, rs.read)
+}
+
+// answer is what was answered about e: by its place in the index, or by ref
+// for one that is not in it, such as a proposed entity (others) or the stub
+// of one that is.
+func (rs *readSet) answer(e *Entity, others map[string]bool, inIndex bitset) bool {
+	if inIndex == nil {
+		return others[e.Ref()]
+	}
+	at := rs.x.places().at
+	i, ok := at[e]
+	if !ok {
+		ref := e.Ref()
+		if v, asked := others[ref]; asked {
+			return v
+		}
+		if i, ok = at[rs.x.get(ref)]; !ok {
+			return false
+		}
+	}
+	return inIndex.has(i)
+}
 
 // allows reports whether a global permission asked for in readable is held.
 func (rs *readSet) allows(permission string) bool { return !rs.enforced || rs.global[permission] }
+
+// canAt is can for the entity at i of the index.
+func (rs *readSet) canAt(i int32) bool { return !rs.enforced || rs.read.has(i) }
+
+// findsAt is limited for the entity at i of the index.
+func (rs *readSet) findsAt(i int32) bool {
+	return rs.enforced && !rs.read.has(i) && rs.finds != nil && rs.finds.has(i)
+}
 
 // filter returns the readable entities, in order.
 func (rs *readSet) filter(entities []*Entity) []*Entity {
@@ -319,7 +298,7 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 	}
 	hidden := func(ref string) bool {
 		t := x.get(ref)
-		return t != nil && !rs.ok[t.Ref()]
+		return t != nil && !rs.can(t)
 	}
 	var kept []Relation
 	for i, rel := range e.Relations {
@@ -391,7 +370,7 @@ func hasPath(m map[string]any, path []string) bool {
 // allowed reports whether the user holds a global permission (no resource).
 // Without a permission provider everything is allowed.
 func (s *server) allowed(ctx context.Context, identity, permission string) (bool, error) {
-	allow, enforced, err := s.authorize(ctx, identity, []authzCheck{{Permission: permission}})
+	allow, enforced, err := s.authorize(ctx, identity, []authz.Check{{Permission: permission}})
 	if err != nil {
 		slog.ErrorContext(ctx, "permission check failed", "err", err)
 		return false, err
