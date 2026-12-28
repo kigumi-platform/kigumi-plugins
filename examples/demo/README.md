@@ -262,7 +262,7 @@ All of these start and stop with the demo:
 | [`run.sh`](run.sh) | Builds, sets up and starts everything |
 | [`smoke.sh`](smoke.sh), [`smoke/`](smoke) | The smoke test |
 
-To change a plugin and see it at once, start the demo with `make dev` instead. It builds and restarts a plugin each time you save its source, and [open pages reload](https://kigumi.sadman.xyz/docs/plugins/running/#change-and-restart).
+To change a plugin and see it at once, start the demo with `make dev` instead. It builds and restarts a plugin each time you save its source, and [open pages reload](../../../kigumi/docs/plugins/running.md#change-and-restart).
 
 After a change in `git-catalog/`, restart the demo. `run.sh` commits it to the demo's repository, and the catalog picks it up.
 
