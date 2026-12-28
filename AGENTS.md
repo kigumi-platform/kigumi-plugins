@@ -38,7 +38,7 @@ make image PLUGIN=catalog   # one plugin's container image (docker buildx, else 
 make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
 make scan      # known vulnerabilities, secrets in the history and insecure code, as CI does; make scan-image IMAGE=<image> for an image
 make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
-make release-check  # a release tried out: go install must work on every plugin
+make release-check  # a release dry run: go install must work on every plugin
 make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
 ```
 
