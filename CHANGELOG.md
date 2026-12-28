@@ -8,9 +8,9 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 
 ### Added
 
-- **ui-shell:** pages reload when a plugin you are changing comes back, and show what didn't build. This is only on with `kigumi dev`.
 - **Demo:** `make dev` runs the demo with `kigumi dev`.
 - **Load test:** `make load` makes up a company of any size, has people use kigumi, and tells you which goals it met. See [its guide](examples/load/README.md).
+- **ui-shell:** pages reload when a plugin you are changing comes back, and show what didn't build. This is only on with `kigumi dev`.
 
 ### Changed
 
@@ -27,7 +27,7 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 ### Changed
 
 - **Examples:** Compose, high availability and Kubernetes start from the published images, so you no longer have to build every plugin.
-- **Images** also get the tag `latest`: the newest version, or the newest pre-release while there is nothing else.
+- **Images:** they also get the tag `latest`: the newest version, or the newest pre-release while there is nothing else.
 
 ### Fixed
 
@@ -39,7 +39,7 @@ The first version with images: one for each plugin, and a bundle with core and e
 
 ### Fixed
 
-- The tests find core's dashboards when the SDK comes from Go's module cache. This stopped the release of v0.1.0-alpha.1.
+- **Go SDK:** its tests find core's dashboards when the SDK comes from Go's module cache. This stopped the release of v0.1.0-alpha.1.
 
 ## v0.1.0-alpha.1 - 2026-12-28
 
@@ -47,13 +47,13 @@ The first public release, as Go modules only. Its images weren't published: use 
 
 ### Added
 
-- **Sign-in and access:** `auth-oidc`, `auth-basic`, `auth-guest`, `auth-token` for API tokens and service accounts, and `permission-rbac` for roles and policies.
-- **Software catalog:** `catalog`, with sources for git, folders, calendars and the people who sign in. `catalog-defaults` and `catalog-validation` keep entities complete and correct. Backstage's `catalog-info.yaml` files work as they are.
-- **Workflows and deployments:** `workflows` with `workflow-dagu`, and `deployments` with `deployment-source-workflows`.
+- **Audit:** `audit`, with copies to S3, syslog and HTTP.
+- **Docs:** `docs`, with pages from git or folders, search and diagrams. TechDocs sites work as they are.
+- **Go SDK:** it does the common work of a plugin, for the ones you write.
+- **Notifications and calendar:** `notifications`, `notify-email`, `notify-webhook` and `calendar`.
 - **Repositories, registries and events:** `scm`, `registry` and `event-intake` start workflows from what happens in your tools.
 - **Secrets:** `secrets` with `secret-store-vault` for Vault and OpenBao. They never show values.
-- **Docs:** `docs`, with pages from git or folders, search and diagrams. TechDocs sites work as they are.
-- **Notifications and calendar:** `notifications`, `notify-email`, `notify-webhook` and `calendar`.
-- **Audit:** `audit`, with copies to S3, syslog and HTTP.
+- **Sign-in and access:** `auth-oidc`, `auth-basic`, `auth-guest`, `auth-token` for API tokens and service accounts, and `permission-rbac` for roles and policies.
+- **Software catalog:** `catalog`, with sources for git, folders, calendars and the people who sign in. `catalog-defaults` and `catalog-validation` keep entities complete and correct. Backstage's `catalog-info.yaml` files work as they are.
 - **User interface:** `ui-shell`, `picker-static`, and API docs for your services and for kigumi.
-- **A Go SDK** for your own plugins.
+- **Workflows and deployments:** `workflows` with `workflow-dagu`, and `deployments` with `deployment-source-workflows`.
