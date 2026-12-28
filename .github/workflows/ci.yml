@@ -1,9 +1,6 @@
 # Checks every pull request and every change on main, and once a week what is
 # there already: new vulnerabilities turn up in old code. Each job runs a make
 # target you can run yourself.
-#
-# While the repositories are private, a job can only read its own: add the
-# secret KIGUMI_READ_TOKEN, a token that may read both. Public, they need none.
 name: CI
 on:
   pull_request:
@@ -24,9 +21,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache: false}
       - run: make checks
@@ -38,9 +35,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
       - run: make release-check
@@ -63,9 +60,9 @@ jobs:
       KIGUMI_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       # A cache is saved once per key, by the first job done: one for each part.
       - run: echo "${{ matrix.shard }}" > kigumi-plugins/.cache-key
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -84,9 +81,9 @@ jobs:
       matrix: {target: [smoke, smoke-postgres]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache-dependency-path: "kigumi*/**/go.sum"}
       - run: make ${{ matrix.target }}
@@ -103,9 +100,9 @@ jobs:
       matrix: {for: [vuln, secrets, code]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false, fetch-depth: 0}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false, fetch-depth: 0}
       - if: matrix.for == 'vuln'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable, cache: false}
@@ -118,9 +115,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", token: "${{ secrets.KIGUMI_READ_TOKEN || github.token }}", persist-credentials: false}
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Holds kigumi, every plugin and git, so it covers the plugins' images.
       - run: make bundle BUNDLE_REF=kigumi-bundle:ci && make scan-image IMAGE=kigumi-bundle:ci
