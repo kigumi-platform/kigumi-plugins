@@ -15,7 +15,10 @@ make load LOAD_ARGS="-entities 10000 -replicas 2"
 make load LOAD_ARGS="-entities 50000 -people 200 -phases people,change"
 ```
 
-It works in a folder and a container of its own and removes both when it ends, so it can't touch another kigumi on the machine. Close what else is busy: it would be measured too.
+It works in a folder and a container of its own and removes both when it ends, so it can't touch another kigumi on the machine. Close what else is busy: it would be measured too. Before you compare two runs, also check:
+
+- **CPU:** set the machine to performance mode. On a laptop, connect the charger too: on battery, the CPU can run at half its speed.
+- **Disk:** wait a few minutes between long runs. Some disks get slower after minutes of constant writing, and kigumi waits for the disk when it records what people do.
 
 CI runs a small one, with 1,000 entities and two replicas, for every change.
 

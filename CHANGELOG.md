@@ -4,6 +4,29 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 
 **Before you upgrade,** read "Action needed" in every version after yours, in both. Until v0.1.0, any version can change config and contracts.
 
+## v0.1.0-alpha.5 - 2026-12-28
+
+### Action needed
+
+- **Images:** tags start with `v`, as versions do everywhere else: `ghcr.io/kigumi-platform/kigumi-bundle:v0.1.0-alpha.5`. Change the tag where you name one. Older images keep their tags.
+
+### Added
+
+- **deployment-source-argocd:** shows Argo CD's applications on the Deployments tab: what is live, its health and history, and changes that are merged but not deployed yet. See [its guide](deployment-source-argocd/README.md).
+- **Go SDK:** `catalog.Reconcile` runs a plugin's loop over the catalog, and tries again soon after a failure. See [its guide](sdk/docs/catalog.md#keep-in-step-with-the-catalog).
+
+### Changed
+
+- **deployments:** when a deploy tool is away, the tab names the tool instead of the plugin that connects it.
+- **ui-shell:** the Status page shows core and the plugins apart, core with its version.
+
+### Fixed
+
+- **All plugins:** each reports the version it was released with. All of them said `0.1.0`.
+- **workflow-dagu:** a run opens right after it is approved. For a moment the page could say there was no such run.
+- **workflow-dagu, notifications:** the status of Workflows, schedules and notification policies shows within seconds of a start. After a busy start it could take a minute, and a workflow paused in that time wasn't reported.
+- **workflows:** triggers read waiting events again after 5 seconds while the catalog starts, not after 30.
+
 ## v0.1.0-alpha.4 - 2026-12-28
 
 ### Added
