@@ -15,6 +15,23 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changelog:
+    name: Changelog
+    # A pull request's commits, or those just pushed to main.
+    if: github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable, cache: false}
+      - run: make changes-check SINCE="$SINCE"
+        env: {SINCE: "${{ github.event.pull_request.base.sha || github.event.before }}"}
+        working-directory: kigumi-plugins
+
   checks:
     name: Formatting and docs
     runs-on: ubuntu-24.04

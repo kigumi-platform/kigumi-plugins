@@ -127,7 +127,10 @@ jobs:
       - run: ../kigumi/tools/install-check.sh "$VERSION"
         working-directory: kigumi-plugins
       - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", GH_REPO: "${{ github.repository }}"}
-        run: gh release create "$TAG" --verify-tag --generate-notes --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
+        run: |
+          go build -C kigumi -o "$RUNNER_TEMP/changelog" ./tools/changelog
+          (cd kigumi-plugins && "$RUNNER_TEMP/changelog" show "$TAG" "https://github.com/$GITHUB_REPOSITORY/blob/$TAG") > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)

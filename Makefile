@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo dev monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check load
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo dev monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check load changelog changes-check
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -81,7 +81,7 @@ cache-check:
 					echo "$$f reads $$p: run go test with -count=1 in $$m/Makefile"; fail=1;; esac; done; done; done; \
 	exit $$fail
 
-checks: fmt mod race-check cache-check agents docs-check docs-lint images-check
+checks: fmt mod race-check cache-check agents docs-check docs-lint images-check changes-check
 
 test: checks
 	@for p in $(PLUGINS); do $(MAKE) --no-print-directory test/$$p || exit 1; done
@@ -256,6 +256,18 @@ scan-image:
 # install, which refuses what a build here accepts. RUN="make smoke" runs that
 # in it. release VERSION=1.2.3 makes the real commit and tags, and prints what to
 # push. See CONTRIBUTING.md.
+# changelog VERSION=1.2.3 moves the notes in changes/ into CHANGELOG.md, before a
+# release. changes-check reads them; with SINCE=<commit>, every commit after it
+# that changes what is released needs a note.
+CHANGELOG = go build -C $(KIGUMI_DIR) -o $(CURDIR)/bin/changelog ./tools/changelog && bin/changelog
+
+changelog:
+	@$(CHANGELOG) release "$(VERSION)"
+
+changes-check:
+	@$(CHANGELOG) check
+	@$(if $(SINCE),bin/changelog commits $(SINCE)..HEAD)
+
 release:
 	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh "$(VERSION)"
 

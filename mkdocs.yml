@@ -5,6 +5,7 @@ docs_dir: .
 not_in_nav: |
   AGENTS.md
   CLAUDE.md
+  changes/**
   examples/demo/git-docs/**
   examples/demo/handbook/**
   examples/demo/templates/**
@@ -133,5 +134,6 @@ nav:
       - The catalog: sdk/docs/catalog.md
       - Events and background work: sdk/docs/events.md
       - Provide a capability or a page: sdk/docs/providing.md
+  - Changelog: CHANGELOG.md
   - Contributing: CONTRIBUTING.md
   - Security: SECURITY.md

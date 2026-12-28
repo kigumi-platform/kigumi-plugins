@@ -33,7 +33,8 @@ It builds kigumi from `../kigumi`. The [demo's page](examples/demo/README.md) li
 2. Change the code, and add a test that fails without your change.
 3. Update the plugin's README. It describes every option and metric, and the tests check that.
 4. Look at changed pages in a browser, in the light and the dark theme.
-5. Run the checks:
+5. Add a note for the changelog, if people will notice the change. [Notes for the changelog](changes/README.md) shows how.
+6. Run the checks:
 
 ```sh
 make test     # formatting, docs and every plugin's tests
@@ -53,7 +54,7 @@ If a change needs both repositories, open a pull request in each and link them. 
 
 ## Release
 
-For maintainers. Release kigumi first, then run `make release` with the same version here. kigumi's [contributing guide](https://kigumi.sadman.xyz/kigumi) has the steps.
+For maintainers. Both changelogs are written first, with `make changelog`. Release kigumi, then run `make release` with the same version here. kigumi's [contributing guide](https://kigumi.sadman.xyz/kigumi) has the steps.
 
 ## License
 

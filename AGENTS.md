@@ -19,6 +19,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `examples/kubernetes/` | Values for core's Helm chart (`../kigumi/charts/kigumi`), a PostgreSQL and test keys |
 | `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
 | `examples/load/` | The load test: a made-up company, the people who use it, and the goals kigumi has to meet |
+| `changes/` | Notes for the next version of `CHANGELOG.md`. `changes/README.md` says how to write one |
 | `.github/workflows` | CI, and the release a version tag starts. Actions are pinned by commit |
 | `.github/actions/go` | Sets up Go in CI, with a cache of its own for each job. Only `main` saves it |
 | `tools/` | Scripts for CI: `image-cache.sh` keeps what the image build compiled for the next run |
@@ -40,6 +41,7 @@ make image PLUGIN=catalog   # one plugin's container image (docker buildx, else 
 make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
 make scan      # known vulnerabilities, secrets in the history and insecure code, as CI does; make scan-image IMAGE=<image> for an image
 make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
+make changes-check  # the notes in changes/; with SINCE=<commit>, that every commit after it has one
 make release-check  # a release dry run: go install must work on every plugin
 make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
 make load      # kigumi under load, against its goals; LOAD_ARGS="-entities 50000" for the largest size. Run nothing else meanwhile
@@ -65,6 +67,7 @@ make load      # kigumi under load, against its goals; LOAD_ARGS="-entities 5000
 - **Times for people are in their zone.** Go text: `sdk/go/timezone` (kigumi.yml's zone, zone written) or notify.v1 `timestamps` (each reader's zone); pages: `ui-shell/web/time.js`. API fields, events and logs stay UTC (RFC 3339). `TestTimeText` fails on a time formatted another way.
 - **Format:** `gofmt` is enforced by `make test`.
 - **Docs are for humans:** follow `../kigumi/docs/STYLE.md`. A new rule goes in the section where its reader looks for it, not on the end of a paragraph. `make docs-lint` fails on text that got harder to read, and on a page that is not in the menu, `mkdocs.yml`.
+- **Changes people notice have a note** in `changes/`, in the same commit. When nobody would notice, the commit message has the line `Changelog: none`. CI checks each commit.
 - **Say what kigumi supports,** never that it is "compliant" or "certified": auditors certify organisations, not software. A plugin that keeps a data directory has its row in `guides/backup.md`. `make docs-check` holds both.
 
 ## Git
