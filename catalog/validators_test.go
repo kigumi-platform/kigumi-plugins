@@ -221,6 +221,29 @@ func TestValidatorStarting(t *testing.T) {
 	eventually(t, "validation once started", func() bool { return strings.Contains(problemsJSON(t, s), `"message":"not a lifecycle"`) })
 }
 
+// A validator that is ready but gives no answer yet, such as one that has
+// not read its rules, is reported, and asked again soon, not a minute later.
+func TestValidatorNoAnswerYet(t *testing.T) {
+	soon := validateSoon
+	validateSoon = 10 * time.Millisecond
+	t.Cleanup(func() { validateSoon = soon })
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	v := &testValidator{kinds: []string{"component"}, check: lifecycleRule, status: 503}
+	c.setValidator("lifecycles", v)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", validated2)
+	configure(t, s, root, "")
+	eventually(t, "the validator reported", func() bool { return strings.Contains(problemsJSON(t, s), "entity validator lifecycles unavailable") })
+	c.mu.Lock()
+	v.status = 0
+	c.mu.Unlock()
+	eventually(t, "validation once it answers", func() bool {
+		b := problemsJSON(t, s)
+		return strings.Contains(b, `"message":"not a lifecycle"`) && !strings.Contains(b, "unavailable")
+	})
+}
+
 // Validators get what each entity is inside, at any depth, which its JSON
 // does not say: on load from the index; on check through the proposal
 // first, which may move an entity, then the catalog.

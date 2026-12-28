@@ -26,8 +26,9 @@ const (
 	maxValidateAnswer   = 16 << 20
 )
 
-// validateSoon is when to validate again after a validator was still
-// starting; a variable for tests.
+// validateSoon is when to validate again after a validator was still starting
+// or gave no answer, twice as long each time it goes on, up to
+// validateEvery; a variable for tests.
 var validateSoon = 5 * time.Second
 
 // validated is what the validators last said of the catalog's entities.
@@ -84,6 +85,7 @@ func (s *server) problems(x *index) []Problem {
 func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 	t := time.NewTimer(validateEvery)
 	defer t.Stop()
+	soon := validateSoon
 	for {
 		select {
 		case <-ctx.Done():
@@ -93,31 +95,35 @@ func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 		}
 		next := validateEvery
 		if x := s.index(); x != nil {
-			probs, starting := s.validateIndex(ctx, x)
+			probs, again := s.validateIndex(ctx, x)
 			if ctx.Err() == nil {
 				s.validated.Store(&validated{probs})
 				s.countIndex(s.index())
 			}
-			if starting {
-				next = validateSoon
+			if again {
+				next = soon
+				soon = min(2*soon, validateEvery)
+			} else {
+				soon = validateSoon
 			}
 		}
 		t.Reset(next)
 	}
 }
 
-// validateIndex asks every validator about the entities of its kinds. One
-// still starting is left for a moment later (starting), not reported.
-func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, starting bool) {
+// validateIndex asks every validator about the entities of its kinds. again
+// is whether to ask soon again: one is still starting, which is not
+// reported, or gave no answer, which is.
+func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, again bool) {
 	vs, err := s.listValidators(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "cannot list entity validators", "err", err)
-		return []Problem{loadError("", 0, "cannot list entity validators: "+err.Error(), "")}, false
+		return []Problem{loadError("", 0, "cannot list entity validators: "+err.Error(), "")}, true
 	}
 	for _, v := range vs {
 		name := v.Name
 		if v.Status == "starting" {
-			starting = true
+			again = true
 			continue
 		}
 		got, err := s.runValidator(ctx, name, "load", "", x.entities, func(e *Entity) []string { return e.ancestors })
@@ -129,6 +135,7 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 			s.validatorRuns.WithLabelValues(name, result).Inc()
 		}
 		if err != nil {
+			again = true
 			slog.WarnContext(ctx, "entity validator unavailable", "validator", name, "err", err)
 			out = append(out, loadError("", 0, "entity validator "+name+" unavailable: "+err.Error(), ""))
 			continue
@@ -139,7 +146,7 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 			}
 		}
 	}
-	return out, starting
+	return out, again
 }
 
 // runValidator sends name the entities of the kinds it validates, in
