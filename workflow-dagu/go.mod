@@ -3,8 +3,8 @@ module kigumi.sadman.xyz/kigumi-plugins/workflow-dagu
 go 1.27
 
 require (
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.1
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.1
 )
 
 require (
@@ -57,7 +57,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
-
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
