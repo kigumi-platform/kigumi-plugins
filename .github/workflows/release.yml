@@ -124,3 +124,9 @@ jobs:
         working-directory: kigumi-plugins
       - env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", GH_REPO: "${{ github.repository }}"}
         run: gh release create "$TAG" --verify-tag --generate-notes --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
+      # Last, so that the release is complete when a new package is still private.
+      - if: ${{ !github.event.repository.private }}
+        env: {VERSION: "${{ needs.version.outputs.version }}", REGISTRY: "${{ needs.version.outputs.registry }}"}
+        run: |
+          plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)
+          kigumi/tools/public-check.sh "$VERSION" "$REGISTRY/kigumi-bundle" "$REGISTRY/charts/kigumi" $(printf "$REGISTRY/kigumi-%s " $plugins)
