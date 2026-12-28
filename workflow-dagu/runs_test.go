@@ -45,6 +45,8 @@ type fakeDagu struct {
 	slow bool
 	// refuse is the status an action's path suffix is answered with.
 	refuse map[string]int
+	// unlisted is how many more times the list leaves its runs out.
+	unlisted int
 	// failList is a status the list is answered with when set.
 	failList int
 }
@@ -185,6 +187,11 @@ func (d *fakeDagu) list(w http.ResponseWriter, r *http.Request, exact string) {
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	if d.unlisted > 0 {
+		d.unlisted--
+		w.Write([]byte(`{"dagRuns": []}`))
+		return
+	}
 	var out []map[string]any
 	for _, run := range d.runs {
 		// Dagu's name filter matches part of a name, so the plugin compares the answer.
@@ -1634,5 +1641,15 @@ func TestRunBetweenAttempts(t *testing.T) {
 	rw.d.missing["deploy-receipts/r1"] = 1000
 	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 404 {
 		t.Errorf("without details: %d %s", code, body)
+	}
+
+	// The list can leave the run out in that moment too.
+	rw.d.missing, rw.d.unlisted = nil, 2
+	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 200 {
+		t.Errorf("left out of the list for a moment: %d %s", code, body)
+	}
+	rw.d.unlisted = 1000
+	if code, body := rw.get(runsPath + "/deploy-receipts~r1?" + rcpt); code != 404 {
+		t.Errorf("not in the list: %d %s", code, body)
 	}
 }

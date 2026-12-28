@@ -721,7 +721,9 @@ func (s *server) daguHasRun(ctx context.Context, c *config, q url.Values, dag, i
 
 // ownRun checks that the run the request names is one of the scope's
 // entity's, which it must be found among by the entity's labels or, for a Workflow, its DAG: otherwise
-// the run is not found, whoever asks. On failure it has answered.
+// the run is not found, whoever asks. Dagu's list leaves a run out for a
+// moment as it goes on after an approval, as daguRun tells, so it is asked
+// again before that. On failure it has answered.
 func (s *server) ownRun(w http.ResponseWriter, r *http.Request, sc *runScope, dag, id string) (*dagRun, bool) {
 	q, has, err := s.runQuery(r.Context(), sc)
 	if err != nil {
@@ -730,7 +732,19 @@ func (s *server) ownRun(w http.ResponseWriter, r *http.Request, sc *runScope, da
 	}
 	var run *dagRun
 	if has {
-		if run, has, err = s.daguHasRun(r.Context(), sc.cfg, q, dag, id); err != nil {
+		mine := q.Get("name") == "" || q.Get("name") == dag // else it can't be there
+		for try := 1; ; try++ {
+			run, has, err = s.daguHasRun(r.Context(), sc.cfg, q, dag, id)
+			if err != nil || has || !mine || try == daguRunTries {
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				return nil, false
+			case <-time.After(daguRunWait):
+			}
+		}
+		if err != nil {
 			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", dag, "err", err)
 			writeError(w, http.StatusServiceUnavailable, "dagu_error", err.Error())
 			return nil, false
