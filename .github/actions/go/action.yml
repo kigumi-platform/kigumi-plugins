@@ -1,0 +1,35 @@
+name: Go
+description: Installs Go, with what earlier runs on main downloaded and built.
+inputs:
+  cache: {description: "The cache's name: one for each job that builds other things", required: true}
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with: {go-version: stable, cache: false}
+    # A new cache each week, and when a library changes. It starts from the
+    # last one. Only main saves: no other run could use a pull request's or a
+    # release's, and they push main's out.
+    - id: key
+      shell: bash
+      env: {PREFIX: "go-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-"}
+      run: |
+        echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}-${{ hashFiles('**/go.sum') }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}-${{ hashFiles('**/go.sum') }}
+        restore-keys: ${{ steps.key.outputs.prefix }}

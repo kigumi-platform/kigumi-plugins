@@ -38,10 +38,12 @@ jobs:
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum"}
+      - uses: ./kigumi-plugins/.github/actions/go
+        with: {cache: release}
       # On main, plugins build with the folders next to them. A release does not.
+      # In the same folder each time, so Go finds what it built before.
       - run: make release-check RUN="make smoke test/sdk"
+        env: {RELEASE_WORK: /tmp/release}
         working-directory: kigumi-plugins
 
   test:
@@ -64,10 +66,8 @@ jobs:
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
-      # A cache is saved once per key, by the first job done: one for each part.
-      - run: echo "${{ matrix.shard }}" > kigumi-plugins/.cache-key
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi-plugins/**/go.sum\nkigumi-plugins/.cache-key"}
+      - uses: ./kigumi-plugins/.github/actions/go
+        with: {cache: "test-${{ matrix.shard }}"}
       # Tests skip without these, so a runner that lacks one must fail.
       - run: which git jq node pkill setsid
       - run: make test-shard SHARD=${{ matrix.shard }}
@@ -85,8 +85,8 @@ jobs:
         with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: {go-version: stable, cache-dependency-path: "kigumi*/**/go.sum"}
+      - uses: ./kigumi-plugins/.github/actions/go
+        with: {cache: demo}
       - run: make ${{ matrix.target }}
         working-directory: kigumi-plugins
       - if: failure()
@@ -120,6 +120,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: key
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: image-cache.tar
+          key: image-${{ hashFiles('kigumi-plugins/Dockerfile') }}-${{ steps.key.outputs.week }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: image-${{ hashFiles('kigumi-plugins/Dockerfile') }}-
+      - if: steps.cache.outputs.cache-matched-key != ''
+        run: kigumi-plugins/tools/image-cache.sh load image-cache.tar
       # Holds kigumi, every plugin and git, so it covers the plugins' images.
       - run: make bundle BUNDLE_REF=kigumi-bundle:ci && make scan-image IMAGE=kigumi-bundle:ci
         working-directory: kigumi-plugins
+      # Only main saves, as in .github/actions/go.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: kigumi-plugins/tools/image-cache.sh save image-cache.tar
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: image-cache.tar
+          key: ${{ steps.cache.outputs.cache-primary-key }}

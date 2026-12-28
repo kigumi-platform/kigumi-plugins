@@ -5,7 +5,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/go]
     schedule: {interval: weekly}
     groups: {actions: {patterns: ["*"]}}
   - package-ecosystem: docker

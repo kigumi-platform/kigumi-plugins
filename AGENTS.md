@@ -19,6 +19,8 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `examples/kubernetes/` | Values for core's Helm chart (`../kigumi/charts/kigumi`), a PostgreSQL and test keys |
 | `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
 | `.github/workflows` | CI, and the release a version tag starts. Actions are pinned by commit |
+| `.github/actions/go` | Sets up Go in CI, with a cache of its own for each job. Only `main` saves it |
+| `tools/` | Scripts for CI: `image-cache.sh` keeps what the image build compiled for the next run |
 | `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
 
 A plugin that connects a capability to one tool is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`; plugins that are a feature of their own keep a plain name, such as `catalog` or `workflows`.
