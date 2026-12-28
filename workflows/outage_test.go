@@ -66,11 +66,12 @@ func TestOutages(t *testing.T) {
 			f(ctx)
 		}
 	}
+	catchUp := func(ctx context.Context) { tw.ev.catchUp(ctx) }
 	n := 0
 	coretest.Outages(t, contracts, tw.s, faults, map[string]plugintest.Outage{
-		"scm.v1":      {Request: activity, Before: within(tw.ev.catchUp)},
-		"registry.v1": {Request: activity, Before: within(tw.ev.catchUp)},
-		"cdevents.v1": {Request: activity, Before: within(tw.ev.catchUp)},
+		"scm.v1":      {Request: activity, Before: within(catchUp)},
+		"registry.v1": {Request: activity, Before: within(catchUp)},
+		"cdevents.v1": {Request: activity, Before: within(catchUp)},
 		"notify.v1": {Request: activity, Before: within(func(ctx context.Context) {
 			tw.s.notifyApproval(ctx, approval{ID: "a", Workflow: "workflow:default/build", Trigger: "verify", Owners: []string{"group:default/dev"}}, "Build")
 		})},

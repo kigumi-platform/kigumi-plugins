@@ -191,7 +191,8 @@ func (e *evaluator) must(ctx context.Context, what string, do func() error) {
 	}
 }
 
-// run reads the scm log whenever woken and every pollEvery, until ctx ends,
+// run reads the logs whenever woken and every pollEvery, sooner while the
+// catalog or a log can't be read, until ctx ends,
 // and then waits for what it started, so the state is kept last.
 func (e *evaluator) run(ctx context.Context) {
 	var wg sync.WaitGroup
@@ -249,17 +250,7 @@ func (e *evaluator) run(ctx context.Context) {
 			}
 		}
 	})
-	t := time.NewTicker(pollEvery)
-	defer t.Stop()
-	for {
-		e.catchUp(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-e.poke:
-		case <-t.C:
-		}
-	}
+	catalog.Reconcile(ctx, e.poke, pollEvery, func(ctx context.Context) (time.Duration, bool) { return 0, e.catchUp(ctx) })
 }
 
 func poke(c chan struct{}) {
@@ -282,11 +273,14 @@ type scmEvent struct {
 
 func (e *evaluator) feeds() []*feed { return []*feed{e.scm, e.registry, e.deliveries} }
 
-// catchUp reads every feed.
-func (e *evaluator) catchUp(ctx context.Context) {
+// catchUp reads every feed, and reports whether each could be read to its
+// end: false while the catalog or a log can't be read.
+func (e *evaluator) catchUp(ctx context.Context) bool {
+	ok := true
 	for _, f := range e.feeds() {
-		e.catchUpFeed(ctx, f)
+		ok = e.catchUpFeed(ctx, f) && ok
 	}
+	return ok
 }
 
 // catchUpFeed evaluates a feed's events after its cursor, page by page,
@@ -295,7 +289,7 @@ func (e *evaluator) catchUp(ctx context.Context) {
 // is first read, which may be later: a change that came while the catalog
 // was still being read is not one of them. A page can be empty and not the
 // last, when the log looked at many events that aren't the plugin's.
-func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
+func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) bool {
 	e.mu.Lock()
 	since := f.since
 	e.mu.Unlock()
@@ -306,14 +300,14 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 		wfs, complete := e.workflows.Load(ctx)
 		if !complete {
 			e.s.health.Set(f.cond, false, "CatalogIncomplete", "Waiting for the catalog to read every source")
-			return // the events wait in the log
+			return false // the events wait in the log
 		}
 		items, next, code, err := e.readEvents(ctx, f, cur)
 		switch {
 		case code == http.StatusNotFound:
 			// Its plugin isn't installed: nothing to read.
 			e.s.health.Set(f.cond, true, "NotInstalled", "")
-			return
+			return true
 		case code == http.StatusGone:
 			// Older than the log keeps: those changes cannot be read again.
 			slog.WarnContext(ctx, f.what+" were missed: "+f.name+".v1 no longer keeps them; start the runs by hand")
@@ -321,7 +315,7 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			e.s.health.Set(f.cond, false, "EventsMissed", upperFirst(f.what)+" were missed while the plugin was away")
 			e.setSince(f, e.s.now())
 			e.setCursor(f, "")
-			return // the next read begins now: what the log keeps from before starts nothing
+			return true // the next read begins now: what the log keeps from before starts nothing
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read "+f.what, "err", err)
 			msg := "Couldn't read " + f.what + ". Trying again"
@@ -329,12 +323,12 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 				msg = "Couldn't read " + f.what + ": " + err.Error() + ". Trying again"
 			}
 			e.s.health.Set(f.cond, false, "EventsUnavailable", msg)
-			return
+			return false
 		}
 		e.s.health.Set(f.cond, true, "Reading", "")
 		for _, ev := range items {
 			if ctx.Err() != nil {
-				return // stopping: the page is read again at the next start
+				return true // stopping: the page is read again at the next start
 			}
 			if ev.Time.Before(since) {
 				continue // from before triggers were on
@@ -342,13 +336,14 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 			e.evaluate(ctx, ev, wfs)
 		}
 		if ctx.Err() != nil {
-			return
+			return true
 		}
 		e.setCursor(f, next)
 		if next == "" || next == cur {
-			return
+			return true
 		}
 	}
+	return true
 }
 
 func upperFirst(s string) string {

@@ -56,6 +56,27 @@ What to keep in mind:
 - **To keep the trace,** use `c.Context(ctx)`, or `controller.EnqueueTraced(c.TraceParent, key)`. A loop that wakes once for many changes can use the latest one's.
 - **`Invalidate`** makes the cache read again, and keeps what it has until that works.
 
+### Keep in step with the catalog
+
+`Reconcile` runs your loop: at once, at each kick, and at least as often as you ask:
+
+```go
+kick := make(chan struct{}, 1)
+w.On([]string{"Policy"}, func(catalog.Change) {
+	select {
+	case kick <- struct{}{}:
+	default: // one is waiting already
+	}
+})
+catalog.Reconcile(ctx, kick, time.Minute, func(ctx context.Context) (time.Duration, bool) {
+	list, complete := policies.Load(ctx)
+	apply(list)
+	return 0, complete // 0: nothing is due before the minute is over
+})
+```
+
+Return `false` when you couldn't finish, such as while the catalog starts. The next try then comes after 5 seconds, and the wait doubles up to your interval. A kick starts the waits over.
+
 ### Report status on entities
 
 Show on an entity's page what your plugin did with it, as a Kubernetes controller writes an object's status:

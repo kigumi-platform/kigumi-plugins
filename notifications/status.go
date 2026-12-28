@@ -22,34 +22,22 @@ import (
 
 const (
 	statusEvery      = time.Minute
-	statusRetry      = 5 * time.Second // after a failure, doubling up to statusEvery
 	maxStatusMessage = 500
 )
 
 // reconcileStatus reports at each kick and every statusEvery until ctx
 // ends; after a failure, such as while the catalog starts, sooner.
 func (s *server) reconcileStatus(ctx context.Context, kick <-chan struct{}) {
-	retry := statusRetry
-	for {
-		wait := statusEvery
+	catalog.Reconcile(ctx, kick, statusEvery, func(ctx context.Context) (next time.Duration, ok bool) {
 		if at, ok := s.nextScheduleChange(ctx); ok {
-			wait = min(wait, at.Sub(s.clock()))
+			next = max(at.Sub(s.clock()), time.Millisecond) // 0 would be none
 		}
-		if err := s.reportStatus(ctx); err != nil && ctx.Err() == nil {
-			if !errors.Is(err, errIncomplete) {
-				slog.Warn("cannot report the status of notification policies; trying again", "err", err, "in", retry)
-			}
-			wait, retry = min(wait, retry), min(retry*2, statusEvery)
-		} else {
-			retry = statusRetry
+		err := s.reportStatus(ctx)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, errIncomplete) {
+			slog.Warn("cannot report the status of notification policies; trying again", "err", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-kick:
-		case <-time.After(wait):
-		}
-	}
+		return next, err == nil || ctx.Err() != nil
+	})
 }
 
 // errIncomplete is a report made while the catalog has not read every

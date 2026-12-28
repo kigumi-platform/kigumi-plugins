@@ -27,7 +27,7 @@ import (
 
 const (
 	statusEvery = time.Minute
-	statusRetry = 5 * time.Second // after a failure, doubling up to statusEvery
+	statusRetry = catalog.DefaultRetry // how long Dagu isn't asked again after it failed
 )
 
 // workflowRef is e's full ref.
@@ -37,30 +37,17 @@ func workflowRef(e *entity) string { return "workflow:" + namespace(e) + "/" + e
 // kick and every statusEvery until ctx ends; sooner while the catalog has
 // not answered in full, as when it starts.
 func (s *server) reconcileStatus(ctx context.Context, kick <-chan struct{}) {
-	retry := statusRetry
-	for {
-		wait := statusEvery
+	catalog.Reconcile(ctx, kick, statusEvery, func(ctx context.Context) (time.Duration, bool) {
 		// A span of its own when the plugin traces: in the trace of what
 		// kicked it, else a trace of its own.
 		tp := ""
 		if p := s.statusTrace.Swap(nil); p != nil {
 			tp = *p
 		}
-		sctx, end := logs.Internal(logs.WithTraceParent(ctx, tp), "reconcile workflow status", nil)
-		ok := s.reportWorkflows(sctx)
-		end(nil)
-		if !ok {
-			wait, retry = retry, min(retry*2, statusEvery)
-		} else {
-			retry = statusRetry
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-kick:
-		case <-time.After(wait):
-		}
-	}
+		ctx, end := logs.Internal(logs.WithTraceParent(ctx, tp), "reconcile workflow status", nil)
+		defer end(nil)
+		return 0, s.reportWorkflows(ctx)
+	})
 }
 
 // reportWorkflows asks Dagu for the DAG of each Workflow the catalog has
