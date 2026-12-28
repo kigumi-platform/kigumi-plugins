@@ -4194,6 +4194,9 @@ func monitoringReads(text string) []string {
 		return []string{"monitoring: finding core: " + err.Error()}
 	}
 	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "..", "monitoring", "reads.json"))
+	if os.IsNotExist(err) { // a release takes spec alone, from Go's module cache
+		b, err = os.ReadFile("../../../../kigumi/monitoring/reads.json")
+	}
 	if err != nil {
 		return []string{"monitoring: " + err.Error()}
 	}

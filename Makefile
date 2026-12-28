@@ -239,10 +239,11 @@ scan-image:
 	$(KIGUMI_DIR)/tools/scan.sh image $(IMAGE)
 
 # release-check makes a release in a temporary folder and installs it with go
-# install, which refuses what a build here accepts. release VERSION=1.2.3 makes
-# the real commit and tags, and prints what to push. See CONTRIBUTING.md.
+# install, which refuses what a build here accepts. RUN="make smoke" runs that
+# in it. release VERSION=1.2.3 makes the real commit and tags, and prints what to
+# push. See CONTRIBUTING.md.
 release:
 	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh "$(VERSION)"
 
 release-check:
-	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh --check
+	@KIGUMI_DIR=$(KIGUMI_DIR) $(KIGUMI_DIR)/tools/release.sh --check $(RUN)

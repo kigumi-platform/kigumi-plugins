@@ -53,9 +53,11 @@ for port in "$collector_port" "$prometheus_port" "$grafana_port"; do
 done
 
 # Core's monitoring folder, from the kigumi module the plugins build with:
-# ../kigumi, or whatever GOWORK or a replace points at.
+# ../kigumi, or whatever GOWORK or a replace points at. A release takes spec
+# alone, from Go's module cache, so there it is ../kigumi.
 spec=$(cd ../../sdk/go && go list -m -f '{{.Dir}}' kigumi.sadman.xyz/kigumi/spec)
 core=$(dirname "$spec")/monitoring
+[ -d "$core" ] || core=../../../kigumi/monitoring
 if [ ! -f "$core/prometheus/kigumi-rules.yml" ] || [ ! -f "$core/grafana/kigumi.json" ]; then
 	echo "no rules or dashboard in $core: update kigumi" >&2
 	exit 1

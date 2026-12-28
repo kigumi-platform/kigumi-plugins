@@ -24,6 +24,9 @@ func TestMonitoringReadsPlugins(t *testing.T) {
 		t.Fatalf("finding core: %v", err)
 	}
 	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "..", "monitoring", "reads.json"))
+	if os.IsNotExist(err) { // a release takes spec alone, from Go's module cache
+		b, err = os.ReadFile("../../../kigumi/monitoring/reads.json")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
