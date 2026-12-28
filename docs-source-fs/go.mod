@@ -2,11 +2,9 @@ module kigumi.sadman.xyz/kigumi-plugins/docs-source-fs
 
 go 1.27
 
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
 require (
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.2
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.2
 )
 
 require (
@@ -41,5 +39,3 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
