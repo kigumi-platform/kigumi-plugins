@@ -67,7 +67,7 @@ if [ ! -x data/bin/dagu ] || [ "$(cat data/bin/dagu.version 2>/dev/null)" != "$d
 	esac
 	echo "downloading Dagu $dagu_version"
 	tmp=$(mktemp -d)
-	curl -fsSL -o "$tmp/dagu.tar.gz" \
+	curl -fsSL --retry 5 -o "$tmp/dagu.tar.gz" \
 		"https://github.com/dagucloud/dagu/releases/download/v$dagu_version/dagu_${dagu_version}_$dagu_platform.tar.gz"
 	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/dagu.tar.gz"); else got=$(shasum -a 256 "$tmp/dagu.tar.gz"); fi
 	[ "${got%% *}" = "$dagu_sum" ] || { echo "the Dagu download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }
@@ -89,7 +89,7 @@ if [ ! -x data/bin/bao ] || [ "$(cat data/bin/bao.version 2>/dev/null)" != "$ope
 	esac
 	echo "downloading OpenBao $openbao_version"
 	tmp=$(mktemp -d)
-	curl -fsSL -o "$tmp/openbao.tar.gz" \
+	curl -fsSL --retry 5 -o "$tmp/openbao.tar.gz" \
 		"https://github.com/openbao/openbao/releases/download/v$openbao_version/openbao_${openbao_version}_$openbao_platform.tar.gz"
 	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/openbao.tar.gz"); else got=$(shasum -a 256 "$tmp/openbao.tar.gz"); fi
 	[ "${got%% *}" = "$openbao_sum" ] || { echo "the OpenBao download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }
@@ -112,7 +112,7 @@ if [ ! -x data/bin/gomplate ] || [ "$(cat data/bin/gomplate.version 2>/dev/null)
 	esac
 	echo "downloading gomplate $gomplate_version"
 	tmp=$(mktemp -d)
-	curl -fsSL -o "$tmp/gomplate" \
+	curl -fsSL --retry 5 -o "$tmp/gomplate" \
 		"https://github.com/hairyhenderson/gomplate/releases/download/v$gomplate_version/gomplate_$gomplate_platform"
 	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/gomplate"); else got=$(shasum -a 256 "$tmp/gomplate"); fi
 	[ "${got%% *}" = "$gomplate_sum" ] || { echo "the gomplate download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }

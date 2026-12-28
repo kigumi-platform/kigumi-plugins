@@ -136,6 +136,24 @@ func (s *server) startDatabase(ctx context.Context) error {
 		}
 		return err
 	}
+	// A registry can fail for a moment: that is no result of a load test.
+	for _, wait := range []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 0} {
+		if run("image", "inspect", postgresImage) == nil {
+			break
+		}
+		err := run("pull", "-q", postgresImage)
+		if err == nil {
+			break
+		}
+		if wait == 0 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 	if err := run(args...); err != nil {
 		return err
 	}

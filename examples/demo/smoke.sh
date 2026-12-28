@@ -25,9 +25,16 @@ if [ "${1:-}" = postgres ]; then
 	done
 	[ "$pg" != none ] || { echo "smoke-postgres needs podman or docker" >&2; exit 1; }
 	"$pg" rm -f "$pgname" >/dev/null 2>&1 || true
+	image=docker.io/library/postgres:17-alpine
+	# A registry that fails for a moment is no failure of the demo.
+	for wait in 5 15 30 60 0; do
+		if "$pg" image inspect "$image" >/dev/null 2>&1 || "$pg" pull -q "$image" >/dev/null; then break; fi
+		[ "$wait" != 0 ] || { echo "could not download $image" >&2; exit 1; }
+		sleep "$wait"
+	done
 	# In memory, and gone with the container.
 	"$pg" run -d --rm --name "$pgname" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
-		-e POSTGRES_PASSWORD=demo docker.io/library/postgres:17-alpine >/dev/null
+		-e POSTGRES_PASSWORD=demo "$image" >/dev/null
 	trap '"$pg" rm -f "$pgname" >/dev/null 2>&1' EXIT
 	tries=0
 	# Over TCP: while it is set up, it answers on its socket only.
