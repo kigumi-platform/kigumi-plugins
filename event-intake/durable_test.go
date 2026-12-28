@@ -166,6 +166,7 @@ func replicas(t *testing.T) []*rig {
 	t.Helper()
 	url := storetest.Schema(t)
 	gs := []*rig{newRig(t), newRig(t)}
+	gs[1].now = gs[0].now // each took its own, which can be a second apart
 	for _, g := range gs {
 		g.url = url
 		g.start(`{}`)
