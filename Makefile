@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check load
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -226,6 +226,15 @@ helm-smoke:
 failover:
 	cd examples/ha/failover && go build -o bin/failover .
 	cd examples/ha && KIGUMI_BUNDLE_IMAGE=localhost/kigumi-bundle:local failover/bin/failover $(FAILOVER_ARGS)
+
+# load measures kigumi with a made-up company and many people using it, and
+# fails when it misses a goal: LOAD_ARGS="-entities 10000" for a larger one.
+# It needs podman or docker, for a PostgreSQL of its own, and takes about 5
+# minutes. See examples/load/README.md.
+load: build
+	$(MAKE) -C $(KIGUMI_DIR) build
+	cd examples/load && go vet . && go test . && go build -o bin/load .
+	cd examples/load && bin/load -kigumi $(abspath $(KIGUMI_DIR))/bin/kigumi $(LOAD_ARGS)
 
 # scan looks for security problems: known vulnerabilities, secrets in the
 # history and insecure code. scan-image checks an image built here. They need

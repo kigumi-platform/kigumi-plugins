@@ -92,6 +92,22 @@ jobs:
       - if: failure()
         run: tail -n 200 kigumi-plugins/examples/demo/data/smoke.log
 
+  # Small, so it finds what became many times slower. For real numbers, run
+  # make load at the sizes in examples/load/README.md on a machine of your own.
+  load:
+    name: Load test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi, repository: "${{ github.repository_owner }}/kigumi", ref: "${{ inputs.kigumi-ref }}", persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: kigumi-plugins, repository: "${{ github.repository }}", ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: ./kigumi-plugins/.github/actions/go
+        with: {cache: demo}
+      - run: make load LOAD_ARGS="-replicas 2 -people 50 -for 10s -live 200 -rounds 4"
+        working-directory: kigumi-plugins
+
   scan:
     name: Scan (${{ matrix.for }})
     runs-on: ubuntu-24.04

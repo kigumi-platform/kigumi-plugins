@@ -17,6 +17,7 @@ nav:
       - Compose: examples/compose/README.md
       - High availability: examples/ha/README.md
       - Kubernetes: examples/kubernetes/README.md
+      - Load test: examples/load/README.md
   - Guides:
       - How plugins connect: guides/contracts.md
       - Secrets: guides/secrets.md

@@ -18,6 +18,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
 | `examples/kubernetes/` | Values for core's Helm chart (`../kigumi/charts/kigumi`), a PostgreSQL and test keys |
 | `examples/ha/` | Two replicas of everything behind a load balancer, with PostgreSQL, and `failover/`, the test that breaks it |
+| `examples/load/` | The load test: a made-up company, the people who use it, and the goals kigumi has to meet |
 | `.github/workflows` | CI, and the release a version tag starts. Actions are pinned by commit |
 | `.github/actions/go` | Sets up Go in CI, with a cache of its own for each job. Only `main` saves it |
 | `tools/` | Scripts for CI: `image-cache.sh` keeps what the image build compiled for the next run |
@@ -40,6 +41,7 @@ make scan      # known vulnerabilities, secrets in the history and insecure code
 make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
 make release-check  # a release dry run: go install must work on every plugin
 make failover  # examples/ha with parts killed while it is used; must print "failover: ok" (after make bundle)
+make load      # kigumi under load, against its goals; LOAD_ARGS="-entities 50000" for the largest size. Run nothing else meanwhile
 ```
 
 - Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.
