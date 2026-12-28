@@ -1040,10 +1040,10 @@ func pluginMetrics() {
 		}
 	}
 	for line := range strings.Lines(b) {
-		if slices.ContainsFunc(append([]string{chaosVictim, "permission-rbac"}, outageVictims...), func(p string) bool {
+		if slices.ContainsFunc(slices.Concat([]string{chaosVictim, "permission-rbac"}, outageVictims, secretVictims), func(p string) bool {
 			return strings.HasPrefix(line, `kigumi_plugin_scrape_errors_total{plugin="`+p+`"}`)
 		}) {
-			continue // a scrape while selfHealing or outages hung it timed out, as it should
+			continue // a scrape while a test hung or killed it failed, as it should
 		}
 		if (strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{")) && !strings.HasSuffix(line, "} 0\n") {
 			failed("core counted: " + strings.TrimSpace(line))

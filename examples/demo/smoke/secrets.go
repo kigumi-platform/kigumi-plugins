@@ -23,6 +23,9 @@ const (
 
 type storeSecret struct{ Key, State, Warning string }
 
+// secretVictims are the plugins the secrets test kills.
+var secretVictims = []string{"secret-store-vault", "secrets"}
+
 // secrets checks that each team sees which secrets it has, by name, and that
 // losing OpenBao, or either plugin, is told as such and gets well again by
 // itself, never as a secret gone missing.
@@ -136,7 +139,7 @@ func secrets(alice, bob *user) {
 	signal("bao", syscall.SIGCONT)
 	well("OpenBao hung")
 
-	for _, plugin := range []string{"secret-store-vault", "secrets"} {
+	for _, plugin := range secretVictims {
 		if signal(plugin, syscall.SIGKILL) {
 			well(plugin + " crashed")
 		}
