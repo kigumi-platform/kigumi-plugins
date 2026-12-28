@@ -90,13 +90,12 @@ const (
 // scm plugin's changes, the registry plugin's image pushes and the
 // delivery events tools send, whose plugins need not be installed.
 type feed struct {
-	name     string // its capability's, without the version
-	path     string // its listEvents
-	cond     string // the plugin's condition about it
-	what     string // what its events are, for people
-	types    []string
-	optional bool
-	cursor   string // under evaluator.mu
+	name   string // its capability's, without the version
+	path   string // its listEvents
+	cond   string // the plugin's condition about it
+	what   string // what its events are, for people
+	types  []string
+	cursor string // under evaluator.mu
 	// since is when triggers came on for the feed: the plugin's first
 	// start, or when the log lost what it had not read. Its events from
 	// before start nothing, also when the first read is cut short and goes
@@ -106,8 +105,8 @@ type feed struct {
 
 func newFeeds() (scm, registry, deliveries *feed) {
 	return &feed{name: "scm", path: scmEventsPath, cond: condTriggers, what: "repository changes", types: scmEvents},
-		&feed{name: "registry", path: registryEventsPath, cond: condImages, what: "image pushes", types: registryEvents, optional: true},
-		&feed{name: "cdevents", path: deliveryEventsPath, cond: condDeliveries, what: "delivery events", types: deliveryEvents, optional: true}
+		&feed{name: "registry", path: registryEventsPath, cond: condImages, what: "image pushes", types: registryEvents},
+		&feed{name: "cdevents", path: deliveryEventsPath, cond: condDeliveries, what: "delivery events", types: deliveryEvents}
 }
 
 // evaluator starts the runs of Workflows' repository triggers.
@@ -311,7 +310,7 @@ func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 		}
 		items, next, code, err := e.readEvents(ctx, f, cur)
 		switch {
-		case code == http.StatusNotFound && f.optional:
+		case code == http.StatusNotFound:
 			// Its plugin isn't installed: nothing to read.
 			e.s.health.Set(f.cond, true, "NotInstalled", "")
 			return
@@ -380,7 +379,7 @@ func (e *evaluator) readEvents(ctx context.Context, f *feed, cursor string) ([]s
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
-		// A feed can do without its plugin (f.optional): 404 is then none.
+		// A feed can do without its plugin: 404 is then none.
 		var ans *core.Answer
 		if ans, err = e.s.coreAnswer(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil); err == nil {
 			code, body = ans.Status, ans.Body

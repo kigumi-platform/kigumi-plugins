@@ -236,7 +236,7 @@ The plugin's conditions on the Status page:
 | `ImageEvents` | The registry plugin's events |
 | `DeliveryEvents` | The events tools send |
 
-`ImageEvents` and `DeliveryEvents` have the reason `NotInstalled` without their plugin. For one trigger, open the Workflow's **Triggers** tab, or see [why a change started nothing](docs/triggers.md#why-a-change-started-nothing).
+Each has the reason `NotInstalled` without its plugin. For one trigger, open the Workflow's **Triggers** tab, or see [why a change started nothing](docs/triggers.md#why-a-change-started-nothing).
 
 ## Notifications
 

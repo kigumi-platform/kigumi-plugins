@@ -393,7 +393,9 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write([]byte(`{}`))
 	default:
-		tw.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		if !strings.Contains(r.URL.Path, "-gone.v1/") { // a plugin that is not installed
+			tw.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
 		http.NotFound(w, r)
 	}
 }
@@ -998,6 +1000,19 @@ func TestTriggerWorkflowRun(t *testing.T) {
 	}
 	if got := tw.reasons(); !slices.Equal(got, []string{"up-1 Started", "up-2 RunStatus"}) {
 		t.Errorf("decisions %v", got)
+	}
+}
+
+// No feed's plugin has to be installed: without it there is nothing to
+// read, which is no problem to report.
+func TestFeedsNotInstalled(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "ci", "serviceAccount": "ci", "repository": {"ref": "acme", "push": {}}}`)
+	for _, f := range tw.ev.feeds() {
+		f.path = "/_kigumi/cap/" + f.name + "-gone.v1/events"
+		tw.ev.catchUpFeed(context.Background(), f)
+		if c, _ := tw.s.health.Get(f.cond); c.Status != "True" || c.Reason != "NotInstalled" {
+			t.Errorf("no %s plugin: %+v", f.name, c)
+		}
 	}
 }
 
