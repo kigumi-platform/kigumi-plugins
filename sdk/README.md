@@ -23,6 +23,7 @@ The plugins in this repository take it from the folder next to them instead, wit
 | Package | What it does |
 |---|---|
 | [`listener`](docs/running.md#listener) | Serves on the address you are given, and answers container health checks. |
+| [`buildinfo`](docs/running.md#buildinfo) | Tells which version of the plugin runs. |
 | [`memlimit`](docs/running.md#memlimit) | Keeps the plugin to its container's memory limit. |
 | [`store`](docs/running.md#store) | Keeps records in SQLite or PostgreSQL. |
 | [`shortlived`](docs/running.md#shortlived) | Shares sign-ins under way, limits and used tokens between replicas of your plugin. |

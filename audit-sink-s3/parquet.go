@@ -12,6 +12,8 @@ import (
 	"github.com/parquet-go/parquet-go/compress/zstd"
 
 	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 // ocsfGroup is the events of one OCSF class and one day (UTC) of a batch:
@@ -177,7 +179,7 @@ func encodeParquet(g *ocsfGroup) ([]byte, error) {
 	cols := specaudit.OCSFColumns(g.class.UID)
 	var buf bytes.Buffer
 	w := parquet.NewWriter(&buf, ocsfSchema(g.class.UID), parquet.Compression(&zstd.Codec{}), parquet.PageBufferSize(1<<20),
-		parquet.CreatedBy("kigumi audit-sink-s3", pluginVersion, ""))
+		parquet.CreatedBy("kigumi audit-sink-s3", buildinfo.Version(), ""))
 	for _, r := range g.rows {
 		m, err := row(r, cols)
 		if err != nil {

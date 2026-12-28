@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -36,7 +37,6 @@ import (
 const defaultPluginName = "catalog"
 
 const (
-	pluginVersion  = "0.1.0"
 	maxBodyBytes   = 1 << 20
 	defaultRefresh = 10 * time.Second
 	minRefresh     = time.Second
@@ -512,7 +512,7 @@ func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
 		"provides":    []string{"catalog.v1", pickerCapability, statusCapability},
 		"requires":    []string{"catalog-source.v1"},

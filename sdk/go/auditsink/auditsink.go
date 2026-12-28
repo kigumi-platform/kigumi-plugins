@@ -6,7 +6,7 @@
 //
 //	func main() {
 //		os.Exit(auditsink.Main(auditsink.Plugin{
-//			Name: "audit-sink-acme", Version: "0.1.0", Description: "Keeps the audit log in Acme",
+//			Name: "audit-sink-acme", Version: buildinfo.Version(), Description: "Keeps the audit log in Acme",
 //			ConfigSchema: schema, Configure: configure,
 //		}, os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 //	}

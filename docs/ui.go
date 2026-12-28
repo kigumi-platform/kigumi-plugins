@@ -19,6 +19,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 )
 
@@ -102,7 +103,7 @@ type view struct {
 }
 
 func (s *server) render(w http.ResponseWriter, code int, name string, v *view) {
-	v.Version = pluginVersion
+	v.Version = buildinfo.Version()
 	var buf bytes.Buffer
 	if err := pages.ExecuteTemplate(&buf, name, v); err != nil {
 		slog.Error("render", "page", name, "err", err)

@@ -17,6 +17,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -35,7 +36,6 @@ import (
 const defaultPluginName = "secrets"
 
 const (
-	pluginVersion       = "0.1.0"
 	capability          = "secrets.v1"
 	validatorCapability = "entity-validator.v1"
 	maxBodyBytes        = 1 << 20
@@ -225,7 +225,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"title":       "Secrets",
 		"description": "Shows which secrets teams have, how they are and what uses them, never their values",
 		"provides":    []string{capability, validatorCapability, entityUICapability, picker.Capability},

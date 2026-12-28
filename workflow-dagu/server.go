@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowsecrets"
@@ -40,8 +41,7 @@ import (
 const defaultPluginName = "workflow-dagu"
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
+	maxBodyBytes = 1 << 20
 
 	defaultRefresh        = 15 * time.Second
 	defaultRunningRefresh = 5 * time.Second
@@ -473,7 +473,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Starts catalog Workflows in Dagu, whose fields come from the DAG's params, and shows and acts on the runs of catalog entities",
 		"title":       "Dagu",
 		"provides":    []string{capability, validatorCapability},

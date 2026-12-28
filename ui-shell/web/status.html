@@ -32,6 +32,13 @@
 
   <div id="page" hidden>
     <p id="summary"></p>
+    <section id="core" hidden>
+      <h2>Core</h2>
+      <table class="k-middle">
+        <thead><tr><th>Version</th><th>Status</th><th>Conditions</th></tr></thead>
+        <tbody><tr id="core-row"><td id="core-version"></td><td></td><td></td></tr></tbody>
+      </table>
+    </section>
     <section id="replicas" hidden>
       <h2>Replicas of core</h2>
       <table class="k-middle">
@@ -39,7 +46,7 @@
         <tbody></tbody>
       </table>
     </section>
-    <h2 id="plugins-title" hidden>Plugins</h2>
+    <h2>Plugins</h2>
     <table id="plugins" class="k-middle">
       <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
@@ -172,7 +179,7 @@
     const replicaBadge = (r) => badge(...(replicaStates[r.state] || [String(r.state), null]));
     function renderReplicas(list) {
       const several = list.length > 1;
-      $("replicas").hidden = $("plugins-title").hidden = !several;
+      $("replicas").hidden = !several;
       if (!several) return;
       const alive = list.filter((r) => r.state !== "missing");
       const differs = (k) => new Set(alive.map((r) => r[k])).size > 1;
@@ -208,24 +215,18 @@
     // pointer, and only its own state changes it.
     const rows = new Map();
     const current = new Map();
-    // coreRow is core's own: its conditions, such as its audit log's.
-    const coreCells = Array.from({ length: 8 }, () => el("td"));
-    coreCells[4].className = "num";
-    const coreRow = el("tr", { id: "core-row" }, ...coreCells);
-    function renderCore(conds, offer) {
-      const tbody = $("plugins").tBodies[0];
-      if (!conds.length) { coreRow.remove(); return; }
+    // renderCore shows core's own: its version, which admins see even with
+    // server.hideVersion, and its conditions, such as its audit log's.
+    function renderCore(conds, version) {
+      $("core").hidden = !conds.length && !version;
       const bad = conds.filter(problem);
       const worst = bad.some((c) => !(c.severity in falseTones)) ? "danger" : bad.length ? "warning" : "ok";
-      const c = coreCells;
-      c[0].replaceChildren(el("strong", {}, "core"), el("span", { class: "k-muted k-meta" }, "kigumi itself"));
+      const c = $("core-row").cells;
+      c[0].replaceChildren(version || muted("—"));
       c[1].replaceChildren(badge(bad.length ? "Needs attention" : "Ready", worst));
-      c[2].replaceChildren(muted("—"));
-      c[3].replaceChildren(conditions({ conditions: conds, status: "ready" }, c[3]));
-      for (const i of [4, 5, 6]) c[i].replaceChildren(muted("—"));
-      c[7].hidden = !offer;
-      if (tbody.firstChild !== coreRow) tbody.insertBefore(coreRow, tbody.firstChild);
+      c[2].replaceChildren(conditions({ conditions: conds, status: "ready" }, c[2]));
     }
+
     function render(items, offer) {
       const tbody = $("plugins").tBodies[0];
       const seen = new Set();
@@ -257,8 +258,7 @@
           row.state = state;
           c[7].replaceChildren(...[action(p, state)].filter(Boolean));
         }
-        const at = i + (coreRow.isConnected ? 1 : 0);
-        if (tbody.children[at] !== row.tr) tbody.insertBefore(row.tr, tbody.children[at] || null);
+        if (tbody.children[i] !== row.tr) tbody.insertBefore(row.tr, tbody.children[i] || null);
       });
       for (const [name, row] of rows) {
         if (!seen.has(name)) { row.tr.remove(); rows.delete(name); current.delete(name); }
@@ -334,7 +334,7 @@
       $("actions-head").hidden = !offer;
       const coreConds = Array.isArray(body?.core?.conditions) ? body.core.conditions : [];
       renderReplicas(Array.isArray(body?.core?.replicas) ? body.core.replicas : []);
-      renderCore(coreConds, offer);
+      renderCore(coreConds, typeof body?.version === "string" ? body.version : "");
       render(items, offer);
       // The summary counts what needs attention: core's problems, plugins
       // not ready, and ready plugins reporting a problem of their own.
@@ -347,10 +347,6 @@
           reporting.map((p) => p.name).join(", ")) : null,
       ].filter(Boolean);
       $("summary").replaceChildren(...(parts.length ? parts.flatMap((p) => [p, " "]) : [badge("All " + items.length + " plugins ready", "ok")]));
-      // Core's version, which admins see even with server.hideVersion.
-      if (typeof body?.version === "string" && body.version) {
-        $("summary").append(" ", el("span", { class: "k-muted k-meta", id: "core-version" }, "kigumi " + body.version));
-      }
       status.hidden = true;
       $("page").hidden = false;
       $("refresh").hidden = false;

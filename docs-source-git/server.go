@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -32,7 +33,6 @@ import (
 const defaultPluginName = "docs-source-git"
 
 const (
-	pluginVersion   = "0.1.0"
 	maxBodyBytes    = 1 << 20
 	maxFiles        = 10000 // a tree lists at most this many files
 	defaultInterval = time.Minute
@@ -448,7 +448,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Docs source: documentation pages from the git repositories the admin allows",
 		"title":       "Docs from Git",
 		"provides":    []string{"docs-source.v1"},

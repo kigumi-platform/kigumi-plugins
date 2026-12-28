@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
@@ -373,7 +374,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		return
 	case prefix + "/":
 		var buf bytes.Buffer
-		if err := page.Execute(&buf, map[string]string{"Prefix": prefix, "Version": pluginVersion, "Name": s.name}); err != nil {
+		if err := page.Execute(&buf, map[string]string{"Prefix": prefix, "Version": buildinfo.Version(), "Name": s.name}); err != nil {
 			slog.ErrorContext(r.Context(), "render", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal", "render error")
 			return

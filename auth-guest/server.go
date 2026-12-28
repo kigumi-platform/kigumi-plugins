@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi/spec"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -29,7 +30,6 @@ import (
 const defaultPluginName = "auth-guest"
 
 const (
-	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
 	defaultLabel  = "Continue as guest"
 	defaultIcon   = "user"
@@ -208,7 +208,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Guest access: the guest identity for visitors who choose it, or for everyone not signed in",
 		"title":       "Guest access",
 		"provides":    []string{"auth.v1"},

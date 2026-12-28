@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
@@ -74,7 +75,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	logs.Propagate(getenv("KIGUMI_CORE")) // calls to core carry the request's id and trace
 	// The plugin's own spans, sent where core says (sdk/go/tracing); without
 	// a collector it does nothing, and it never stops the plugin.
-	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
+	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: buildinfo.Version()})
 	if err != nil {
 		slog.Warn("cannot send spans; going on without", "err", err)
 	}

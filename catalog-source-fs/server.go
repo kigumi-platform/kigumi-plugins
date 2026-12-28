@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -29,8 +30,7 @@ import (
 const defaultPluginName = "catalog-source-fs"
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
+	maxBodyBytes = 1 << 20
 )
 
 var defaultInclude = []string{"**/*.yaml", "**/*.yml"}
@@ -294,7 +294,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Catalog source: Backstage-compatible YAML files in a directory",
 		"title":       "Catalog files",
 		"provides":    []string{"catalog-source.v1"},

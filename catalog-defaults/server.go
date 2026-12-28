@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -25,7 +26,6 @@ import (
 const defaultPluginName = "catalog-defaults"
 
 const (
-	pluginVersion      = "0.1.0"
 	defaultsCapability = "entity-defaults.v1"
 	maxBodyBytes       = 1 << 20
 	maxDefaultsBody    = 32 << 20
@@ -139,7 +139,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Fills in catalog entity fields their authors left out, by the DefaultRule entities the platform and teams write",
 		"title":       "Catalog defaults",
 		"provides":    []string{defaultsCapability},

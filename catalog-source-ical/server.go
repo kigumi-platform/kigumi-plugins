@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi/spec/schedule"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -34,7 +35,6 @@ import (
 const defaultPluginName = "catalog-source-ical"
 
 const (
-	pluginVersion    = "0.1.0"
 	maxBodyBytes     = 1 << 20
 	maxFeeds         = 100
 	defaultInterval  = time.Hour
@@ -589,7 +589,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Catalog source: a Schedule entity for each iCalendar feed, from an HTTPS URL or a CalDAV calendar",
 		"title":       "Calendar feeds",
 		"provides":    []string{"catalog-source.v1"},

@@ -32,12 +32,13 @@ COPY . .
 FROM source AS build
 ARG TARGETOS TARGETARCH
 ARG PLUGIN
+ARG VERSION=dev
 RUN test -n "$PLUGIN" && test -f "$PLUGIN/main.go" || { echo "PLUGIN must name a plugin directory, such as --build-arg PLUGIN=catalog" >&2; exit 1; }
 WORKDIR /src/kigumi-plugins/$PLUGIN
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-	go build -trimpath -o /tmp/native . && /tmp/native --manifest > /out-plugin.yml && \
+	go build -trimpath -ldflags "-X kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo.version=$VERSION" -o /tmp/native . && /tmp/native --manifest > /out-plugin.yml && \
 	CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-	go build -trimpath -ldflags "-s -w -buildid=" -o /out/plugin . && \
+	go build -trimpath -ldflags "-s -w -buildid= -X kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo.version=$VERSION" -o /out/plugin . && \
 	mkdir -p /out/data /out/etc && mv /out-plugin.yml /out/etc/plugin.yml && chmod 0700 /out/data
 
 # Core and every plugin, for the bundle.
@@ -50,8 +51,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 	cd /src/kigumi && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 		go build -trimpath -ldflags "-s -w -buildid= -X main.version=$VERSION" -o /out/kigumi ./cmd/kigumi; \
 	cd /src/kigumi-plugins; for main in */main.go; do p=${main%/main.go}; \
-		(cd $p && go build -trimpath -o /tmp/native . && mkdir -p /out/plugins/$p && /tmp/native --manifest > /out/plugins/$p/plugin.yml && \
-		CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -buildid=" -o /out/plugins/$p/$p .) || exit 1; \
+		(cd $p && go build -trimpath -ldflags "-X kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo.version=$VERSION" -o /tmp/native . && mkdir -p /out/plugins/$p && /tmp/native --manifest > /out/plugins/$p/plugin.yml && \
+		CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -buildid= -X kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo.version=$VERSION" -o /out/plugins/$p/$p .) || exit 1; \
 		for d in schemas examples; do [ ! -d $p/$d ] || cp -r $p/$d /out/plugins/$p/; done; done
 
 FROM ${GIT_IMAGE} AS bundle

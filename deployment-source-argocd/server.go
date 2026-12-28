@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/controller"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -32,7 +33,6 @@ import (
 const defaultPluginName = "deployment-source-argocd"
 
 const (
-	pluginVersion  = "0.1.0"
 	maxBodyBytes   = 1 << 20
 	capability     = "deployment-source.v1"
 	permHistory    = permissions.DeploymentSourceHistoryRead
@@ -216,7 +216,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Deployments from Argo CD: what each entity's Application has live, its health, whether it is in sync, and its history",
 		"title":       "Argo CD",
 		"provides":    []string{capability},

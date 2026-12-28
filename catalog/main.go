@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
@@ -97,7 +98,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 	s := newServer(token)
 	// The plugin's own spans, sent where core says (sdk/go/tracing); without
 	// a collector it does nothing, and it never stops the plugin.
-	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
+	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: buildinfo.Version()})
 	if err != nil {
 		slog.Warn("cannot send spans; going on without", "err", err)
 	}

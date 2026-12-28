@@ -25,6 +25,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -44,7 +45,6 @@ import (
 const defaultPluginName = "notify-webhook"
 
 const (
-	pluginVersion         = "0.1.0"
 	maxBodyBytes          = 1 << 20
 	maxAllowedURLs        = 100
 	maxLimited            = 10000 // destinations with a send budget kept at once
@@ -538,7 +538,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Sends groups' kigumi notifications, and the events teams subscribe to, to their outgoing webhook entities' endpoints, signed as Standard Webhooks",
 		"title":       "Webhooks",
 		"provides":    []string{"notify-channel.v1", validatorCapability, entityUICapability},

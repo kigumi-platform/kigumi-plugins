@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -36,7 +37,6 @@ import (
 const defaultPluginName = "docs"
 
 const (
-	pluginVersion = "0.1.0"
 	defaultPrefix = "/docs"
 	maxBodyBytes  = 1 << 20
 	callTimeout   = 30 * time.Second
@@ -355,7 +355,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
 		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "docs-source.v1"},

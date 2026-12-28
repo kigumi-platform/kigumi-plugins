@@ -12,6 +12,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 const testToken = "tok-123"
@@ -115,7 +117,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"apiVersion": "kigumi/v1", "name": "auth-basic", "version": "0.1.0", "mount": "/auth"}
+	want := map[string]any{"apiVersion": "kigumi/v1", "name": "auth-basic", "version": buildinfo.Version(), "mount": "/auth"}
 	for k, v := range want {
 		if m[k] != v {
 			t.Errorf("%s = %v", k, m[k])

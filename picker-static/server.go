@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -21,8 +22,7 @@ import (
 const defaultPluginName = "picker-static"
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 8 << 20
+	maxBodyBytes = 8 << 20
 )
 
 type server struct {
@@ -115,7 +115,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":   "kigumi/v1",
 		"telemetry":    map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":         s.name,
-		"version":      pluginVersion,
+		"version":      buildinfo.Version(),
 		"description":  "Pickers of fixed lists written in its configuration, such as cloud regions or machine sizes",
 		"provides":     []string{picker.Capability},
 		"configSchema": configSchema,

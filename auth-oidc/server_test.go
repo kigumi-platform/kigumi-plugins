@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 func newBareServer(t *testing.T, baseURL string) *server {
@@ -46,7 +48,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(call(s, "GET", "/_kigumi/manifest", "", "Bearer "+testToken).Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]any{"apiVersion": "kigumi/v1", "name": "auth-oidc", "version": "0.1.0", "mount": "/oidc"} {
+	for k, v := range map[string]any{"apiVersion": "kigumi/v1", "name": "auth-oidc", "version": buildinfo.Version(), "mount": "/oidc"} {
 		if m[k] != v {
 			t.Errorf("%s = %v", k, m[k])
 		}

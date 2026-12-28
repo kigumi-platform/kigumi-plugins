@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
@@ -34,7 +35,6 @@ import (
 const defaultPluginName = "notify-email"
 
 const (
-	pluginVersion         = "0.1.0"
 	maxBodyBytes          = 1 << 20
 	maxSecretBytes        = 4 << 10
 	defaultPort           = 587
@@ -439,7 +439,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Sends people and groups their kigumi notifications by email, over SMTP",
 		"title":       "Email notifications",
 		"provides":    []string{"notify-channel.v1"},

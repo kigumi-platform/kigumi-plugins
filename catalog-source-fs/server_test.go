@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 const testToken = "test-token"
@@ -138,7 +140,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog-source-fs" || m["version"] != "0.1.0" || m["mount"] != nil || m["ui"] != nil {
+	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog-source-fs" || m["version"] != buildinfo.Version() || m["mount"] != nil || m["ui"] != nil {
 		t.Fatalf("%v", m)
 	}
 	if p := m["provides"].([]any); len(p) != 1 || p[0] != "catalog-source.v1" {

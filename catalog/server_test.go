@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"log/slog"
 	"net/http"
@@ -120,7 +121,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog" || m["version"] != "0.1.0" || m["mount"] != "/catalog" {
+	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog" || m["version"] != buildinfo.Version() || m["mount"] != "/catalog" {
 		t.Fatalf("%v", m)
 	}
 	if p := m["provides"].([]any); len(p) != 3 || p[0] != "catalog.v1" || p[1] != "picker.v1" || p[2] != "entity-status.v1" {

@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
@@ -39,7 +40,6 @@ import (
 const defaultPluginName = "registry"
 
 const (
-	pluginVersion       = "0.1.0"
 	defaultMaxBodyBytes = 1 << 20
 	maxMaxBodyBytes     = 10 << 20
 	defaultSpoolMax     = 10000
@@ -723,7 +723,7 @@ func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"title":       "Artifact registries",
 		"description": "Takes artifact registries' webhooks, straight or from a forwarder such as Argo Events, and publishes the images pushed for Workflows' image triggers",
 		"database":    true,

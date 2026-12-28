@@ -14,6 +14,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -21,9 +22,8 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
-	capPath       = "/_kigumi/cap/ui.v1/"
+	maxBodyBytes = 1 << 20
+	capPath      = "/_kigumi/cap/ui.v1/"
 	// maxHeader is how many top bar items the header key may name.
 	maxHeader = 16
 )
@@ -246,7 +246,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Page chrome, styles and home page for kigumi UIs",
 		"provides":    []string{"ui.v1"},
 		"mount":       "/home",

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 const tok = "secret-token"
@@ -212,7 +214,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["apiVersion"] != "kigumi/v1" || m["name"] != "ui-shell" || m["version"] != "0.1.0" || m["mount"] != "/home" ||
+	if m["apiVersion"] != "kigumi/v1" || m["name"] != "ui-shell" || m["version"] != buildinfo.Version() || m["mount"] != "/home" ||
 		m["description"] != "Page chrome, styles and home page for kigumi UIs" {
 		t.Errorf("manifest: %v", m)
 	}

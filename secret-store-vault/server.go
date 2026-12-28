@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -27,10 +28,9 @@ import (
 const defaultPluginName = "secret-store-vault"
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
-	coreTimeout   = 5 * time.Second
-	healthEvery   = 15 * time.Second
+	maxBodyBytes = 1 << 20
+	coreTimeout  = 5 * time.Second
+	healthEvery  = 15 * time.Second
 	// drainTime is how long a replaced connection serves the requests that
 	// have it: longer than any takes.
 	drainTime = 35 * time.Second
@@ -248,7 +248,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":   "kigumi/v1",
 		"telemetry":    map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":         s.name,
-		"version":      pluginVersion,
+		"version":      buildinfo.Version(),
 		"title":        "Vault",
 		"description":  "Shows which secrets teams have in Vault or OpenBao, and how they are. Never their values",
 		"provides":     []string{secretstore.Capability},

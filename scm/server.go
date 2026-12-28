@@ -25,6 +25,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/credential"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
@@ -43,7 +44,6 @@ import (
 const defaultPluginName = "scm"
 
 const (
-	pluginVersion       = "0.1.0"
 	defaultMaxBodyBytes = 10 << 20
 	maxMaxBodyBytes     = 25 << 20
 	defaultSpoolMax     = 10000
@@ -835,7 +835,7 @@ func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"title":       "Git hosts",
 		"description": "Takes git hosts' webhooks, straight or from a forwarder such as Argo Events, and publishes what changed in each repository for Workflows' repository triggers",
 		"database":    true,

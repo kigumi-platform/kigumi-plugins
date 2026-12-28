@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog/observed"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/eventlog"
@@ -40,7 +41,6 @@ import (
 const defaultPluginName = "event-intake"
 
 const (
-	pluginVersion          = "0.1.0"
 	capability             = "cdevents.v1"
 	defaultMaxBodyBytes    = 1 << 20
 	maxMaxBodyBytes        = 10 << 20
@@ -593,7 +593,7 @@ func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"title":       "Delivery events",
 		"description": "Takes CDEvents from CI, deploy, test and incident tools, ties each to its catalog entity, and publishes them for Workflows' triggers and event subscriptions",
 		"database":    true,

@@ -141,9 +141,9 @@ monitoring-stop:
 #   make image-push PLUGIN=...  one plugin, or BUNDLE=1, for PLATFORMS, pushed
 #                               to REGISTRY
 # They use docker buildx when it is installed, else podman, and need kigumi
-# core's repository at KIGUMI_DIR. A plugin's image is tagged with its
-# manifest's version and the commit, such as 0.1.0-1a2b3c4d5e6f, and a local
-# build also as :local, which examples/compose uses.
+# core's repository at KIGUMI_DIR. An image is tagged with dev and the
+# commit, such as dev-1a2b3c4d5e6f, and a local build also as :local, which
+# examples/compose uses. Plugins tell the same version as their own.
 IMAGE_PLUGINS := $(patsubst %/main.go,%,$(wildcard */main.go))
 # The plugins that run git get an image with git and ssh in it.
 GIT_PLUGINS := catalog-source-git docs-source-git
@@ -155,16 +155,15 @@ REVISION := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null)$(shell git diff --quiet HEAD -- 2>/dev/null || echo -dirty)
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 BUILDER ?= $(shell docker buildx version >/dev/null 2>&1 && echo buildx || { command -v podman >/dev/null && echo podman; })
-plugin_version = $(shell sed -n 's/^[[:space:]]*pluginVersion[[:space:]]*= "\(.*\)"/\1/p' $(1)/*.go | head -1)
 repo_of = $(shell echo "$(1)" | sed 's/:[^:/]*$$//')
 # A release sets VERSION, which then is every image's tag.
-image_ref = $(REGISTRY)/kigumi-$(1):$(or $(VERSION),$(call plugin_version,$(1))-$(COMMIT))
-bundle_version = $(or $(VERSION),dev-$(COMMIT))
-BUNDLE_REF ?= $(REGISTRY)/kigumi-bundle:$(bundle_version)
+build_version = $(or $(VERSION),dev-$(COMMIT))
+image_ref = $(REGISTRY)/kigumi-$(1):$(build_version)
+BUNDLE_REF ?= $(REGISTRY)/kigumi-bundle:$(build_version)
 image_args = --build-context kigumi=$(KIGUMI_DIR) --build-arg REVISION=$(REVISION) \
 	--build-arg CREATED=$(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ) \
 	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
-plugin_args = --build-arg PLUGIN=$(1) --build-arg VERSION=$(or $(VERSION),$(call plugin_version,$(1))) \
+plugin_args = --build-arg PLUGIN=$(1) --build-arg VERSION=$(build_version) \
 	$(if $(filter $(1),$(GIT_PLUGINS)),--build-arg RUNTIME_IMAGE=$(GIT_IMAGE))
 ifeq ($(BUILDER),buildx)
 build_local = docker buildx build --load $(image_args) $(2) -t $(1) -t $(call repo_of,$(1)):local .
@@ -187,13 +186,13 @@ images: image-tools
 	@for p in $(IMAGE_PLUGINS); do $(MAKE) --no-print-directory image PLUGIN=$$p || exit 1; done
 
 bundle: image-tools
-	$(call build_local,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(bundle_version))
+	$(call build_local,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(build_version))
 	@echo "image: $(BUNDLE_REF)"
 
 image-push: image-tools
 	@test "$(REGISTRY)" != localhost || { echo "image-push: set REGISTRY, such as REGISTRY=ghcr.io/acme" >&2; exit 1; }
 ifdef BUNDLE
-	$(call build_push,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(bundle_version))
+	$(call build_push,$(BUNDLE_REF),--target bundle --build-arg VERSION=$(build_version))
 else
 	@test -n "$(PLUGIN)" && test -f "$(PLUGIN)/main.go" || { echo "image-push: PLUGIN must name a plugin, or set BUNDLE=1" >&2; exit 1; }
 	$(call build_push,$(call image_ref,$(PLUGIN)),--target plugin $(call plugin_args,$(PLUGIN)))
@@ -201,16 +200,15 @@ endif
 
 # images-check fails when a plugin would not build right from the shared
 # Dockerfile: a build recipe other than go build and --manifest, a plugin
-# that runs git missing from GIT_PLUGINS (its image would have no git), or
-# no version to tag with. That each runs in a container (-probe,
-# KIGUMI_TOKEN_FILE) sdk/go's TestPluginsRunInContainers checks.
+# that runs git missing from GIT_PLUGINS (its image would have no git). That
+# each runs in a container (-probe, KIGUMI_TOKEN_FILE) and tells its version
+# sdk/go's tests check.
 images-check:
 	@fail=0; for p in $(IMAGE_PLUGINS); do \
 		recipe=$$(sed -n '/^build:/,/^$$/p' $$p/Makefile | grep -v '^build:\|^$$\|^[[:space:]]*#' | sed "s|$$p|<P>|g" | tr -d '\t'); \
 		[ "$$recipe" = "$$(printf 'go build -o bin/<P> .\nbin/<P> --manifest > bin/plugin.yml')" ] || { echo "$$p: build recipe differs from the Dockerfile's"; fail=1; }; \
 		if grep -qE 'exec\.Command(Context)?\((ctx, )?"git"' $$(ls $$p/*.go | grep -v _test.go); then \
 			echo " $(GIT_PLUGINS) " | grep -q " $$p " || { echo "$$p: runs git but is not in GIT_PLUGINS"; fail=1; }; fi; \
-		[ -n "$$(sed -n 's/^[[:space:]]*pluginVersion[[:space:]]*= "\(.*\)"/\1/p' $$p/*.go | head -1)" ] || { echo "$$p: no pluginVersion to tag its image with"; fail=1; }; \
 	done; exit $$fail
 
 # compose-smoke runs examples/compose from the images built here and checks

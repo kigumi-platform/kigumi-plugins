@@ -33,6 +33,28 @@ slog.Info("listening", "addr", ln.Addr().String()) // the port chosen for :0
 
 The SDK's tests fail a plugin in this repository that has a default for `-listen`, opens its own listener, or lacks `-probe`.
 
+## `buildinfo`
+
+Every manifest needs a version. `buildinfo` takes it from the build, so nobody has to change it for a release:
+
+```go
+"version": buildinfo.Version(),
+```
+
+| How the plugin was built | Version |
+|---|---|
+| `go install example.com/plugin@v1.4.0` | `v1.4.0` |
+| `go build` in a checkout | `dev+b20082e`, the commit, with `-dirty` for changes that weren't committed |
+| `go build` without git, such as in a container | `dev` |
+
+In a container build, set it yourself:
+
+```sh
+go build -ldflags "-X kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo.version=v1.4.0"
+```
+
+Admins see it on the Status page. It also warns them when replicas run different versions.
+
 ## `memlimit`
 
 Go doesn't look at the memory limit of its container. `listener.Open` calls `memlimit.Follow` for you, which has Go free memory more often near that limit. You only call it yourself if you don't use `listener`:

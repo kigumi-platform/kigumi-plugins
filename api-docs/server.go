@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -22,7 +23,6 @@ import (
 const defaultPluginName = "api-docs"
 
 const (
-	pluginVersion = "0.1.0"
 	defaultPrefix = "/api-docs"
 	maxBodyBytes  = 1 << 20
 )
@@ -117,7 +117,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Documentation of kigumi's own APIs: core, the plugins and the capability contracts",
 		"mount":       defaultPrefix,
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "API docs", "icon": "code", "order": 80}},

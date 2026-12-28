@@ -23,6 +23,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -39,9 +40,8 @@ import (
 const defaultPluginName = "auth-token"
 
 const (
-	pluginVersion = "0.1.0"
-	defaultMount  = "/tokens"
-	maxBodyBytes  = 64 << 10
+	defaultMount = "/tokens"
+	maxBodyBytes = 64 << 10
 
 	maxUserAgentLen = 256 // characters of a User-Agent kept
 
@@ -392,7 +392,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do; CI jobs exchange their platform's token for one",
 		"title":       "API tokens",
 		"provides":    []string{"auth.v1", "catalog-entity-ui.v1", "cli-login.v1", "token-exchange.v1", "entity-validator.v1"},

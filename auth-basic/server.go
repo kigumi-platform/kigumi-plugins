@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/crypto/bcrypt"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi/spec"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -35,8 +36,7 @@ import (
 const defaultPluginName = "auth-basic"
 
 const (
-	pluginVersion = "0.1.0"
-	defaultTTL    = 12 * time.Hour
+	defaultTTL = 12 * time.Hour
 	// revalidate is how often core asks whether a session still stands, so a
 	// removed user, a new password or new groups apply within it.
 	revalidate   = "15s"
@@ -242,7 +242,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Username and password sign-in, with sessions kept by core, and HTTP Basic for API clients",
 		"title":       "Password sign-in",
 		"provides":    []string{"auth.v1"},

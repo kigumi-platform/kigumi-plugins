@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -39,7 +40,6 @@ import (
 const defaultPluginName = "audit"
 
 const (
-	pluginVersion  = "0.1.0"
 	defaultPrefix  = "/audit"
 	maxBodyBytes   = 1 << 20
 	uiCapability   = "catalog-entity-ui.v1"
@@ -298,7 +298,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"database":    true,
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"title":       "Audit",
 		"description": "Search core's audit trail of recent weeks, export it for auditors, and see what was done to each catalog entity and by each user",
 		"provides":    []string{sinkCapability, uiCapability, picker.Capability},

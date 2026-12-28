@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -39,7 +40,6 @@ import (
 const defaultPluginName = "auth-oidc"
 
 const (
-	pluginVersion = "0.1.0"
 	// revalidate is how often core asks whether a session still stands, so
 	// a sign-in the provider ended through back-channel logout ends in core
 	// within it even when telling core failed.
@@ -513,7 +513,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",
 		"title":       "Single sign-on",
 		"provides":    []string{"auth.v1"},

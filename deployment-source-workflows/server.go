@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -30,7 +31,6 @@ import (
 const defaultPluginName = "deployment-source-workflows"
 
 const (
-	pluginVersion  = "0.1.0"
 	maxBodyBytes   = 1 << 20
 	capability     = "deployment-source.v1"
 	engineCap      = "workflow.v1"
@@ -188,7 +188,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Deployments from workflow runs: the runs of the Workflows that say spec.deployment, from whichever workflow.v1 engine runs each",
 		"title":       "Workflow deployments",
 		"provides":    []string{capability},

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -28,8 +29,7 @@ import (
 const defaultPluginName = "docs-source-fs"
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
+	maxBodyBytes = 1 << 20
 )
 
 type config struct {
@@ -349,7 +349,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Docs source: documentation pages from folders the admin names",
 		"title":       "Docs files",
 		"provides":    []string{"docs-source.v1"},

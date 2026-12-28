@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -31,7 +32,6 @@ import (
 const defaultPluginName = "catalog-validation"
 
 const (
-	pluginVersion       = "0.1.0"
 	validatorCapability = "entity-validator.v1"
 	maxBodyBytes        = 1 << 20
 	maxValidateBody     = 32 << 20
@@ -195,7 +195,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Checks catalog entities against the ValidationRule entities the platform and teams write, as CEL",
 		"title":       "Catalog validation",
 		"provides":    []string{validatorCapability},

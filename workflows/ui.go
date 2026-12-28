@@ -13,6 +13,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 //go:embed web
@@ -122,7 +124,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		w.Write(a.body)
 	case rest == "/" || strings.Count(rest, "/") == 2: // the list, or /<namespace>/<name>
 		var buf bytes.Buffer
-		if err := indexPage.Execute(&buf, map[string]string{"Prefix": prefix, "Version": pluginVersion}); err != nil {
+		if err := indexPage.Execute(&buf, map[string]string{"Prefix": prefix, "Version": buildinfo.Version()}); err != nil {
 			slog.ErrorContext(r.Context(), "render", "err", err)
 			http.Error(w, "render error", http.StatusInternalServerError)
 			return

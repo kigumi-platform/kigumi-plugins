@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -28,9 +29,8 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.0"
-	maxBodyBytes  = 1 << 20
-	maxChecks     = 1000
+	maxBodyBytes = 1 << 20
+	maxChecks    = 1000
 	// maxAuthorize is the most the checks of one call may take, the least
 	// permission.v1 has a provider read.
 	maxAuthorize = 8 << 20
@@ -287,7 +287,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1", "entity-validator.v1"},
 		"optional":    []string{"catalog.v1", "entity-status.v1"},

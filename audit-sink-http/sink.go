@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 )
 
 // The formats the plugin sends in.
@@ -174,7 +175,7 @@ func (s *sink) Keep(ctx context.Context, b auditsink.Batch) error {
 		return err
 	}
 	req.Header.Set("Content-Type", ctype)
-	req.Header.Set("User-Agent", defaultPluginName+"/"+pluginVersion)
+	req.Header.Set("User-Agent", defaultPluginName+"/"+buildinfo.Version())
 	if s.cfg.TokenFile != "" {
 		tok, err := readToken(s.cfg.TokenFile)
 		if err != nil {

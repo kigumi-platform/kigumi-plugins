@@ -23,6 +23,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -41,7 +42,6 @@ import (
 const defaultPluginName = "workflows"
 
 const (
-	pluginVersion = "0.1.0"
 	defaultPrefix = "/workflows"
 	maxBodyBytes  = 1 << 20
 	callTimeout   = 15 * time.Second
@@ -366,7 +366,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"database":    true,
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
 		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability},
 		"badges":      []map[string]string{{"id": runsBadgeID, "scope": "entity", "title": "Runs in progress, or the latest failed"}},

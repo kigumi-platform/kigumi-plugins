@@ -7,16 +7,16 @@ import (
 	"os"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 )
 
 const (
 	defaultPluginName = "audit-sink-s3"
-	pluginVersion     = "0.1.0"
 )
 
 var plugin = auditsink.Plugin{
-	Name: defaultPluginName, Version: pluginVersion, Title: "Audit to S3",
+	Name: defaultPluginName, Version: buildinfo.Version(), Title: "Audit to S3",
 	Description:  "Keeps core's audit log in S3-compatible object storage, under a retention lock",
 	ConfigSchema: configSchema, Configure: configure,
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -379,7 +380,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, rq request) re
 		return later(0, retryLater, "the URL cannot be used").because("URLNotAllowed", "The URL cannot be used; it is tried again")
 	}
 	req.Header.Set("Content-Type", rq.contentType)
-	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+pluginVersion)
+	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+buildinfo.Version())
 	req.Header.Set("webhook-id", rq.id)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
 	if h.SigningSecret != "" {

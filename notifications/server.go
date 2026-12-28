@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -37,9 +38,8 @@ import (
 const defaultPluginName = "notifications"
 
 const (
-	pluginVersion = "0.1.0"
-	defaultMount  = "/notifications"
-	maxBodyBytes  = 64 << 10
+	defaultMount = "/notifications"
+	maxBodyBytes = 64 << 10
 
 	defaultRetentionDays  = 90
 	defaultMaxPerUser     = 500
@@ -357,7 +357,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",
 		"title":       "Notifications",
 		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability, calendarCapability, badgeCapability},

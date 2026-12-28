@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -32,7 +33,6 @@ import (
 const defaultPluginName = "catalog-source-signins"
 
 const (
-	pluginVersion      = "0.1.0"
 	maxBodyBytes       = 1 << 20
 	defaultExpireAfter = 30 * 24 * time.Hour
 	maxProfileField    = 256
@@ -449,7 +449,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Catalog source: a User entity for each user who signs in, and a Group for each of their groups",
 		"title":       "Signed-in users",
 		"provides":    []string{"catalog-source.v1", "signin-observer.v1"},

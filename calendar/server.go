@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -34,10 +35,9 @@ import (
 const defaultPluginName = "calendar"
 
 const (
-	pluginVersion = "0.1.0"
-	defaultMount  = "/calendar"
-	maxBodyBytes  = 1 << 20
-	callTimeout   = 30 * time.Second
+	defaultMount = "/calendar"
+	maxBodyBytes = 1 << 20
+	callTimeout  = 30 * time.Second
 
 	sourceCapability = "calendar-source.v1"
 	eventsPath       = "/_kigumi/cap/" + sourceCapability + "/events"
@@ -242,7 +242,7 @@ func (s *server) manifest() map[string]any {
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",
 		"provides":    []string{sourceCapability, extensionCapability},
 		"requires":    []string{"catalog.v1"},

@@ -7,16 +7,16 @@ import (
 	"os"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 )
 
 const (
 	defaultPluginName = "audit-sink-syslog"
-	pluginVersion     = "0.1.0"
 )
 
 var plugin = auditsink.Plugin{
-	Name: defaultPluginName, Version: pluginVersion, Title: "Audit to syslog",
+	Name: defaultPluginName, Version: buildinfo.Version(), Title: "Audit to syslog",
 	Description:  "Keeps core's audit log on a syslog server: RFC 5424 over TLS, or TCP to a local relay",
 	ConfigSchema: configSchema, Configure: configure,
 }

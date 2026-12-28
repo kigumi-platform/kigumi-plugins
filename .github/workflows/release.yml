@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 60
     permissions: {contents: read, packages: write, id-token: write} # id-token: cosign signs as this workflow, without a key
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ github.ref_name }}
       REGISTRY: ${{ needs.version.outputs.registry }}
     outputs:
       digest: ${{ steps.sign.outputs.digest }}
@@ -61,7 +61,7 @@ jobs:
       matrix: {shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]}
     permissions: {contents: read, packages: write, id-token: write} # id-token: cosign signs as this workflow, without a key
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ github.ref_name }}
       REGISTRY: ${{ needs.version.outputs.registry }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,9 +134,9 @@ jobs:
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)
-          kigumi/tools/latest.sh "$VERSION" "$REGISTRY/kigumi-bundle" $(printf "$REGISTRY/kigumi-%s " $plugins)
+          kigumi/tools/latest.sh "$GITHUB_REF_NAME" "$REGISTRY/kigumi-bundle" $(printf "$REGISTRY/kigumi-%s " $plugins)
       # Last, so that the release is complete when a new package is still private.
       - if: ${{ !github.event.repository.private }}
         run: |
           plugins=$(make -s -C kigumi-plugins image-shard SHARD=1/1)
-          kigumi/tools/public-check.sh "$VERSION" "$REGISTRY/kigumi-bundle" "$REGISTRY/charts/kigumi" $(printf "$REGISTRY/kigumi-%s " $plugins)
+          kigumi/tools/public-check.sh "$REGISTRY/kigumi-bundle:$GITHUB_REF_NAME" "$REGISTRY/charts/kigumi:$VERSION" $(printf "$REGISTRY/kigumi-%s:$GITHUB_REF_NAME " $plugins)

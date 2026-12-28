@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -32,7 +33,6 @@ import (
 const defaultPluginName = "deployments"
 
 const (
-	pluginVersion = "0.1.0"
 	defaultPrefix = "/deployments"
 	maxBodyBytes  = 1 << 20
 	capability    = "catalog-entity-ui.v1"
@@ -280,7 +280,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
-		"version":     pluginVersion,
+		"version":     buildinfo.Version(),
 		"description": "A Deployments tab on catalog instances, with what each deploy tool says is live there and went before, and a grid of the instances on the components and resources they are instances of",
 		"title":       "Deployments",
 		"provides":    []string{capability, badgeCapability},

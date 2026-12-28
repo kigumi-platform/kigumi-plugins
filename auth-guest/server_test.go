@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	records "kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
 )
@@ -107,7 +108,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(env.do("GET", "/_kigumi/manifest", "", nil).Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]any{"apiVersion": "kigumi/v1", "name": "auth-guest", "version": "0.1.0", "mount": "/guest"} {
+	for k, v := range map[string]any{"apiVersion": "kigumi/v1", "name": "auth-guest", "version": buildinfo.Version(), "mount": "/guest"} {
 		if m[k] != v {
 			t.Errorf("%s = %v", k, m[k])
 		}

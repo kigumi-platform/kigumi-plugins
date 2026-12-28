@@ -155,7 +155,7 @@ You then have `notify_channel_*` among [the SDK's metrics](../README.md#the-sdks
 Write a plugin that keeps a copy of core's audit log somewhere, such as in a SIEM. You write the config and a `Keeper`:
 
 ```go
-var plugin = auditsink.Plugin{Name: "audit-sink-x", Version: "0.1.0", Title: "Audit to X",
+var plugin = auditsink.Plugin{Name: "audit-sink-x", Version: buildinfo.Version(), Title: "Audit to X",
 	ConfigSchema: configSchema, Configure: configure}
 
 func main() {
