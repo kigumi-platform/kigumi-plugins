@@ -113,6 +113,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [workflow-dagu](workflow-dagu/README.md) | Runs workflows on [Dagu](https://github.com/dagucloud/dagu) |
 | [deployments](deployments/README.md) | A Deployments tab: what is live in each environment, and what was before |
 | [deployment-source-workflows](deployment-source-workflows/README.md) | Shows the runs of deploy Workflows as deployments |
+| [deployment-source-argocd](deployment-source-argocd/README.md) | Shows what [Argo CD](https://argo-cd.readthedocs.io) has live, its health and its history |
 
 ### Repositories, registries and events
 

@@ -546,6 +546,9 @@ a.k-card:hover {
 .k-card > :first-child { margin-top: 0; }
 .k-card > :last-child { margin-bottom: 0; }
 
+/* Cards under one another, outside a grid, which has its own gap. */
+:not(.k-grid) > .k-card + .k-card { margin-top: var(--k-gap); }
+
 /* A card's footer, such as its owner and when it changed: at the bottom,
    so cards side by side in a grid line their footers up. */
 .k-card:has(> .k-card-foot) {

@@ -79,11 +79,12 @@ flowchart TB
     p_workflows("<b>workflows</b>"):::plugin
     p_event_intake_registry_scm("event-intake<br/>registry<br/>scm"):::plugin
     p_deployments("<b>deployments</b>"):::plugin
+    p_deployment_source_argocd_deployment_source_workflows("deployment-source-argocd<br/>deployment-source-workflows"):::plugin
     p_deployment_source_workflows("<b>deployment-source-workflows</b>"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
 
     p_workflows -- "cdevents.v1<br/>registry.v1<br/>scm.v1" --> p_event_intake_registry_scm
-    p_deployments -- "deployment-source.v1" --> p_deployment_source_workflows
+    p_deployments -- "deployment-source.v1" --> p_deployment_source_argocd_deployment_source_workflows
     p_deployment_source_workflows -- "workflow.v1" --> p_workflow_dagu
     p_workflows -- "workflow.v1" --> p_workflow_dagu
 
@@ -93,7 +94,7 @@ flowchart TB
 | Contract | Provided by | Used by |
 |---|---|---|
 | `cdevents.v1` | [event-intake](../event-intake/README.md) | [workflows](../workflows/README.md), pages and API clients |
-| `deployment-source.v1` | [deployment-source-workflows](../deployment-source-workflows/README.md) | [deployments](../deployments/README.md) |
+| `deployment-source.v1` | [deployment-source-argocd](../deployment-source-argocd/README.md), [deployment-source-workflows](../deployment-source-workflows/README.md) | [deployments](../deployments/README.md) |
 | `registry.v1` | [registry](../registry/README.md) | [workflows](../workflows/README.md), pages and API clients |
 | `scm.v1` | [scm](../scm/README.md) | [workflows](../workflows/README.md), pages and API clients |
 | `workflow.v1` | [workflow-dagu](../workflow-dagu/README.md) | [deployment-source-workflows](../deployment-source-workflows/README.md), [workflows](../workflows/README.md) |

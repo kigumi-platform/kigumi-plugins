@@ -4,7 +4,14 @@ A **Deployments** tab on catalog pages in [kigumi](https://kigumi.sadman.xyz/kig
 
 ## Quick start
 
-Install it next to the [catalog](../catalog/README.md) and a plugin for your deploy tool. For deploys that run as workflows, that is [deployment-source-workflows](../deployment-source-workflows/README.md):
+Install it next to the [catalog](../catalog/README.md) and a plugin for your deploy tool:
+
+| Your deploys | Plugin |
+|---|---|
+| Argo CD | [deployment-source-argocd](../deployment-source-argocd/README.md) |
+| Runs of a workflow engine | [deployment-source-workflows](../deployment-source-workflows/README.md) |
+
+You can install both.
 
 ```yaml
 plugins:
@@ -17,6 +24,7 @@ plugins:
 **On an instance,** a component or resource in one environment:
 
 - what is live now, and its health if the tool watches it, as Argo CD does
+- whether it matches what is declared, such as in git, if the tool compares them. Otherwise it is marked `out of sync`.
 - the deployments, newest first, each with its version, status, who and when
 - links to the run on the Runs tab, and to the tool
 
@@ -79,7 +87,7 @@ config:
 
 Provide [`deployment-source.v1`](../../kigumi/spec/capabilities/deployment-source.v1/openapi.yml). See [Providing a capability](../../kigumi/docs/plugins/providing.md).
 
-- **Tie entities to your tool in your own config,** such as with an annotation `kigumi/argocd-app` or a template of the name. Do it for the component and for each instance. kigumi guesses nothing: the catalog's `instanceOf` tells what belongs to what.
+- **Tie entities to your tool in your own config,** with a template of the name and the annotation `kigumi/app.<plugin>` for exceptions. Do it for the component and for each instance. kigumi guesses nothing: the catalog's `instanceOf` tells what belongs to what.
 - **For an entity you have nothing for,** answer no `current` and no items.
 - **Publish `deployment-source.deployment.changed.v1`** when an entity's deployments change, to the people likely to be looking. Open tabs then update at once.
 

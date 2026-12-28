@@ -22,6 +22,7 @@ bin/
 /*/audit
 /*/deployments
 /*/deployment-source-workflows
+/*/deployment-source-argocd
 /*/calendar
 /*/docs-source-fs
 /*/docs-source-git

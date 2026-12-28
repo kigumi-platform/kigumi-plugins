@@ -79,6 +79,9 @@ nav:
           - Checks: workflow-dagu/docs/checks.md
       - deployments: deployments/README.md
       - deployment-source-workflows: deployment-source-workflows/README.md
+      - deployment-source-argocd:
+          - Overview: deployment-source-argocd/README.md
+          - Set up Argo CD: deployment-source-argocd/docs/setup.md
   - Repositories, registries and events:
       - scm: scm/README.md
       - registry:

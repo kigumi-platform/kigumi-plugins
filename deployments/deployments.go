@@ -138,6 +138,7 @@ type source struct {
 	URL        string          `json:"url,omitempty"`
 	Current    json.RawMessage `json:"current,omitempty"`
 	Health     json.RawMessage `json:"health,omitempty"`
+	Sync       json.RawMessage `json:"sync,omitempty"`
 	Items      []deployment    `json:"items"`
 	NextCursor string          `json:"nextCursor,omitempty"`
 	Error      string          `json:"error,omitempty"`
@@ -169,7 +170,7 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 	out := source{Plugin: plugin, Title: plugin, Items: []deployment{}}
 	ans, err := s.calls().Do(ctx, core.Request{Path: core.Path(sourceCapability, plugin, "/deployments?"+q.Encode()), Identity: identity, MaxAnswer: maxAnswer})
 	if err != nil {
-		out.Error = "it is unreachable"
+		out.Error = plugin + " isn't responding"
 		return out
 	}
 	switch ans.Status {
@@ -183,9 +184,13 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		var e *core.Error
 		errors.As(ans.Err(), &e)
 		slog.WarnContext(ctx, "deployment source answered an error", "source", plugin, "status", ans.Status, "message", e.Message)
-		out.Error = "it answered " + strconv.Itoa(ans.Status) + " " + http.StatusText(ans.Status)
-		if e.Message != "" {
-			out.Error += ": " + e.Message
+		switch {
+		case e.Code == "source_unavailable" && e.Message != "":
+			out.Error = e.Message // names the tool, which is what people know
+		case e.Message != "":
+			out.Error = plugin + " can't show deployments: " + e.Message
+		default:
+			out.Error = plugin + " can't show deployments right now"
 		}
 		return out
 	}
@@ -196,6 +201,7 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		} `json:"source"`
 		Current    json.RawMessage `json:"current"`
 		Health     json.RawMessage `json:"health"`
+		Sync       json.RawMessage `json:"sync"`
 		Items      []deployment    `json:"items"`
 		NextCursor string          `json:"nextCursor"`
 		Warnings   []string        `json:"warnings"`
@@ -204,7 +210,7 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 		out.Error = "its answer cannot be read"
 		return out
 	}
-	out.Title, out.URL, out.Current, out.Health, out.NextCursor = cmp.Or(a.Source.Title, plugin), a.Source.URL, a.Current, a.Health, a.NextCursor
+	out.Title, out.URL, out.Current, out.Health, out.Sync, out.NextCursor = cmp.Or(a.Source.Title, plugin), a.Source.URL, a.Current, a.Health, a.Sync, a.NextCursor
 	if a.Items != nil {
 		out.Items = a.Items
 	}

@@ -48,6 +48,7 @@ make load      # kigumi under load, against its goals; LOAD_ARGS="-entities 5000
 - Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.
 - When a change also touches `../kigumi/spec`, test plugins against it with a `go.work` that uses every plugin module and replaces `kigumi.sadman.xyz/kigumi/spec` with your core checkout's `spec`.
 - Plugins keep records with `sdk/go/store`, in SQLite or PostgreSQL, never in files of their own. Tests that use `storetest.Run` cover PostgreSQL only when `KIGUMI_TEST_POSTGRES_URL` names a server (15 or later) they may make schemas in: set it when you change SQL.
+- `deployment-source-argocd` is tested against a fake Argo CD. When you change what it asks for, run `TestRealArgoCD` against a real one too (`deployment-source-argocd/docs/setup.md`): Argo CD leaves out fields it doesn't support without an error.
 - Judge test results by exit code, not by grepping output.
 - Generated docs (such as `ui-shell/docs/plugin-pages.md` icons) are rebuilt with the test's `-update` flag; never hand-edit them. After a change to a manifest's capabilities or a kind's schema, run `go test -run TestPluginDocs -update` in `sdk/go/`: it writes `guides/contracts.md` and the kinds' diagrams. Each plugin's README must document every config option, and every metric it serves: its tests fail otherwise.
 

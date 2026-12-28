@@ -86,6 +86,17 @@ function health(h) {
   return b;
 }
 
+// outOfSync marks a version that is not what is declared, such as in git; one
+// that is needs no mark.
+function outOfSync(sync) {
+  if (sync?.status !== "out_of_sync") return "";
+  return el("span", "out of sync", { class: "k-badge k-tone-warning", title: sync.message || "What is live differs from what is declared" });
+}
+
+// SYNC is what a tool that compares what is live with what is declared
+// found.
+const SYNC = { synced: "In sync", unknown: "Unknown" };
+
 // by is who deployed: a person's ref shows their name.
 function by(s) {
   if (!s) return "";
@@ -299,10 +310,10 @@ class DeploymentsTab extends HTMLElement {
         if (!s) {
           tr.append(el("td", "Not deployed", { class: "k-muted", colspan: "4" }));
         } else if (s.error) {
-          tr.append(el("td", `Not responding: ${s.error}`, { class: "k-muted", colspan: "3" }), el("td", s.title));
+          tr.append(el("td", s.error, { class: "k-muted", colspan: "4" }));
         } else {
           const live = el("td");
-          live.append(s.current ? this.#runLink(el("code", s.current.version), s.current, r.ref) : el("span", "nothing", { class: "k-muted" }));
+          live.append(s.current ? this.#runLink(el("code", s.current.version), s.current, r.ref) : el("span", "nothing", { class: "k-muted" }), " ", outOfSync(s.sync));
           const hl = el("td");
           hl.append(health(s.health));
           const latest = el("td");
@@ -332,17 +343,18 @@ class DeploymentsTab extends HTMLElement {
   #source(s, framed) {
     const section = el("section", null, { "data-source": s.plugin, ...(framed ? { class: "k-card" } : {}) });
     const tool = web(s.url) ? el("a", s.title, { href: s.url, target: "_blank", rel: "noopener" }) : el("span", s.title);
-    if (framed) {
+    // Only an answer names the tool; a message says it by itself.
+    if (framed && !s.error && !s.forbidden) {
       const title = el("h3", null, { class: "k-subhead" });
       title.append(tool);
       section.append(title);
     }
     if (s.error) {
-      section.append(el("p", `${s.title} isn't responding: ${s.error}`, { class: "k-error" }));
+      section.append(el("p", s.error, { class: "k-error" }));
       return section;
     }
     if (s.forbidden) {
-      section.append(el("p", `You don't have permission to see ${s.title} deployments.`, { class: "k-muted" }));
+      section.append(el("p", "You don't have permission to see some of its deployments.", { class: "k-muted" }));
       return section;
     }
     // A partial answer: what the tool could not read.
@@ -365,6 +377,7 @@ class DeploymentsTab extends HTMLElement {
       row("Live", el("span", "Unknown", { class: "k-muted" }));
     }
     if (s.health) row("Health", health(s.health), s.health.message ? ` ${s.health.message}` : "");
+    if (s.sync) row("Sync", outOfSync(s.sync) || SYNC[s.sync.status] || s.sync.status, s.sync.message ? ` ${s.sync.message}` : "");
     if (!framed) row("From", tool);
     section.append(now);
 

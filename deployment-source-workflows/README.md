@@ -2,7 +2,7 @@
 
 Shows workflow runs as deployments. Point a catalog Workflow at the form fields with the version and the environment, and its runs show on the [Deployments](../deployments/README.md) tab.
 
-It works with every workflow engine, such as [workflow-dagu](../workflow-dagu/README.md). Install it once. Deploy tools that aren't workflow engines, such as Argo CD, need a plugin of their own.
+It works with every workflow engine, such as [workflow-dagu](../workflow-dagu/README.md). Install it once. Deploy tools that aren't workflow engines need a plugin of their own. For Argo CD, that is [deployment-source-argocd](../deployment-source-argocd/README.md).
 
 ## Quick start
 

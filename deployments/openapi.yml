@@ -104,13 +104,14 @@ components:
       required: [plugin, title, items]
       description: >
         One deploy tool's answer, as deployment-source.v1 gives it: current,
-        health and items are its Deployment and health objects.
+        health, sync and items are its Deployment, health and sync objects.
       properties:
         plugin: { type: string }
         title: { type: string }
         url: { type: string }
         current: { type: object }
         health: { type: object }
+        sync: { type: object }
         items: { type: array, items: { type: object } }
         nextCursor: { type: string }
         error: { type: string, description: Why it has nothing to say, such as that it cannot be reached. }

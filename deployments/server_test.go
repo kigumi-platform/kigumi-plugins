@@ -56,7 +56,7 @@ func newWorld(t *testing.T) *world {
 			},
 			"argo": {
 				"component:default/receipts":    `{"source": {"title": "Argo CD"}, "current": ` + dep("p~4", "rev 4", "succeeded") + `, "health": {"status": "healthy"}, "items": [` + dep("p~4", "rev 4", "succeeded") + `]}`,
-				"instance:default/receipts-dev": `{"source": {"title": "Argo CD", "url": "https://argo.example.com/applications/receipts-dev"}, "current": ` + dep("a~9", "1.5.0-rc.1", "succeeded") + `, "health": {"status": "degraded", "message": "1 of 2 pods ready"}, "items": [` + dep("a~9", "1.5.0-rc.1", "succeeded") + `]}`,
+				"instance:default/receipts-dev": `{"source": {"title": "Argo CD", "url": "https://argo.example.com/applications/receipts-dev"}, "current": ` + dep("a~9", "1.5.0-rc.1", "succeeded") + `, "health": {"status": "degraded", "message": "1 of 2 pods ready"}, "sync": {"status": "out_of_sync"}, "items": [` + dep("a~9", "1.5.0-rc.1", "succeeded") + `]}`,
 			},
 		}}
 	core := httptest.NewServer(http.HandlerFunc(wd.serveCore))
@@ -169,7 +169,7 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder, v any) {
 type sourceView struct {
 	Plugin, Title, URL, NextCursor, Error string
 	Current                               *struct{ ID, Version string }
-	Health                                *struct{ Status string }
+	Health, Sync                          *struct{ Status string }
 	Items                                 []struct{ ID, Version, Status string }
 }
 
@@ -195,7 +195,7 @@ func TestDeployments(t *testing.T) {
 	wd.down["dagu"] = http.StatusBadGateway
 	rec = wd.get("/api/deployments/deployments?ref=instance:default/receipts-prod", "alice")
 	decodeBody(t, rec, &got)
-	if rec.Code != 200 || len(got.Sources) != 1 || !strings.Contains(got.Sources[0].Error, "the tool is down") {
+	if rec.Code != 200 || len(got.Sources) != 1 || got.Sources[0].Error != "the tool is down" {
 		t.Errorf("down: %d %s", rec.Code, rec.Body)
 	}
 	for path, want := range map[string]int{
@@ -244,7 +244,7 @@ func TestEnvironments(t *testing.T) {
 		len(prod.Sources) != 1 || prod.Sources[0].Current.Version != "1.4.2" || len(prod.Sources[0].Items) != 2 {
 		t.Errorf("prod %+v", prod)
 	}
-	if len(dev.Sources) != 1 || dev.Sources[0].Plugin != "argo" || dev.Sources[0].Health.Status != "degraded" || dev.Sources[0].URL == "" {
+	if len(dev.Sources) != 1 || dev.Sources[0].Plugin != "argo" || dev.Sources[0].Health.Status != "degraded" || dev.Sources[0].Sync.Status != "out_of_sync" || dev.Sources[0].URL == "" {
 		t.Errorf("dev %+v", dev)
 	}
 	// bob may not read the QA instance: no row for it.
