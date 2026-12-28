@@ -678,18 +678,19 @@ func eventsOut(alice, bob *user) {
 		Inspectable         bool
 	}
 	var deliveries struct{ Items []delivery }
+	refused := func(d delivery) bool {
+		return d.Subject == "component:default/smoke-out-admins" && d.Result == "not_allowed"
+	}
+	// Listed once hooksink's answer is there, so after hooksink has the event.
+	delivered := func(d delivery) bool { return d.ID == ev.ID && d.Inspectable }
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		if alice.getJSON(list, &deliveries) && slices.ContainsFunc(deliveries.Items, func(d delivery) bool {
-			return d.Subject == "component:default/smoke-out-admins" && d.Result == "not_allowed"
-		}) {
+		if alice.getJSON(list, &deliveries) && slices.ContainsFunc(deliveries.Items, refused) && slices.ContainsFunc(deliveries.Items, delivered) {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	if !slices.ContainsFunc(deliveries.Items, func(d delivery) bool {
-		return d.Subject == "component:default/smoke-out-admins" && d.Result == "not_allowed"
-	}) {
+	if !slices.ContainsFunc(deliveries.Items, refused) {
 		fail(alice, http.MethodGet, list, "the admins' component is not shown not allowed")
 	}
 	if slices.ContainsFunc(sunk(), func(e event) bool { return e.Subject == "component:default/smoke-out-admins" }) {
@@ -697,7 +698,7 @@ func eventsOut(alice, bob *user) {
 	}
 
 	// Details: what was sent and answered, for admins; bob sees the list.
-	if i := slices.IndexFunc(deliveries.Items, func(d delivery) bool { return d.ID == ev.ID && d.Inspectable }); i < 0 {
+	if !slices.ContainsFunc(deliveries.Items, delivered) {
 		fail(alice, http.MethodGet, list, "the delivered event has no details")
 	} else {
 		detail := "/api/notify-webhook/deliveries/" + ev.ID + "?entity=" + q(sub)
