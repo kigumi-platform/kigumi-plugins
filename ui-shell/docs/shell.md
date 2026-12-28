@@ -88,6 +88,6 @@ Nothing loads in a browser that sends Global Privacy Control, and a failure neve
 
 The shell's files are at `/_kigumi/ui/<file>`:
 
-`kit.css`, `shell.js`, `picker.js`, `pager.js`, `time.js`, `highlight.js`, `popups.js`, `badges.js`, `tabs.js`, `telemetry.js`, `icons.svg`, `inter.woff2`, `jetbrains-mono.woff2` and `logo`. When they are set, also `logo-dark` and `favicon`.
+`kit.css`, `shell.js`, `picker.js`, `pager.js`, `time.js`, `highlight.js`, `popups.js`, `badges.js`, `tabs.js`, `telemetry.js`, `dev.js`, `icons.svg`, `inter.woff2`, `jetbrains-mono.woff2` and `logo`. When they are set, also `logo-dark` and `favicon`.
 
 Browsers keep the fonts for a week. They check the others each time, with an `ETag`.

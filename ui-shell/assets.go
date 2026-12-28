@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// picker.js, pager.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, icons.svg, logo.svg and the fonts, either at its root or
+// picker.js, pager.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, dev.js, icons.svg, logo.svg and the fonts, either at its root or
 // under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
@@ -159,6 +159,10 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	dev, err := read("dev.js")
+	if err != nil {
+		return nil, err
+	}
 	set := assetSet{
 		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
 		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
@@ -176,7 +180,9 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 		"tabs.js": newAsset(tabs, "text/javascript; charset=utf-8"),
 		// Loaded by shell.js only when core's telemetry.browser is on.
 		"telemetry.js": newAsset(telemetry, "text/javascript; charset=utf-8"),
-		"icons.svg":    newAsset(icons, "image/svg+xml"),
+		// Loaded by shell.js only while kigumi dev runs core.
+		"dev.js":    newAsset(dev, "text/javascript; charset=utf-8"),
+		"icons.svg": newAsset(icons, "image/svg+xml"),
 	}
 	for name, img := range images {
 		if img == nil {

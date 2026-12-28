@@ -12,7 +12,8 @@
 # forge (a stand-in git host and container registry scm and registry take
 # webhooks from), and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
-# on PATH. `make demo` in either repository runs it.
+# on PATH. `make demo` in either repository runs it, and `make dev` here runs
+# it with kigumi dev, for changing plugins.
 #
 # Three ways in, from the sign-in page at http://127.0.0.1:8080:
 #   Sign in with Dex (auth-oidc)       carol@example.com / carolpass   group dev
@@ -431,6 +432,6 @@ fi
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass); OpenBao: http://127.0.0.1:8098 (token demo-root)"
-"$kigumi" run -c "${DEMO_CONFIG:-kigumi.yml}" &
+"$kigumi" "${DEMO_COMMAND:-run}" -c "${DEMO_CONFIG:-kigumi.yml}" &
 kigumi_pid=$!
 wait "$kigumi_pid"

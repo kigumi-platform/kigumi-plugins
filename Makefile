@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check load
+.PHONY: mod race-check cache-check build test fmt agents docs-check docs-lint docs-lint-update images-check smoke smoke-postgres demo dev monitoring monitoring-stop image images bundle image-push compose-smoke helm-smoke checks test-shard image-shard scan scan-vuln scan-secrets scan-code scan-image release release-check load
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -108,6 +108,11 @@ image-shard:
 # http://127.0.0.1:8080. Ctrl-C stops it. See examples/demo/README.md.
 demo:
 	examples/demo/run.sh
+
+# The demo, for changing plugins: each is built and restarted when its source
+# or the SDK is saved, and open pages reload (kigumi dev).
+dev:
+	DEMO_COMMAND=dev examples/demo/run.sh
 
 # Runs the demo with the contract check in enforce mode, drives every plugin
 # through it and fails on any contract violation. Needs the demo's ports

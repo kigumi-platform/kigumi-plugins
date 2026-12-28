@@ -70,6 +70,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 			"web/badges.js":            {Data: []byte("export {};\n")},
 			"web/tabs.js":              {Data: []byte("export {};\n")},
 			"web/telemetry.js":         {Data: []byte("export function start() {}\n")},
+			"web/dev.js":               {Data: []byte("export function start() {}\n")},
 			"web/icons.svg":            {Data: []byte("<svg/>")},
 			"web/inter.woff2":          {Data: []byte("wOF2")},
 			"web/jetbrains-mono.woff2": {Data: []byte("wOF2")},

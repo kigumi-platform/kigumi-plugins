@@ -201,6 +201,13 @@ const startTelemetry = (me) => {
   import("/_kigumi/ui/telemetry.js").then((m) => m.start(settings)).catch(() => {});
 };
 
+// startDev has the page reload itself, and show what didn't build, while
+// kigumi dev runs core.
+const startDev = (me) => {
+  if (me?.dev !== true) return;
+  import("/_kigumi/ui/dev.js").then((m) => m.start()).catch(() => {});
+};
+
 const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.sub ?? "") : null);
 
 // The shell owns the full viewport, so kit.css's centred, padded body is
@@ -1173,7 +1180,9 @@ class KigumiShell extends HTMLElement {
       clearCache();
       this.#me.resolve(null);
       this.#nav.resolve([]);
-      this.#fillSignIn();
+      const me = fetchJSON("/_kigumi/me").catch(() => null);
+      this.#fillSignIn(me);
+      me.then(startDev);
       return;
     }
     // Draw the chrome from the last answers at once; the fresh ones replace
@@ -1186,15 +1195,16 @@ class KigumiShell extends HTMLElement {
     this.#nav.resolve(navP);
     this.#load(meP, navP, cached);
     meP.then(startTelemetry, () => {});
+    meP.then(startDev, () => {});
   }
 
   // On a login page, [data-k-title] takes the title, and a[data-k-logins],
   // hidden until then, links to the chooser when there is a choice to make.
-  async #fillSignIn() {
+  async #fillSignIn(asked) {
     for (const el of this.querySelectorAll("[data-k-title]")) el.textContent = TITLE;
     const back = this.querySelector("a[data-k-logins]");
     if (!back) return;
-    const me = await fetchJSON("/_kigumi/me").catch(() => null);
+    const me = await asked;
     if (!(me?.logins?.length > 1) || !isPath(me.login)) return;
     const next = new URLSearchParams(location.search).get("next");
     back.href = me.login + (isPath(next) ? `?next=${encodeURIComponent(next)}` : "");
