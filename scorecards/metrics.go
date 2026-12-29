@@ -18,6 +18,11 @@ type scMetrics struct {
 	problems    *prometheus.CounterVec
 	entities    *prometheus.GaugeVec
 	factReads   *prometheus.CounterVec
+	measures    prometheus.Counter
+	moves       *prometheus.CounterVec
+	sweeps      *prometheus.HistogramVec
+	standing    *prometheus.GaugeVec
+	lastSweep   *prometheus.GaugeVec
 }
 
 // kindLabels are the plugin's kinds as metrics name them.
@@ -34,6 +39,15 @@ func (s *server) initMetrics() {
 		problems:  r.Counter("problems_total", "Problems found, by mode and severity: error or warning.", "mode", "severity"),
 		entities:  r.Gauge("entities", "Scorecards, scales and exemptions the catalog has, by kind and state: applied, or invalid (not applied until fixed).", "kind", "state"),
 		factReads: r.Counter("fact_reads_total", "Asks of a fact-source.v1 provider for facts, by source (the plugin) and result: success or error.", "source", "result"),
+		moves:     r.Counter("changes_total", "Results that changed level, state or score, by reason: scorecard, entity or fact.", "reason"),
+		sweeps: r.Histogram("sweep_duration_seconds", "How long it takes to apply a scorecard to the whole catalog, by result: success or error.",
+			[]float64{.1, .5, 1, 5, 15, 30, 60, 120, 300, 600}, "result"),
+		standing:  r.Gauge("results", "Entities by scorecard, state (rated, notEnoughData or notApplicable) and level, empty below the first. Only the replica that works them out tells.", "scorecard", "state", "level"),
+		lastSweep: r.Gauge("last_sweep_timestamp_seconds", "When each scorecard was last applied to the whole catalog.", "scorecard"),
+	}
+	m.measures = r.Counter("measured_total", "Entities measured on a scorecard.").WithLabelValues()
+	for _, why := range []string{becauseCard, becauseEntity, becauseFact} {
+		m.moves.WithLabelValues(why)
 	}
 	for _, mode := range []string{"load", "check"} {
 		m.validations.WithLabelValues(mode)
@@ -76,4 +90,34 @@ func (m *scMetrics) asked(plugin string, err error) {
 		result = "error"
 	}
 	m.factReads.WithLabelValues(plugin, result).Inc()
+}
+
+func (m *scMetrics) measured(n int, cs []change) {
+	m.measures.Add(float64(n))
+	for _, c := range cs {
+		if c.was != nil && c.was.place != c.place {
+			m.moves.WithLabelValues(c.reason).Inc()
+		}
+	}
+}
+
+func (m *scMetrics) swept(ctx context.Context, start time.Time, err error) {
+	result := "success"
+	if err != nil {
+		result = "error"
+	}
+	metrics.Observe(ctx, m.sweeps.WithLabelValues(result), time.Since(start).Seconds())
+}
+
+func (m *scMetrics) stands(card string, ts []total, at time.Time) {
+	m.forget(card)
+	for _, t := range ts {
+		m.standing.WithLabelValues(card, string(t.state), t.level).Set(float64(t.n))
+	}
+	m.lastSweep.WithLabelValues(card).Set(float64(at.Unix()))
+}
+
+func (m *scMetrics) forget(card string) {
+	m.standing.DeletePartialMatch(prometheus.Labels{"scorecard": card})
+	m.lastSweep.DeleteLabelValues(card)
 }

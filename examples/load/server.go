@@ -72,7 +72,7 @@ plugins:
   - {name: catalog-source-fs, run: %[4]s/catalog-source-fs/bin/catalog-source-fs, config: {path: company/catalog}}
   - {name: catalog-defaults, run: %[4]s/catalog-defaults/bin/catalog-defaults}
   - {name: catalog-validation, run: %[4]s/catalog-validation/bin/catalog-validation, requires: [catalog.v1]}
-  - {name: scorecards, run: %[4]s/scorecards/bin/scorecards, requires: [catalog.v1]}
+  - {name: scorecards, run: %[4]s/scorecards/bin/scorecards, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system]}}
   - {name: catalog-api-docs, run: %[4]s/catalog-api-docs/bin/catalog-api-docs, config: {entityTab: {match: {kinds: [component, system]}}}}
   - {name: api-docs, run: %[4]s/api-docs/bin/api-docs}
   - {name: docs, run: %[4]s/docs/bin/docs, config: {index: {refresh: 10s}}}
@@ -305,6 +305,25 @@ func (s *server) catalogComplete(ctx context.Context, entities float64) error {
 		}
 		if m["catalog_complete"] != 1 || m["catalog_entities"] < entities {
 			return fmt.Errorf("it has %.0f of %.0f entities", m["catalog_entities"], entities)
+		}
+		return nil
+	})
+}
+
+// scorecardDone waits until the replica that works them out has a result for
+// every entity the company's scorecard is for.
+func (s *server) scorecardDone(ctx context.Context, entities float64) error {
+	most := 0.0
+	return s.every(ctx, "the scorecard's results", 10*time.Minute, func(*replica) error {
+		for _, r := range s.replicas {
+			m, err := scrape("http://"+r.metrics+"/_kigumi/metrics", map[string]string{"scorecards_results": ""})
+			if err != nil {
+				return err
+			}
+			most = max(most, m["scorecards_results"])
+		}
+		if most < entities {
+			return fmt.Errorf("it has %.0f of %.0f", most, entities)
 		}
 		return nil
 	})

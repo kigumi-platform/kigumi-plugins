@@ -4,7 +4,7 @@ Measures your services against the standards you write as code, such as what a s
 
 A standard is a `Scorecard` entity: which entities it is for, its checks, and the levels they lead to. It lives in git and is reviewed like any other change. It measures and blocks nothing.
 
-> **In progress.** This version checks scorecards and tells what a change to one would do. Results on the entities' pages come next.
+> **In progress.** This version measures entities and answers their results in the API. Results on the entities' pages come next.
 
 ## Quick start
 
@@ -190,6 +190,47 @@ metadata:
     - {role: everyone, permissions: [catalog.entity.read]}
 ```
 
+## Results
+
+The plugin keeps how each entity does on each scorecard that is for it:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" https://kigumi.example.com/api/_cap/scorecard.v1/entities/component/default/checkout/results
+```
+
+```json
+{"complete": true, "items": [{
+  "scorecard": "scorecard.scorecard.kigumi:kigumi-system/production-ready",
+  "state": "rated", "level": "silver", "score": 66, "since": "2027-03-02T09:14:00Z",
+  "checks": [{"id": "no-critical-vulnerabilities", "status": "fail", "facts": [{"name": "vulnerabilities.critical", "value": 2, "observedAt": "2027-03-02T09:14:00Z"}]}]
+}]}
+```
+
+You see results of entities you can read, on scorecards you can read. The value of a sensitive fact is never shown.
+
+### When results change
+
+| What happens | When results follow |
+|---|---|
+| An entity changes, or a plugin tells that its facts did | In a few seconds |
+| Hundreds of entities change at once | In a minute or two |
+| A scorecard, its scale or an exemption changes, or an exemption or a `startsOn` date comes due | In a few seconds, and longer for a large catalog |
+| Something no event told of, such as a fact that got too old | Within an hour |
+
+**When a plugin that offers facts is down,** its last facts count until they are too old, also after a restart. Then the check is unknown. While the catalog is still loading, no result changes.
+
+### History
+
+`/changes?scorecard=<ref>` after an entity's path lists when its level, state or score changed, with the reason:
+
+| Reason | What changed |
+|---|---|
+| `entity` | The entity itself |
+| `fact` | A fact, or something else the checks read |
+| `scorecard` | The scorecard, its scale, an exemption or a date |
+
+So a team can tell a stricter rule from a service that got worse. The plugin keeps these changes, and each day's number of entities on each level, for 400 days, also when the scorecard is gone for a while.
+
 ## Changing a scorecard
 
 `kigumi catalog validate --server` checks the scorecards, scales and exemptions in a change: the expressions, the facts, the levels and the ids. It also tells what merging it would do:
@@ -300,6 +341,14 @@ flowchart TB
 
 A scorecard in a global namespace rates the whole catalog. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there.
 
+## Records and replicas
+
+The plugin keeps results, history and the last facts in its [database](../../kigumi/docs/configuration/database.md). Look after it with `scorecards db`. If you lose it, results are worked out again, but the history is gone.
+
+Of several replicas, one works out the results. When it stops, another takes over. Every replica answers people.
+
+The health condition `ResultsCurrent` is false while results can't be brought up to date. People then see the last ones.
+
 ## Metrics
 
 The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` with `plugin="scorecards"`. It also serves [the SDK's](../sdk/README.md#the-sdks-metrics).
@@ -311,6 +360,11 @@ The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` wit
 | `scorecards_validations_total` | counter | `mode` (`load`, `check`) | Requests to check scorecards, scales or exemptions: `load` as the catalog loads, `check` for a change before it is merged |
 | `scorecards_validation_duration_seconds` | histogram | `mode` | How long such a request takes. `check` includes trying the change on the catalog |
 | `scorecards_problems_total` | counter | `mode`, `severity` (`error`, `warning`) | Problems found |
+| `scorecards_results` | gauge | `scorecard`, `state` (`rated`, `notEnoughData`, `notApplicable`), `level` | Entities on each level, which is empty below the first. Only the replica that works out the results has it |
+| `scorecards_measured_total` | counter | | Times an entity was measured on a scorecard |
+| `scorecards_changes_total` | counter | `reason` (`scorecard`, `entity`, `fact`) | Results that changed level, state or score |
+| `scorecards_sweep_duration_seconds` | histogram | `result` (`success`, `error`) | How long it takes to apply a scorecard to the whole catalog |
+| `scorecards_last_sweep_timestamp_seconds` | gauge | `scorecard` | When that was last done. It is done every hour, so alert when it is older than three |
 
 ## Development
 

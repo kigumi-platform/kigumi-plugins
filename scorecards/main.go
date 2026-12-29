@@ -16,20 +16,22 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
   scorecards [--listen ADDR]   run the plugin server
   scorecards --manifest        print the manifest as JSON (for kigumi validate)
+  scorecards db ...            look after the records: scorecards db -h
   scorecards --probe           exit 0 if the plugin serving on its address is ready (container health checks)
   scorecards -h                show this help
 
@@ -43,6 +45,9 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "db" {
+		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
+	}
 	flags := flag.NewFlagSet("scorecards", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
@@ -85,18 +90,29 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	kept, err := store.FromEnv(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "scorecards: %v\n", err)
+		return 2
+	}
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), kept, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "scorecards: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, rawConfig, core string) error {
+func runServer(addr, name, token string, kept store.Options, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
-	s := newServer(token)
+	kept.Migrations = migrations
+	db, err := store.Open(context.Background(), kept)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	s := newServer(token, db)
 	if name != "" {
 		s.name = name
 	}
@@ -117,12 +133,11 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	var background sync.WaitGroup
+	defer background.Wait() // before the records close
+	defer stop()
 	if s.catalog.Core != "" {
-		// What changed is read again at once.
-		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
-		s.sets.Watch(w, cardKind, scaleKind, exemptionKind)
-		s.envs.Watch(w, "environment")
-		go w.Run(ctx)
+		background.Go(func() { s.run(ctx) })
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

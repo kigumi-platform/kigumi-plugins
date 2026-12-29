@@ -32,6 +32,7 @@ type registry struct {
 	// sources are the providers that offer each fact, as its type says, in
 	// kigumi.yml's order.
 	sources map[string][]string
+	unread  bool     // which providers there are is not known yet
 	down    []string // the providers that did not say what they offer, and never have
 
 	mu       sync.Mutex
@@ -85,6 +86,14 @@ func (s *server) fetchRegistry(ctx context.Context) (*registry, bool, error) {
 		})
 	}
 	wg.Wait()
+	if s.lastFacts == nil {
+		// After a start: what a plugin that is away offered before it.
+		if s.lastFacts, err = s.rec.sources(ctx); err != nil {
+			s.lastFacts = nil
+			return nil, false, err
+		}
+		s.keptFacts = s.lastFacts
+	}
 	reg := &registry{facts: map[string]facts.Fact{}, sources: map[string][]string{}}
 	last := map[string][]facts.Fact{}
 	var away, wrong []string
@@ -120,6 +129,13 @@ func (s *server) fetchRegistry(ctx context.Context) (*registry, bool, error) {
 		}
 	}
 	s.lastFacts = last
+	if !reflect.DeepEqual(s.keptFacts, last) {
+		if err := s.rec.keepSources(ctx, last); err != nil {
+			slog.WarnContext(ctx, "cannot keep which facts the plugins offer", "err", err)
+		} else {
+			s.keptFacts = last
+		}
+	}
 	if len(reg.down) > 0 {
 		// Not for a minute: as kigumi starts, it is about to answer.
 		time.AfterFunc(catalog.DefaultRetry, s.registry.Invalidate)
@@ -139,9 +155,23 @@ func (s *server) fetchRegistry(ctx context.Context) (*registry, bool, error) {
 	return reg, true, nil
 }
 
+// told is what one source answered.
+type told struct {
+	ok     bool // it did
+	values map[factKey]heard
+	failed map[string]bool // the entities it could not read now
+}
+
 // factsOf asks the sources for facts of up to facts.MaxEntities entities.
-// What is not known, too old or could not be read is not there.
-func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []string) map[string]map[string]factValue {
+// What is not known or too old is not there. For a source that can't tell
+// now, what it last said counts, until that is too old. keep has what they
+// say kept for that.
+//
+// The error is that of the records, with what is known without them.
+func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []string, keep bool) (map[string]map[string]factValue, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
 	ask := map[string][]string{} // by plugin
 	for _, n := range names {
 		for _, p := range reg.sources[n] {
@@ -149,43 +179,71 @@ func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []strin
 		}
 	}
 	var mu sync.Mutex
-	got := map[string]map[string]map[string]factValue{} // plugin, entity, fact
+	got := map[string]told{}
 	var wg sync.WaitGroup
 	for _, p := range slices.Sorted(maps.Keys(ask)) {
 		wg.Go(func() {
-			vs, err := s.askSource(ctx, reg, p, refs, ask[p])
+			t, err := s.askSource(ctx, p, refs, ask[p])
 			s.metrics.asked(p, err)
 			if err != nil {
-				slog.WarnContext(ctx, "cannot read facts", "plugin", p, "err", err)
-				return
+				slog.WarnContext(ctx, "cannot read facts; using the last ones", "plugin", p, "err", err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			got[p] = vs
+			got[p] = t
 		})
 	}
 	wg.Wait()
+	last, err := s.rec.facts(ctx, refs, names)
+	now := s.now()
+	fresh, gone := map[factKey]heard{}, []factKey{}
 	out := map[string]map[string]factValue{}
 	for _, ref := range refs {
 		out[ref] = map[string]factValue{}
 		for _, n := range names {
+			d := reg.facts[n]
 			// The first with a value counts, and none (nil) only when no
 			// source has a value.
 			for _, p := range reg.sources[n] {
-				v, ok := got[p][ref][n]
-				if have, had := out[ref][n]; ok && (!had || have.value == nil && v.value != nil) {
-					out[ref][n] = v
+				k, t := factKey{ref, n, p}, got[p]
+				old, had := last[k]
+				h, ok := t.values[k]
+				if ok {
+					if had && h.value == old.value && h.url == old.url && h.observedAt.Sub(old.observedAt) < d.MaxAge/4 {
+						// Not worth writing down again.
+					} else {
+						fresh[k] = h
+					}
+				} else if !t.ok || t.failed[ref] {
+					h, ok = old, had
+				} else if had {
+					gone = append(gone, k)
+				}
+				if !ok || now.Sub(h.observedAt) > d.MaxAge {
+					continue
+				}
+				v, verr := facts.Decode(d.Type, json.RawMessage(h.value))
+				if verr != nil {
+					delete(fresh, k)
+					slog.WarnContext(ctx, "ignoring a fact's value", "plugin", p, "fact", n, "entity", ref, "err", verr)
+					continue
+				}
+				if have, had := out[ref][n]; !had || have.value == nil && v != nil {
+					out[ref][n] = factValue{v, h.observedAt, h.url}
 				}
 			}
 		}
 	}
-	return out
+	if keep && err == nil {
+		err = s.rec.keepFacts(ctx, fresh, gone)
+	}
+	return out, err
 }
 
-func (s *server) askSource(ctx context.Context, reg *registry, plugin string, refs, names []string) (map[string]map[string]factValue, error) {
+func (s *server) askSource(ctx context.Context, plugin string, refs, names []string) (told, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTime)
 	defer cancel()
-	out := map[string]map[string]factValue{}
+	out := told{values: map[factKey]heard{}, failed: map[string]bool{}}
 	for names := range slices.Chunk(names, facts.MaxFacts) {
 		var ans struct {
 			Items []struct {
@@ -197,31 +255,27 @@ func (s *server) askSource(ctx context.Context, reg *registry, plugin string, re
 					URL        string
 				}
 			}
+			Failures []facts.Failure
 		}
 		err := s.calls().JSON(ctx, core.Request{Method: http.MethodPost, Path: core.Path(facts.Capability, plugin, "/facts/query"),
 			Body: facts.Query{Entities: refs, Facts: names}, Repeatable: true}, &ans)
 		if err != nil {
-			return nil, err
+			return told{}, err
 		}
-		now := s.now()
 		for _, it := range ans.Items {
-			if out[it.Entity] == nil {
-				out[it.Entity] = map[string]factValue{}
-			}
 			for _, f := range it.Facts {
-				d, ok := reg.facts[f.Name]
-				if !ok || now.Sub(f.ObservedAt) > d.MaxAge {
-					continue
+				v := string(f.Value)
+				if v == "" {
+					v = "null"
 				}
-				v, err := facts.Decode(d.Type, f.Value)
-				if err != nil {
-					slog.WarnContext(ctx, "ignoring a fact's value", "plugin", plugin, "fact", f.Name, "entity", it.Entity, "err", err)
-					continue
-				}
-				out[it.Entity][f.Name] = factValue{v, f.ObservedAt, f.URL}
+				out.values[factKey{it.Entity, f.Name, plugin}] = heard{v, f.ObservedAt, f.URL}
 			}
+		}
+		for _, f := range ans.Failures {
+			out.failed[f.Entity] = true
 		}
 	}
+	out.ok = true
 	return out, nil
 }
 
@@ -230,10 +284,11 @@ func (s *server) calls() *core.Client {
 	return &core.Client{URL: s.catalog.Core, Token: s.catalog.Token, HTTP: s.catalog.HTTP}
 }
 
-// watchSources says how the fact sources' condition counts: without them,
+// watchHealth says how the conditions about fact sources and results count: without them,
 // scorecards still work, with fewer facts, so it is for admins to see and
 // never takes the plugin out of use.
-func (s *server) watchSources() {
+func (s *server) watchHealth() {
+	s.health.SetSeverity(condResults, health.SeverityWarning)
 	s.health.SetSeverity(condSources, health.SeverityWarning)
 	s.health.ReadyWhen(health.Configured)
 }

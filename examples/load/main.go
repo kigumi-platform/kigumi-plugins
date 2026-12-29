@@ -192,6 +192,12 @@ func run(ctx context.Context, o options) (*report, error) {
 	}
 	r.set("start.catalog", time.Since(began))
 	r.goal("The whole catalog is there within a minute of the start", time.Since(began), time.Minute)
+	say("waiting for the scorecard's results")
+	if err := s.scorecardDone(ctx, float64(c.measured())); err != nil {
+		return fail("scorecards", err)
+	}
+	r.set("start.scorecards", time.Since(began))
+	r.goal("Every entity has its scorecard result within 5 minutes of the start", time.Since(began), 5*time.Minute)
 	mem := &memory{}
 	go mem.follow(ctx, s.pids())
 	defer func() { _, r.Memory = mem.read() }()

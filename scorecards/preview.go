@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -268,43 +269,25 @@ func titles(s *scale) (out []string) {
 // left out. done says that it was all of them.
 func (p *preview) stand(st *set, c *card, w *world) (out map[string]standing, done bool, err error) {
 	names := slices.DeleteFunc(c.facts(), func(n string) bool { return st.facts.facts[n].Sensitive })
-	type excuse struct {
-		refs   map[string]bool
-		checks []string
-	}
-	var excused []excuse
-	for _, x := range st.exemptions {
-		if x.card != c.ref || !x.active(w.now) {
-			continue
-		}
-		refs := map[string]bool{}
-		if _, err := p.s.each(p.ctx, st.conf, c.namespace, x.match, func(es []*entity) {
-			for _, e := range es {
-				refs[e.ref()] = true
-			}
-		}); err != nil {
-			return nil, false, err
-		}
-		excused = append(excused, excuse{refs, x.checks})
+	excused, err := p.s.excuses(p.ctx, st, c, w.now, maxPreview)
+	if err != nil {
+		return nil, false, err
 	}
 	out = map[string]standing{}
-	done, err = p.s.each(p.ctx, st.conf, c.namespace, c.match, func(es []*entity) {
+	done, err = p.s.each(p.ctx, st.conf, c.namespace, c.match, maxPreview, func(es []*entity) {
 		refs := make([]string, len(es))
 		for i, e := range es {
 			refs[i] = e.ref()
 		}
-		known := p.s.factsOf(p.ctx, st.facts, refs, names)
+		known, ferr := p.s.factsOf(p.ctx, st.facts, refs, names, false)
+		if ferr != nil {
+			slog.WarnContext(p.ctx, "trying a change without the facts kept", "err", ferr)
+		}
 		for i, e := range es {
 			if p.sent[refs[i]] {
 				continue
 			}
-			var exempt []string
-			for _, x := range excused {
-				if x.refs[refs[i]] {
-					exempt = append(exempt, x.checks...)
-				}
-			}
-			r := c.evaluate(e.raw, known[refs[i]], exempt, w)
+			r := c.evaluate(e.raw, known[refs[i]], excused[refs[i]], w)
 			out[refs[i]] = standing{c.key(r), c.label(r), e.Metadata.Namespace, r.level,
 				slices.ContainsFunc(r.checks, func(k checkResult) bool { return k.status == notKnown })}
 		}
@@ -312,16 +295,27 @@ func (p *preview) stand(st *set, c *card, w *world) (out map[string]standing, do
 	return out, done, err
 }
 
+// scope is m for a scorecard in namespace: for its own namespace's entities
+// unless that is a global one. ok is false when that leaves none.
+func scope(conf *config, namespace string, m entitymatch.Match) (_ entitymatch.Match, ok bool) {
+	if !conf.global(namespace) {
+		if len(m.Namespaces) > 0 && !slices.ContainsFunc(m.Namespaces, func(p string) bool { return glob.Match(p, namespace) }) {
+			return m, false
+		}
+		m.Namespaces = []string{namespace}
+	}
+	return m, true
+}
+
 // each goes through the entities m selects, for a scorecard in namespace:
 // its own namespace's unless that is a global one. The catalog applies m, so
 // it can ask what only the catalog knows, such as tiers. done says that it
-// went through all of them, before the time was up or maxPreview was reached.
-func (s *server) each(ctx context.Context, conf *config, namespace string, m entitymatch.Match, page func([]*entity)) (done bool, err error) {
-	if !conf.global(namespace) {
-		if len(m.Namespaces) > 0 && !slices.ContainsFunc(m.Namespaces, func(p string) bool { return glob.Match(p, namespace) }) {
-			return true, nil
-		}
-		m.Namespaces = []string{namespace}
+// went through all of them, before the time was up or most (0 = no bound) was
+// reached.
+func (s *server) each(ctx context.Context, conf *config, namespace string, m entitymatch.Match, most int, page func([]*entity)) (done bool, err error) {
+	m, ok := scope(conf, namespace, m)
+	if !ok {
+		return true, nil
 	}
 	cursor, n := "", 0
 	for {
@@ -332,10 +326,12 @@ func (s *server) each(ctx context.Context, conf *config, namespace string, m ent
 		case err != nil:
 			return false, err
 		}
+		if most == 0 && !got.Complete {
+			return false, nil // what an entity is inside, or runs in, may be missing
+		}
 		es := make([]*entity, 0, len(got.Items))
 		for _, b := range got.Items {
-			// People and their accounts are never rated, whatever a match says.
-			if e, err := readEntity(b); err == nil && e.kindRef() != "user" && e.kindRef() != "serviceaccount" {
+			if e, err := readEntity(b); err == nil && e.rated() {
 				es = append(es, e)
 			}
 		}
@@ -344,7 +340,7 @@ func (s *server) each(ctx context.Context, conf *config, namespace string, m ent
 		if cursor = got.NextCursor; cursor == "" {
 			return got.Complete, nil
 		}
-		if n >= maxPreview || ctx.Err() != nil {
+		if most > 0 && n >= most || ctx.Err() != nil {
 			return false, nil
 		}
 	}

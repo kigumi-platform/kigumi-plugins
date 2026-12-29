@@ -129,6 +129,38 @@ func (c *company) organization(w *bufio.Writer) {
 	}
 	c.entity(w, "Documentation", environments, "handbook", "Handbook", "How we build and run services", "", "  type: guide\n  owner: admins\n  source: fs:handbook\n")
 	c.docs = append(c.docs, environments+"/handbook")
+	c.entries++
+	fmt.Fprint(w, scorecard)
+}
+
+// scorecard measures all that teams own, with a fact and what the catalog
+// knows of the hierarchy.
+const scorecard = `---
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: production-ready
+  namespace: ` + environments + `
+  title: Production ready
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: group:default/admins
+  match: {kinds: [component, instance, api, resource, system]}
+  badge: true
+  checks:
+    - {id: owned, title: Has an owner, level: bronze, message: Set spec.owner., when: entity.kind != "Instance", expression: has(entity.spec.owner)}
+    - {id: clean, title: No catalog errors, level: silver, message: Fix the errors on its page., expression: facts.catalog.errors == 0}
+    - {id: tidy, title: No catalog warnings, level: gold, message: Fix the warnings on its page., expression: facts.catalog.warnings == 0}
+    - {id: live, title: In production, level: gold, message: Set spec.lifecycle., when: entity.kind == "Component", expression: entity.spec.lifecycle == "production"}
+`
+
+// measured is how many entities scorecard is for.
+func (c *company) measured() (n int) {
+	for _, kind := range []string{"Component", "Instance", "API", "Resource", "System"} {
+		n += c.counts[kind]
+	}
+	return n
 }
 
 // team writes a team, its people, and what it owns until its share is full.

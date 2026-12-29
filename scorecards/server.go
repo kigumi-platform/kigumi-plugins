@@ -29,6 +29,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
@@ -61,6 +62,8 @@ type server struct {
 	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	catalog    *catalog.Client
+	rec        *records
+	pending    pending // see engine.go
 	api        *http.ServeMux
 	now        func() time.Time // in kigumi's time zone, whose days dates mean
 	sets       *catalog.Cache[*set]
@@ -70,6 +73,7 @@ type server struct {
 
 	// What the caches' fetches keep for the next, one at a time each.
 	lastFacts    map[string][]facts.Fact
+	keptFacts    map[string][]facts.Fact // as the records have them
 	lastRegistry *registry
 	last         *catalog.Hierarchy
 
@@ -77,9 +81,9 @@ type server struct {
 	cfg *config
 }
 
-func newServer(token string) *server {
+func newServer(token string, db *store.DB) *server {
 	zone := timezone.Org()
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: &config{},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: &config{}, rec: &records{db},
 		now:     func() time.Time { return time.Now().In(zone) },
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	now := func() time.Time { return s.now() }
@@ -87,13 +91,15 @@ func newServer(token string) *server {
 	s.registry = &catalog.Cache[*registry]{What: "the facts plugins offer", TTL: factsTTL, Now: now, Fetch: s.fetchRegistry}
 	s.envs = &catalog.Cache[map[string]tier]{What: "Environments", TTL: catalogTTL, Now: now, Fetch: s.fetchEnvironments}
 	s.hierarchy = &catalog.Cache[*catalog.Hierarchy]{What: "the hierarchy", TTL: catalogTTL, Now: now, Fetch: s.fetchHierarchy}
-	s.watchSources()
+	s.watchHealth()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET /_kigumi/cap/scorecard.v1/scorecards", s.handleScorecards)
+	s.api.HandleFunc("GET /_kigumi/cap/scorecard.v1/entities/{kind}/{namespace}/{name}/results", s.handleResults)
+	s.api.HandleFunc("GET /_kigumi/cap/scorecard.v1/entities/{kind}/{namespace}/{name}/changes", s.handleChanges)
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +223,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.SetConfigured(s.configured.Load())
+	s.rec.db.SetCondition(&s.health)
 	s.health.Write(w)
 }
 
@@ -235,12 +242,13 @@ func (s *server) manifest() map[string]any {
 		"title":       "Scorecards",
 		"provides":    []string{capability, validatorCapability},
 		"requires":    []string{"catalog.v1"},
+		"database":    true,
 		"optional":    []string{facts.Capability},
 		"whenDown":    map[string]string{"catalog.v1": "refuse", facts.Capability: "stale"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
-		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, facts.Changed}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -265,7 +273,7 @@ func (s *server) manifest() map[string]any {
 func (s *server) fetchSet(ctx context.Context) (*set, bool, error) {
 	reg, _ := s.registry.Load(ctx)
 	if reg == nil {
-		reg = &registry{down: []string{"kigumi"}} // which plugins there are is not known yet
+		reg = &registry{unread: true, down: []string{"kigumi"}}
 	}
 	ents, complete := map[string]*entity{}, true
 	for _, kind := range ownKinds {

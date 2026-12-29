@@ -2849,6 +2849,23 @@ func scorecards(alice, bob *user) {
 			}
 		}
 	}
+	const results = "/api/_cap/scorecard.v1/entities/component/default/invoices/results"
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var got struct {
+			Items []struct {
+				State  string
+				Checks []struct{ ID, Status string }
+			}
+		}
+		alice.getJSON(results, &got)
+		if len(got.Items) == 1 && got.Items[0].State == "rated" && len(got.Items[0].Checks) == 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, results, fmt.Sprintf("not the result of invoices: %+v", got))
+			return
+		}
+	}
 	card := func(expression string) string {
 		return `apiVersion: scorecard.kigumi/v1
 kind: Scorecard

@@ -18,6 +18,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
@@ -93,6 +94,15 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.query(w, r)
 	case path == "/_kigumi/cap/catalog.v1/ancestors":
 		writeJSON(w, http.StatusOK, obj{"items": []any{}, "complete": !f.incomplete})
+	case strings.HasPrefix(path, "/_kigumi/cap/catalog.v1/entities/"):
+		kind, rest, _ := strings.Cut(strings.TrimPrefix(path, "/_kigumi/cap/catalog.v1/entities/"), "/")
+		for _, e := range f.entities {
+			if refOf(e) == kind+":"+rest && (r.Header.Get("X-Kigumi-Identity") == "" || !f.hidden[refOf(e)]) {
+				writeJSON(w, http.StatusOK, e)
+				return
+			}
+		}
+		writeError(w, http.StatusNotFound, "not_found", "no entity")
 	default:
 		kind, items := r.URL.Query().Get("kind"), []obj{}
 		for _, e := range f.entities {
@@ -212,6 +222,16 @@ type harness struct {
 
 func newHarness(t *testing.T, sources ...*source) *harness {
 	t.Helper()
+	db, err := store.Open(t.Context(), store.Options{DataDir: t.TempDir(), Migrations: migrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return harnessOn(t, db, sources...)
+}
+
+func harnessOn(t *testing.T, db *store.DB, sources ...*source) *harness {
+	t.Helper()
 	core := &fakeCore{sources: sources}
 	for _, s := range sources {
 		if s.at.IsZero() {
@@ -220,7 +240,7 @@ func newHarness(t *testing.T, sources ...*source) *harness {
 	}
 	srv := httptest.NewServer(contracts.Core(core))
 	t.Cleanup(srv.Close)
-	s := newServer(testToken)
+	s := newServer(testToken, db)
 	s.now = func() time.Time { return testNow }
 	s.setCore(srv.URL)
 	if err := s.applyConfig([]byte(`{"globalNamespaces": ["kigumi-system"]}`)); err != nil {
