@@ -4,7 +4,7 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 
 **Before you upgrade,** read "Action needed" in every version after yours, in both. Until v0.1.0, any version can change config and contracts.
 
-## v0.1.0-alpha.5 - 2026-12-28
+## v0.1.0-alpha.5 - 2026-12-29
 
 ### Action needed
 
