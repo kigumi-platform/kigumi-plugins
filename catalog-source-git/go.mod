@@ -5,8 +5,8 @@ go 1.27
 require (
 	github.com/prometheus/client_golang v1.25.0
 	gopkg.in/yaml.v3 v3.0.1
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.5
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.5
 )
 
 require (
@@ -39,7 +39,3 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
