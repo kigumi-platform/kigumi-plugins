@@ -12,7 +12,7 @@ metadata: {name: plugin-reader}
 spec:
   permissions: [catalog.entity.read]
 ---
-# Validation rules span the catalog, and a run may be for any entity, whose
+# Validation rules and scorecards span the catalog, and a run may be for any entity, whose
 # owners workflow-dagu tells of it, so these read every kind. So does
 # secrets: any app, workflow or repository can name a secret, and it reads
 # them in full, with all they refer to.
@@ -21,7 +21,7 @@ kind: RoleBinding
 metadata: {name: plugins-read-everything}
 spec:
   role: plugin-reader
-  plugins: [catalog-validation, workflow-dagu, secrets]
+  plugins: [catalog-validation, scorecards, workflow-dagu, secrets]
   resources: {types: [catalog-entity]}
 ---
 # The Workflows page lists Workflows; what a run touches, its fields and

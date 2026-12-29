@@ -1,0 +1,64 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kigumi-kind: ScorecardExemption
+x-kigumi-api-version: scorecard.kigumi/v1
+x-kigumi-icon: clipboard-check
+title: ScorecardExemption spec
+description: >
+  Excuses entities from some of a scorecard's checks for a time, with the
+  reason. The checks then count as passed and people see that they are
+  exempt. It is in the scorecard's namespace, so whoever answers for the
+  scorecard decides. Read by the scorecards plugin; the catalog loads it
+  with extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, scorecard, checks, match, reason, expires]
+properties:
+  owner:
+    description: Who answers for the exemption, a group or a user (`user:<name>`).
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
+  scorecard:
+    description: The scorecard, in the exemption's own namespace.
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: scorecard.scorecard.kigumi
+    x-kigumi-allowed-kinds: [scorecard.scorecard.kigumi]
+    x-kigumi-relation: exemptsFrom
+    x-kigumi-inverse-relation: exemptedBy
+  checks:
+    description: The ids of the checks it is about.
+    type: array
+    minItems: 1
+    maxItems: 50
+    uniqueItems: true
+    items: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$" }
+  match:
+    description: >
+      Which of the scorecard's entities it excuses, an entity selector with
+      `kinds` and usually `names` or `systems`. `me` and `my-groups` are not
+      allowed.
+    $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+    required: [kinds]
+    properties:
+      kinds:
+        description: Kinds, as lowercase kind refs, such as `component`.
+        type: array
+        minItems: 1
+        maxItems: 20
+        items:
+          type: string
+          pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+          not: { enum: [user, serviceaccount] }
+  reason:
+    description: Why, for whoever looks at the entity later.
+    type: string
+    minLength: 1
+    maxLength: 500
+  expires:
+    description: The last day it counts, at most a year ahead, such as `2026-06-01`.
+    type: string
+    format: date

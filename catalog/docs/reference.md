@@ -254,3 +254,14 @@ The catalog reports:
 Deep nesting is only a warning. `within` follows any depth, so a rule never stops applying below some level.
 
 [Who sees which problems](permissions.md#problems) depends on their permissions.
+
+### In a scorecard
+
+A [scorecard](../../scorecards/README.md) can ask how many problems an entity has:
+
+| Fact | Value |
+|---|---|
+| `facts.catalog.errors` | How many errors |
+| `facts.catalog.warnings` | How many warnings |
+
+They are unknown until every validator has answered, so a missing answer never looks like a clean entity.

@@ -302,6 +302,7 @@ var kindDocs = map[string]struct {
 	"notifications":      {"notifications/docs/routing.md", true},
 	"notify-webhook":     {"notify-webhook/README.md", true},
 	"permission-rbac":    {"permission-rbac/docs/policies.md", true},
+	"scorecards":         {"scorecards/README.md", true},
 }
 
 func pluginKinds(t *testing.T) []pluginKind {

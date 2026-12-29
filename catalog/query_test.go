@@ -358,7 +358,7 @@ func TestQueryProblemsAndTierAreKnown(t *testing.T) {
 			t.Fatal("the validators never ran")
 		}
 	}
-	s.validated.Store(&validated{[]Problem{
+	s.validated.Store(&validated{problems: []Problem{
 		{Entity: "component:default/pay", Severity: "warning", Message: "w", Plugin: "v"},
 		{Entity: "component:default/mypay", Severity: "error", Message: "e", Plugin: "v"},
 	}})

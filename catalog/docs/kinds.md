@@ -512,6 +512,9 @@ The page of each plugin explains its kinds, with a picture of how they connect w
 | Policy | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | None |
 | Role | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | None |
 | RoleBinding | [permission-rbac](../../permission-rbac/docs/policies.md) | `rbac.kigumi` | `grantsTo` |
+| RatingScale | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy` |
+| Scorecard | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy`, `ratesWith` |
+| ScorecardExemption | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy`, `exemptsFrom` |
 
 <!-- /kinds -->
 

@@ -13,6 +13,7 @@ kigumi runs no Python or JavaScript of yours on the server. For more than this, 
 |---|---|---|
 | A policy or role binding's `when` (permission-rbac) | Decides whether the rule applies | [CEL](#conditions-cel) |
 | A ValidationRule's `spec.expression` (catalog-validation) | Decides whether an entity passes | [CEL](#conditions-cel) |
+| A Scorecard check's `expression` and `when` (scorecards) | Decides whether an entity passes the check, and whether it is for it | [CEL](#conditions-cel) |
 | A DefaultRule's `spec.when` (catalog-defaults) | Decides whether the rule fills an entity in | [CEL](#conditions-cel) |
 | A trigger's `when` (workflows) | Decides whether a change starts a run | [CEL](#conditions-cel) |
 | A selector's `filter`, such as in an entity tab's `match` or a Workflow's entity field | Decides whether an entity is selected | [CEL](#selector-filters) |
@@ -39,6 +40,7 @@ The [functions](#functions) are the same everywhere, except that DefaultRules do
 |---|---|
 | Policies | [Conditions](../permission-rbac/docs/conditions.md). They also have `activeDuring`. |
 | Validation rules | `entity`. See [catalog-validation](../catalog-validation/README.md#expressions). |
+| Scorecards | `entity`, `facts` and `now`. An error makes the check unknown. See [scorecards](../scorecards/README.md#expressions). |
 | Default rules | `entity`. See [catalog-defaults](../catalog-defaults/README.md#conditions). |
 | Triggers | `trigger` and `entity`. See [Triggers](../workflows/docs/triggers.md#choose-which-changes-count). |
 | Selector filters | `entity` and `user`. See [below](#selector-filters). |

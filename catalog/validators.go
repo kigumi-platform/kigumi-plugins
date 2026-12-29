@@ -34,6 +34,17 @@ var validateSoon = 5 * time.Second
 // validated is what the validators last said of the catalog's entities.
 type validated struct {
 	problems []Problem
+	of       *index    // the index they were asked about
+	all      bool      // every validator answered
+	at       time.Time // when
+}
+
+// seen reports whether the validators were asked about the entity ref names.
+func (v *validated) seen(ref string) bool { return v.of != nil && v.of.byRef[ref] != nil }
+
+// keepValidated keeps what the validators said of x's entities.
+func (s *server) keepValidated(x *index, probs []Problem, all bool) {
+	s.validated.Store(&validated{problems: probs, of: x, all: all, at: time.Now()})
 }
 
 // validatorProblem is one problem a validator reports.
@@ -97,7 +108,7 @@ func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 		if x := s.index(); x != nil {
 			probs, again := s.validateIndex(ctx, x)
 			if ctx.Err() == nil {
-				s.validated.Store(&validated{probs})
+				s.keepValidated(x, probs, !again)
 				s.countIndex(s.index())
 			}
 			if again {

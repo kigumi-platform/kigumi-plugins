@@ -1,0 +1,10 @@
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata:
+  name: pass
+  description: One level, for a list where everything has to be done.
+spec:
+  owner: admins
+  levels:
+    - {id: passed, title: Passed, color: green, minScore: 100}
+  unrated: Not passed

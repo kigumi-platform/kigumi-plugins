@@ -1,0 +1,11 @@
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata:
+  name: medals
+  description: Bronze, Silver and Gold, for how mature something is.
+spec:
+  owner: admins
+  levels:
+    - {id: bronze, title: Bronze, color: bronze, minScore: 50}
+    - {id: silver, title: Silver, color: silver, minScore: 75}
+    - {id: gold, title: Gold, color: gold, minScore: 90}

@@ -28,6 +28,36 @@ mux.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", func(w http.ResponseWr
 - **`Reasons`** turns a batch of permission checks into the suggestions' `Disabled` text. When the check couldn't be answered, it disables them all.
 - **`SuggestPage.Notice`** is a sentence to show instead of rows, such as why there are none yet.
 
+## `facts`
+
+Offer what your plugin knows about entities, such as for scorecards ([`fact-source.v1`](../../../kigumi/spec/capabilities/fact-source.v1/openapi.yml)):
+
+```go
+src := &facts.Source{
+	Facts: func() []facts.Fact {
+		return []facts.Fact{{
+			Name: "vulnerabilities.critical", Title: "Critical vulnerabilities",
+			Description: "Critical vulnerabilities the last scan found.",
+			Type:        facts.Number, Kinds: []string{"component"}, MaxAge: 48 * time.Hour,
+		}}
+	},
+	Read: func(ctx context.Context, q facts.Query) (*facts.Answer, error) {
+		return lookUp(ctx, q.Entities, q.Facts) // up to 100 entities at once
+	},
+}
+src.Routes(mux)
+```
+
+Put `facts.Capability` in your manifest's `provides`. A scorecard's check then reads `facts.vulnerabilities.critical`.
+
+- **Leave a fact out when you don't know it.** Its checks are then unknown. A `nil` value says that you looked and there is none.
+- **`Value.ObservedAt`** is when you last knew the value to be so. After `MaxAge` it no longer counts.
+- **`Failures`** names the entities you couldn't read now. People see the message, so keep addresses and secrets out of it.
+- **The package checks the rest:** the request, that no person calls it, and that each value has its fact's type. It logs a wrong value and leaves it out.
+- **Publish `facts.Changed`** when you learn of a change, with [`events`](events.md#events). List it in `events.provides`.
+
+[Facts about entities](../../../kigumi/docs/plugins/providing.md#facts-about-entities) says how to choose good ones.
+
 ## `workflowfields`
 
 For workflow engines. It checks what a person gave a Workflow's entity fields, as `workflow.v1` says every engine must:

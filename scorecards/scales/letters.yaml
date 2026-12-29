@@ -1,0 +1,13 @@
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata:
+  name: letters
+  description: Grades from F to A, for how good something is.
+spec:
+  owner: admins
+  levels:
+    - {id: f, title: F, color: red, minScore: 0}
+    - {id: d, title: D, color: orange, minScore: 60}
+    - {id: c, title: C, color: yellow, minScore: 70}
+    - {id: b, title: B, color: lime, minScore: 80}
+    - {id: a, title: A, color: green, minScore: 90}

@@ -65,6 +65,7 @@ func main() {
 	pickerFields(bob, alice)
 	within(alice, bob)
 	validationRules(alice)
+	scorecards(alice, bob)
 	entityDefaults(alice)
 	defaultsCheck(alice)
 	repositories(alice, bob)
@@ -2820,6 +2821,58 @@ func entityDefaults(u *user) {
 			return
 		}
 		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// scorecards checks that people see the platform's scorecard, and that a
+// change to it says how the levels of the catalog's services would change,
+// with a fact the catalog offers. Nothing may be wrong with the demo's own.
+func scorecards(alice, bob *user) {
+	const list, check = "/api/_cap/scorecard.v1/scorecards", "/api/_cap/catalog.v1/check"
+	for _, u := range []*user{alice, bob} {
+		var got struct {
+			Items []struct {
+				Ref    string
+				Levels []struct{ ID string }
+				Checks []struct{ ID string }
+			}
+			Complete bool
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			u.getJSON(list, &got)
+			if got.Complete && len(got.Items) == 1 && got.Items[0].Ref == "scorecard.scorecard.kigumi:kigumi-system/production-ready" && len(got.Items[0].Levels) == 3 && len(got.Items[0].Checks) == 4 {
+				break
+			}
+			if time.Now().After(deadline) {
+				fail(u, http.MethodGet, list, fmt.Sprintf("not the demo's scorecard: %+v", got))
+				return
+			}
+		}
+	}
+	card := func(expression string) string {
+		return `apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata: {name: production-ready, namespace: kigumi-system}
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  checks:
+    - {id: strict, title: Strict, level: bronze, message: Nothing passes this., expression: '` + expression + `'}
+    - {id: s, title: S, level: silver, message: S., expression: "true"}
+    - {id: g, title: G, level: gold, message: G., expression: "true"}
+`
+	}
+	for expression, want := range map[string]string{
+		"facts.catalog.errors < 0":  "merged, this scorecard would change the level of ", // known, or nothing would be down
+		"facts.catalog.errrors < 0": "no plugin offers facts.catalog.errrors, so the check is always unknown; there is facts.catalog.errors, facts.catalog.warnings",
+	} {
+		b := alice.postJSON(check, map[string]any{"files": []map[string]string{{"name": "scorecards.yaml", "content": card(expression)}}})
+		if !strings.Contains(string(b), want) {
+			fail(alice, http.MethodPost, check, fmt.Sprintf("%s: no %q in %s", expression, want, b))
+		}
+	}
+	if b := alice.get("/api/_cap/catalog.v1/problems"); bytes.Contains(b, []byte(`"plugin":"scorecards"`)) || bytes.Contains(b, []byte("validator scorecards")) {
+		fail(alice, http.MethodGet, "/api/_cap/catalog.v1/problems", "a problem with the demo's scorecard")
 	}
 }
 

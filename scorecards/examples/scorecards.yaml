@@ -1,0 +1,100 @@
+# The company's own levels, which every scorecard can use.
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata:
+  name: acme
+  namespace: kigumi-system
+  title: Acme levels
+spec:
+  owner: admins
+  unrated: Not started
+  levels:
+    - {id: starter, title: Starter, color: orange, minScore: 40}
+    - {id: ready, title: Ready, color: blue, minScore: 70, icon: check}
+    - {id: excellent, title: Excellent, color: green, minScore: 90, icon: rocket}
+---
+# A maturity ladder: a service has a level when it passes all its checks and
+# those of the levels below.
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: production-ready
+  namespace: kigumi-system
+  title: Production ready
+  description: What a service needs before customers depend on it.
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  badge: true
+  checks:
+    - id: described
+      title: Has a description
+      level: bronze
+      expression: entity.metadata.?description.orValue("") != ""
+      message: Add metadata.description, so others know what it is for.
+    - id: in-a-system
+      title: Belongs to a system
+      level: bronze
+      expression: has(entity.spec.system)
+      message: Set spec.system to the system it is part of.
+    - id: deployed-recently
+      title: Deployed in the last 30 days
+      level: silver
+      expression: now - facts.deployments.lastSucceededAt < duration("720h")
+      message: Deploy it. A service that is deployed often is easier to fix in a hurry.
+    - id: no-critical-vulnerabilities
+      title: No critical vulnerabilities
+      level: gold
+      when: tier(entity) == "production"
+      expression: facts.vulnerabilities.critical == 0
+      message: Update what the scan names.
+      url: https://docs.example.com/vulnerabilities
+      startsOn: 2026-09-01
+  goals:
+    - id: silver-by-summer
+      title: Production services are Silver
+      level: silver
+      by: 2026-06-30
+      percent: 90
+      match: {tiers: [production]}
+---
+# A grade: the share of the checks' weight that passes.
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: api-quality
+  namespace: kigumi-system
+  title: API quality
+spec:
+  owner: admins
+  match: {kinds: [api]}
+  method: score
+  scale: {ref: kigumi-system/acme}
+  checks:
+    - id: described
+      title: Has a description
+      weight: 3
+      expression: entity.metadata.?description.orValue("") != ""
+      message: Add metadata.description.
+    - id: versioned
+      title: Names its lifecycle
+      expression: has(entity.spec.lifecycle)
+      message: Set spec.lifecycle, so users know how stable it is.
+    - id: owned
+      title: Has an owner
+      level: starter
+      expression: has(entity.spec.owner)
+      message: Set spec.owner.
+---
+apiVersion: scorecard.kigumi/v1
+kind: ScorecardExemption
+metadata:
+  name: legacy-billing
+  namespace: kigumi-system
+spec:
+  owner: admins
+  scorecard: kigumi-system/production-ready
+  checks: [deployed-recently]
+  match: {kinds: [component], names: [legacy-billing]}
+  reason: It is replaced this year, so it only gets security fixes.
+  expires: 2026-12-31

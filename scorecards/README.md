@@ -1,0 +1,320 @@
+# scorecards
+
+Measures your services against the standards you write as code, such as what a service needs before it is ready for production.
+
+A standard is a `Scorecard` entity: which entities it is for, its checks, and the levels they lead to. It lives in git and is reviewed like any other change. It measures and blocks nothing.
+
+> **In progress.** This version checks scorecards and tells what a change to one would do. Results on the entities' pages come next.
+
+## Quick start
+
+Add the plugin, and tell the catalog about its kinds:
+
+```yaml
+plugins:
+  - name: catalog
+    config:
+      extraKindSchemas: [../scorecards/schemas]   # Scorecard, RatingScale, ScorecardExemption
+  - name: scorecards
+    run: ./scorecards/bin/scorecards
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]   # only the platform's owners write here
+```
+
+The plugin reads the catalog as itself. With [permission-rbac](../permission-rbac/README.md), grant `plugin:default/scorecards` the permission `catalog.entity.read` on what your scorecards are for, on their own three kinds, and on Environments.
+
+Then add a scorecard to your catalog:
+
+```yaml
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: production-ready
+  namespace: kigumi-system
+  title: Production ready
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  checks:
+    - id: in-a-system
+      title: Belongs to a system
+      level: bronze
+      expression: has(entity.spec.system)
+      message: Set spec.system to the system it is part of.
+    - id: deployed-recently
+      title: Deployed in the last 30 days
+      level: silver
+      expression: now - facts.deployments.lastSucceededAt < duration("720h")
+      message: Deploy it. A service that is deployed often is easier to fix in a hurry.
+    - id: no-critical-vulnerabilities
+      title: No critical vulnerabilities
+      level: gold
+      expression: facts.vulnerabilities.critical == 0
+      message: Update what the scan names.
+```
+
+A service that is in a system and was deployed last week, but has a critical vulnerability, is Silver.
+
+[`examples/scorecards.yaml`](examples/scorecards.yaml) has more, with a company's own levels, a grade and an exemption.
+
+## What it does and doesn't do
+
+- **It never blocks.** To tell that an entity is wrong and fail CI, write a `ValidationRule` for [catalog-validation](../catalog-validation/README.md).
+- **It measures services, not people.** A scorecard can't be for users or service accounts.
+- **Unknown is not failed.** When a fact is missing or too old, the check is unknown.
+
+## Levels
+
+A scorecard's `scale` gives its levels. Four are built in:
+
+| Preset | Levels |
+|---|---|
+| `medals` | Bronze, Silver, Gold |
+| `letters` | F, D, C, B, A |
+| `numbers` | 1, 2, 3, 4, 5 |
+| `pass` | Passed |
+
+Without a `scale`, a scorecard uses [`defaultScale`](#configuration), which is `medals` unless you change it.
+
+To have your own names and colors, write a `RatingScale` once and use it in every scorecard, with `scale: {ref: kigumi-system/acme}`:
+
+```yaml
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata: {name: acme, namespace: kigumi-system}
+spec:
+  owner: admins
+  unrated: Not started
+  levels:
+    - {id: starter, title: Starter, color: orange, minScore: 40}
+    - {id: ready, title: Ready, color: blue, minScore: 70}
+    - {id: excellent, title: Excellent, color: green, minScore: 90}
+```
+
+Checks and goals name a level by its `id`. So you can change a title or color at any time. A change that removes an `id` still in use fails `kigumi catalog validate`.
+
+### Two ways to reach a level
+
+- **`method: checks`,** the default, is a ladder. An entity has a level when it passes every check of that level and of those below.
+- **`method: score`** is a grade. The score is the share of the checks' `weight` that passes, from 0 to 100 and rounded down. A level starts at its `minScore`. A check with a `level` is needed for that level, whatever the score.
+
+What each result means:
+
+| Result | On the ladder | In the score |
+|---|---|---|
+| Pass | Counts | Counts as passed |
+| Fail | Keeps the entity below the check's level | Counts as failed |
+| Unknown | Keeps it below the check's level | Doesn't count |
+| Exempt | Counts as a pass | Counts as passed |
+| Not applicable (`when` is false) | Doesn't count | Doesn't count |
+| Upcoming (before `startsOn`) | Doesn't count | Doesn't count |
+
+With the method `score`, an entity has "Not enough data" when less than `minKnown` percent of the weight is known.
+
+## Expressions
+
+`expression` and `when` are [CEL](https://cel.dev), and read:
+
+- **`entity`:** the entity as the catalog answers it, with full refs and relations.
+- **`facts`:** what plugins know about it, each by its whole name, such as `facts.vulnerabilities.critical`.
+- **`now`:** the time.
+
+```cel
+// Has a description.
+entity.metadata.?description.orValue("") != ""
+
+// Deployed in the last 30 days. Never deployed fails.
+now - facts.deployments.lastSucceededAt < duration("720h")
+
+// Was deployed at least once.
+facts.deployments.lastSucceededAt != null
+
+// Is part of the payments domain, at any depth.
+within(entity, "domain:payments")
+
+// Runs in production: good for a when.
+tier(entity) == "production"
+```
+
+They have [the functions every kigumi expression has](../guides/expressions.md#functions). An expression can cost at most 10000.
+
+A fact is in one of three states:
+
+- **Known:** it has a value, and is not older than its plugin allows.
+- **None (`null`):** the plugin looked and there is nothing, such as for a service that was never deployed. An expression that needs a value then fails. To treat it another way, compare with `null`.
+- **Unknown:** no plugin has an answer, or the answer is too old. The check is unknown, unless the rest of the expression decides it.
+
+An expression that can't be worked out, such as one that reads a field that isn't there, is unknown too. Write `has(entity.spec.system)` first, or `entity.spec.?system.orValue("")`.
+
+### Where facts come from
+
+Any plugin can offer facts with the contract `fact-source.v1`. [Facts about entities](../../kigumi/docs/plugins/providing.md#facts-about-entities) shows how to write one.
+
+When several plugins offer the same fact, the first in `kigumi.yml` that has a value counts. `GET /_kigumi/health` tells when one doesn't answer, or offers a fact with another type than the first.
+
+## Exemptions
+
+An exemption excuses entities from some checks, with a reason and an end:
+
+```yaml
+apiVersion: scorecard.kigumi/v1
+kind: ScorecardExemption
+metadata: {name: legacy-billing, namespace: kigumi-system}
+spec:
+  owner: admins
+  scorecard: kigumi-system/production-ready
+  checks: [deployed-recently]
+  match: {kinds: [component], names: [legacy-billing]}
+  reason: It is replaced this year, so it only gets security fixes.
+  expires: 2026-12-31
+```
+
+It is in the scorecard's own namespace. So whoever answers for a scorecard decides who is exempt, and a team can't excuse itself from the platform's standards.
+
+## Which entities a scorecard is for
+
+A scorecard is for the entities of its own namespace that its `match` selects. One in a [global namespace](#configuration) is for every namespace. So a team can write scorecards for itself, never for another team.
+
+`match` is an [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors). It can't use `me` or `my-groups`, since a result is the same for everyone.
+
+### Who can see a scorecard
+
+A scorecard is an entity, so people see the ones they can read in the catalog. Share a platform's scorecard with everyone it measures, with [`metadata.access`](../permission-rbac/docs/policies.md#resource-side-grants-metadataaccess):
+
+```yaml
+metadata:
+  name: production-ready
+  namespace: kigumi-system
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+```
+
+## Changing a scorecard
+
+`kigumi catalog validate --server` checks the scorecards, scales and exemptions in a change: the expressions, the facts, the levels and the ids. It also tells what merging it would do:
+
+```text
+scorecards.yaml:1: warning: scorecard.scorecard.kigumi:kigumi-system/production-ready:
+  merged, this scorecard would change the level of 12 entities (2 up, 10 down),
+  8 in default, 4 in team-a. (scorecards)
+```
+
+- You get counts and namespaces, never names. Whoever reads the CI log might not be allowed to see the entities.
+- Facts that are marked sensitive are left out as unknown, since the counts could give their values away.
+- At most 20,000 entities for each scorecard are tried, for up to 9 seconds. If there are more, it says so.
+- Exemptions in the catalog count. A change to an exemption alone shows no counts.
+
+To make a scorecard stricter without a surprise, give the new check a `startsOn` date. Until then it lowers no level.
+
+## The kinds
+
+<!-- kinds: Made from the schemas by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this part. -->
+
+```mermaid
+flowchart TB
+    ratingscale_scorecard_kigumi("<b>RatingScale</b>"):::plugin
+    group("<b>Group</b>"):::core
+    user("<b>User</b>"):::user
+    scorecard_scorecard_kigumi("<b>Scorecard</b>"):::plugin
+    scorecardexemption_scorecard_kigumi("<b>ScorecardExemption</b>"):::plugin
+
+    ratingscale_scorecard_kigumi -- "ownedBy" --> group
+    ratingscale_scorecard_kigumi -- "ownedBy" --> user
+    scorecard_scorecard_kigumi -- "ownedBy" --> group
+    scorecard_scorecard_kigumi -- "ownedBy" --> user
+    scorecard_scorecard_kigumi -- "ratesWith" --> ratingscale_scorecard_kigumi
+    scorecardexemption_scorecard_kigumi -- "ownedBy" --> group
+    scorecardexemption_scorecard_kigumi -- "ownedBy" --> user
+    scorecardexemption_scorecard_kigumi -- "exemptsFrom" --> scorecard_scorecard_kigumi
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+<!-- /kinds -->
+
+### Scorecard
+
+| Field | Description |
+|---|---|
+| `spec.owner` | Who answers for it, a group or a user (`user:<name>`). Required. |
+| `spec.match` | [Which entities it is for](#which-entities-a-scorecard-is-for), with 1 to 20 `kinds`. Required. |
+| `spec.method` | `checks`, the default, or `score`: [how a level is reached](#two-ways-to-reach-a-level). |
+| `spec.scale` | The [levels](#levels): one of `preset`, `ref` and `levels`. |
+| `spec.scale.preset` | A built-in scale. |
+| `spec.scale.ref` | A `RatingScale` in the same namespace or a global one. |
+| `spec.scale.levels` | Levels of its own, as in a [RatingScale](#ratingscale). |
+| `spec.scale.unrated` | With `levels`, what to call an entity below the first one. |
+| `spec.minKnown` | With `method: score`, the percentage of the weight that must be known for a level. 80 by default. |
+| `spec.checks` | 1 to 50 checks. Required. |
+| `spec.checks[].id` | What exemptions and the history call the check. A new id is a new check. Required. |
+| `spec.checks[].title` | What people see, up to 80 characters. Required. |
+| `spec.checks[].level` | The id of the level that needs it. Without one, it only counts in the score. |
+| `spec.checks[].weight` | How much it counts in the score, 1 to 100. 1 by default. |
+| `spec.checks[].when` | An expression, true for the entities the check is for. |
+| `spec.checks[].expression` | An [expression](#expressions), true when the entity passes. Required. |
+| `spec.checks[].message` | What to do to pass, up to 300 characters. Required. |
+| `spec.checks[].url` | Where to read more. |
+| `spec.checks[].startsOn` | The day it starts to count, such as `2026-06-01`, in [kigumi's time zone](../../kigumi/docs/time-zones.md). |
+| `spec.goals` | Up to 20 goals: what to reach by when. |
+| `spec.goals[].id` | Unique in the scorecard. Required. |
+| `spec.goals[].title` | What people see. Required. |
+| `spec.goals[].level` | The id of the level to reach. Required. |
+| `spec.goals[].by` | The last day to reach it. Required. |
+| `spec.goals[].percent` | How many of the entities must reach it. 100 by default. |
+| `spec.goals[].match` | Which of the scorecard's entities it is for. All by default. |
+| `spec.badge` | Show the level as a badge on the entities' pages. Only in a global namespace. |
+
+### RatingScale
+
+| Field | Description |
+|---|---|
+| `spec.owner` | Who answers for it, a group or a user. Required. |
+| `spec.levels` | 1 to 10 levels, lowest first. Required. |
+| `spec.levels[].id` | What scorecards call the level. Required. |
+| `spec.levels[].title` | What people see, up to 40 characters. Required. |
+| `spec.levels[].color` | `gray`, `red`, `orange`, `yellow`, `lime`, `green`, `teal`, `blue`, `purple`, `pink`, `bronze`, `silver` or `gold`. Required. |
+| `spec.levels[].icon` | One of kigumi's icons. |
+| `spec.levels[].minScore` | The score the level starts at. Every level needs one for `method: score`. |
+| `spec.unrated` | What to call an entity below the first level. `Not rated` by default. |
+
+### ScorecardExemption
+
+| Field | Description |
+|---|---|
+| `spec.owner` | Who answers for it, a group or a user. Required. |
+| `spec.scorecard` | The scorecard, in the exemption's own namespace, as `<namespace>/<name>`. Required. |
+| `spec.checks` | The ids of the checks it is about. Required. |
+| `spec.match` | Which entities it excuses, with `kinds`. Required. |
+| `spec.reason` | Why, up to 500 characters. Required. |
+| `spec.expires` | The last day it counts, at most a year ahead. Required. |
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `globalNamespaces` | none | Namespaces whose scorecards are for every namespace, such as `kigumi-system`. Every scorecard can use their scales. |
+| `defaultScale` | `{preset: medals}` | The levels of a scorecard without a `scale`: a `preset`, or a `ref` to a `RatingScale` in a global namespace. |
+
+A scorecard in a global namespace rates the whole catalog. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there.
+
+## Metrics
+
+The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` with `plugin="scorecards"`. It also serves [the SDK's](../sdk/README.md#the-sdks-metrics).
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `scorecards_entities` | gauge | `kind` (`scorecard`, `ratingscale`, `scorecardexemption`), `state` (`applied`, `invalid`) | What the catalog has. An `invalid` one is not applied until it is fixed |
+| `scorecards_fact_reads_total` | counter | `source`, `result` (`success`, `error`) | Times a plugin was asked for facts |
+| `scorecards_validations_total` | counter | `mode` (`load`, `check`) | Requests to check scorecards, scales or exemptions: `load` as the catalog loads, `check` for a change before it is merged |
+| `scorecards_validation_duration_seconds` | histogram | `mode` | How long such a request takes. `check` includes trying the change on the catalog |
+| `scorecards_problems_total` | counter | `mode`, `severity` (`error`, `warning`) | Problems found |
+
+## Development
+
+```sh
+make build   # bin/scorecards and bin/plugin.yml
+make test
+```

@@ -65,6 +65,7 @@ nav:
       - catalog-api-docs: catalog-api-docs/README.md
       - catalog-defaults: catalog-defaults/README.md
       - catalog-validation: catalog-validation/README.md
+      - scorecards: scorecards/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

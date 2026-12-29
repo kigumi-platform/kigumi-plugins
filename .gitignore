@@ -10,6 +10,7 @@ bin/
 /*/catalog
 /*/registry
 /*/scm
+/*/scorecards
 /*/secrets
 /*/secret-store-vault
 /*/catalog-api-docs

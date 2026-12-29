@@ -41,25 +41,30 @@ flowchart TB
     p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>event-intake<br/>notify-webhook<br/>registry<br/>scm<br/>secrets<br/>workflows"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
     p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins("catalog-source-fs<br/>catalog-source-git<br/>catalog-source-ical<br/>catalog-source-signins"):::plugin
+    p_catalog_defaults("<b>catalog-defaults</b>"):::plugin
 
     p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
     p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
     p_catalog -- "catalog-source.v1" --> p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins
+    p_catalog -- "entity-defaults.v1" --> p_catalog_defaults
 
     classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
 ```
 
 ```mermaid
 flowchart TB
-    p_catalog("<b>catalog</b>"):::plugin
-    p_catalog_defaults("<b>catalog-defaults</b>"):::plugin
     p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows("event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
-    p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+    p_catalog("<b>catalog</b>"):::plugin
+    p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>scorecards<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+    p_scorecards("<b>scorecards</b>"):::plugin
+    browser("<b>Browser,<br/>API clients</b>"):::user
 
-    p_catalog -- "entity-defaults.v1" --> p_catalog_defaults
     p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows -- "entity-status.v1" --> p_catalog
-    p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows
+    p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows
+    p_scorecards -- "fact-source.v1" --> p_catalog
+    browser -- "scorecard.v1" --> p_scorecards
 
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
     classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
 ```
 
@@ -70,7 +75,9 @@ flowchart TB
 | `catalog.v1` | [catalog](../catalog/README.md) | Core and most plugins |
 | `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
 | `entity-status.v1` | [catalog](../catalog/README.md) | [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
-| `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
+| `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
+| `fact-source.v1` | [catalog](../catalog/README.md) | [scorecards](../scorecards/README.md) |
+| `scorecard.v1` | [scorecards](../scorecards/README.md) | Pages and API clients |
 
 ## Workflows and delivery
 

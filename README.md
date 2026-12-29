@@ -104,6 +104,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [catalog-api-docs](catalog-api-docs/README.md) | Interactive OpenAPI docs on API pages |
 | [catalog-defaults](catalog-defaults/README.md) | Fills in fields that entities leave out, such as an `env` label |
 | [catalog-validation](catalog-validation/README.md) | Your own rules for catalog entities, shown as problems and checked in CI |
+| [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
 
 ### Workflows and deployments
 

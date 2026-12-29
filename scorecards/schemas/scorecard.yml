@@ -1,0 +1,177 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kigumi-kind: Scorecard
+x-kigumi-api-version: scorecard.kigumi/v1
+x-kigumi-icon: chart
+title: Scorecard spec
+description: >
+  A standard entities are measured against, such as Production ready: which
+  entities it is for, its checks, and the levels they lead to. It measures
+  and blocks nothing. A scorecard in one of the scorecards plugin's
+  globalNamespaces is for every namespace; any other is for its own only.
+  Read by the scorecards plugin; the catalog loads it with extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, match, checks]
+properties:
+  owner:
+    description: Who answers for the scorecard, a group or a user (`user:<name>`).
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
+  match:
+    description: >
+      The entities it is for, an entity selector (kigumi's
+      docs/catalog-entities.md, "Entity selectors"), with `kinds` required.
+      Users and service accounts can't be measured, and `me` and `my-groups`
+      are not allowed: the result is the same for everyone.
+    $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+    required: [kinds]
+    properties:
+      kinds:
+        description: >
+          Kinds, as lowercase kind refs: `component`, `instance`, or another
+          group's with its group.
+        type: array
+        minItems: 1
+        maxItems: 20
+        items:
+          type: string
+          pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+          not: { enum: [user, serviceaccount] }
+  method:
+    description: >
+      How a level is reached. `checks`, the default: by passing every check of
+      the level and of those below. `score`: by the share of the checks'
+      weight that passes, from the level's `minScore` on.
+    enum: [checks, score]
+  scale:
+    description: The levels, in one of three ways. Left out, it is the plugin's `defaultScale`.
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      preset:
+        description: A built-in scale, by its name.
+        enum: [medals, letters, numbers, pass]
+      ref:
+        description: A RatingScale, in the scorecard's own namespace or one of the plugin's `globalNamespaces`.
+        type: string
+        minLength: 1
+        x-kigumi-default-kind: ratingscale.scorecard.kigumi
+        x-kigumi-allowed-kinds: [ratingscale.scorecard.kigumi]
+        x-kigumi-relation: ratesWith
+        x-kigumi-inverse-relation: ratesFor
+      levels:
+        description: Levels of this scorecard's own, lowest first, as in a RatingScale.
+        type: array
+        minItems: 1
+        maxItems: 10
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, title, color]
+          properties:
+            id: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$" }
+            title: { type: string, minLength: 1, maxLength: 40 }
+            color: { enum: [gray, red, orange, yellow, lime, green, teal, blue, purple, pink, bronze, silver, gold] }
+            icon: { type: string, pattern: "^[a-z][a-z0-9-]{0,40}$" }
+            minScore: { type: integer, minimum: 0, maximum: 100 }
+      unrated:
+        description: With `levels`, what to call an entity that has not reached the first one.
+        type: string
+        minLength: 1
+        maxLength: 40
+  minKnown:
+    description: >
+      With the method `score`, the percentage of the checks' weight that must
+      be known for a level. Below it, the result is "Not enough data". 80
+      when left out.
+    type: integer
+    minimum: 1
+    maximum: 100
+  checks:
+    description: What is checked.
+    type: array
+    minItems: 1
+    maxItems: 50
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, title, expression, message]
+      properties:
+        id:
+          description: What exemptions and the history call the check. Unique in the scorecard. A new id is a new check.
+          type: string
+          pattern: "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+        title:
+          description: What people see, such as `Has an owner`.
+          type: string
+          minLength: 1
+          maxLength: 80
+        level:
+          description: >
+            The id of the level that needs it: an entity that fails it stays
+            below, with either method. Without one, the check only counts in
+            the score.
+          type: string
+          minLength: 1
+          maxLength: 32
+        weight:
+          description: How much it counts in the score, 1 when left out.
+          type: integer
+          minimum: 1
+          maximum: 100
+        when:
+          description: A CEL expression, true for the entities the check is for. For the others it does not apply and does not count.
+          type: string
+          minLength: 1
+          maxLength: 2000
+        expression:
+          description: A CEL expression over `entity`, `facts` and `now`, true when the entity passes.
+          type: string
+          minLength: 1
+          maxLength: 2000
+        message:
+          description: What to do to pass, shown on each entity that fails.
+          type: string
+          minLength: 1
+          maxLength: 300
+        url:
+          description: Where to read more, such as a guide.
+          type: string
+          format: uri
+          pattern: "^https?://"
+          maxLength: 2048
+        startsOn:
+          description: The day it starts to count, such as `2026-06-01`. Until then people see it as coming up.
+          type: string
+          format: date
+  goals:
+    description: What to reach by when, shown with its progress.
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, title, level, by]
+      properties:
+        id:
+          description: Unique in the scorecard.
+          type: string
+          pattern: "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+        title: { description: "What people see, such as `Critical services are Silver`.", type: string, minLength: 1, maxLength: 80 }
+        level: { description: The id of the level to reach., type: string, minLength: 1, maxLength: 32 }
+        by: { description: "The last day to reach it, such as `2026-06-01`.", type: string, format: date }
+        percent: { description: "How many of its entities must reach it, 100 percent when left out.", type: integer, minimum: 1, maximum: 100 }
+        match:
+          description: Which of the scorecard's entities it is for, an entity selector. All of them when left out.
+          $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+  badge:
+    description: >
+      Show the level as a badge on the entities' pages. Only for a scorecard
+      in one of the plugin's `globalNamespaces`; with several, the first by
+      name counts.
+    type: boolean

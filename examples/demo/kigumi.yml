@@ -232,7 +232,7 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; DefaultRule; IncomingWebhook
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:
@@ -304,6 +304,12 @@ plugins:
     requires: [catalog.v1]
     config:
       globalNamespaces: [kigumi-system]   # the platform's rules apply everywhere; a team's in its own namespace only
+
+  - name: scorecards             # Scorecard entities (git-catalog/scorecards.yaml) measure the catalog's services
+    run: ../../scorecards/bin/scorecards
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

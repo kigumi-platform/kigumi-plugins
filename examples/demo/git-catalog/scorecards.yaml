@@ -1,0 +1,37 @@
+# The platform's scorecards, in kigumi-system, so they are for every
+# namespace (the scorecards plugin's globalNamespaces). They measure and
+# block nothing.
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: production-ready
+  namespace: kigumi-system
+  title: Production ready
+  description: What a service needs before customers depend on it.
+  access:                          # everyone can see what is asked of their services
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  badge: true
+  checks:
+    - id: described
+      title: Has a description
+      level: bronze
+      expression: entity.metadata.?description.orValue("") != ""
+      message: Add metadata.description, so others know what it is for.
+    - id: in-a-system
+      title: Belongs to a system
+      level: silver
+      expression: has(entity.spec.system)
+      message: Set spec.system to the system it is part of.
+    - id: no-catalog-errors
+      title: No errors in the catalog
+      level: silver
+      expression: facts.catalog.errors == 0
+      message: Fix the errors on its page.
+    - id: production-lifecycle
+      title: Is in production
+      level: gold
+      expression: entity.spec.?lifecycle.orValue("") == "production"
+      message: Set spec.lifecycle to production once customers can rely on it.

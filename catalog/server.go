@@ -13,6 +13,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -169,6 +170,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/repositories/lookup", s.handleRepositoryLookup)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/kinds", s.handleKinds)
+	(&facts.Source{Facts: s.offeredFacts, Read: s.readFacts}).Routes(s.api)
 	s.api.HandleFunc("GET /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleListStatus)
 	s.api.HandleFunc("PUT /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleSetStatus)
 	s.api.HandleFunc("DELETE /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleClearStatus)
@@ -514,7 +516,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     buildinfo.Version(),
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
-		"provides":    []string{"catalog.v1", pickerCapability, statusCapability},
+		"provides":    []string{"catalog.v1", pickerCapability, statusCapability, facts.Capability},
 		"requires":    []string{"catalog-source.v1"},
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"whenDown":    map[string]string{"catalog-source.v1": "stale", "permission.v1": "refuse", "catalog-entity-ui.v1": "stale", "entity-validator.v1": "hide", "entity-defaults.v1": "stale"},
