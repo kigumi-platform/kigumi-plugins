@@ -110,6 +110,9 @@ func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 			if ctx.Err() == nil {
 				s.keepValidated(x, probs, !again)
 				s.countIndex(s.index())
+				if !again {
+					s.tellFacts(x)
+				}
 			}
 			if again {
 				next = soon

@@ -138,6 +138,7 @@ type enginePage struct {
 	next    string
 	refresh *refresh
 	none    bool // the engine has no runs to show, which is not a failure
+	refused bool // none, as the caller may not see them
 	down    bool
 	pos     int // items given so far
 }
@@ -161,7 +162,7 @@ func (s *server) listEngine(ctx context.Context, identity string, eng core.Provi
 	case err == nil && (code == http.StatusNotFound || code == http.StatusForbidden):
 		// The operation is optional: an engine without runs to show leaves
 		// it out. And one that refuses the user has none for them.
-		p.none = true
+		p.none, p.refused = true, code == http.StatusForbidden
 		return p
 	case err != nil || code != http.StatusOK:
 		slog.WarnContext(ctx, "workflow engine did not list runs", "engine", eng.Name, "status", code, "err", err)

@@ -244,6 +244,40 @@ With `notify.v1`, a Workflow's owners hear when a pull request from a fork waits
 
 The engine tells people how runs ended and which ones wait. See its README, such as [workflow-dagu's](../workflow-dagu/README.md#notifications).
 
+## In a scorecard
+
+A [scorecard](../scorecards/README.md) can ask how the runs for an entity went, on every engine:
+
+| Fact | Value |
+|---|---|
+| `facts.runs.lastStartedAt` | When a run for it last started |
+| `facts.runs.lastSucceededAt` | When a run for it last succeeded |
+| `facts.runs.lastFailed` | Whether the latest run that ended has failed |
+
+They are for systems, components, instances, resources, APIs, repositories and Workflows. They are `null` when there is no run. Engines delete old runs, so "no run" means none that is kept. A run for an instance doesn't count for its component.
+
+This check passes when the last run didn't fail:
+
+```yaml
+expression: facts.runs.lastFailed == null || !facts.runs.lastFailed
+```
+
+The plugin reads the runs as itself, so grant it what it reads:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: workflows-reads-runs}
+spec:
+  rules:
+    - effect: allow
+      plugins: [workflows]
+      permissions: [catalog.entity.read, workflow.run.read]
+      resources: {types: [catalog-entity], kinds: [system, component, instance, resource, api, repository, workflow]}
+```
+
+Without the grant, the facts are unknown. With it, everyone who can read an entity sees its facts in scorecards, even if they can't see its runs.
+
 ## Checks
 
 The plugin checks every Workflow in the catalog. A mistake that would leave a form field empty shows on the Workflow's page and in `kigumi catalog validate --server`. [Checks](docs/checks.md) lists the problems.

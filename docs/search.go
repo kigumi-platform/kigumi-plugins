@@ -857,16 +857,18 @@ func (s *server) sweep(ctx context.Context) (complete bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	keys := map[string]bool{}
+	keys, unread := map[string]bool{}, map[string]bool{}
 	for _, e := range docs {
 		key := e.Metadata.Namespace + "/" + e.Metadata.Name
 		keys[key] = true
 		if err := s.indexDoc(ctx, e); err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "docs search: cannot index a doc", "doc", key, "err", err)
+			unread[key] = true
 		}
 	}
 	if complete && ctx.Err() == nil {
 		s.index.keep(keys)
+		s.countFacts(docs, unread)
 	}
 	return complete, nil
 }

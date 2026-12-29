@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -16,7 +17,8 @@ import (
 )
 
 // The load test is also a plugin, load-events: only a plugin may publish
-// events. The test asks it to over a socket in its own folder.
+// events. The test asks it to over a socket in its own folder. It is also the
+// company's deploy tool, which scorecards ask about every entity.
 
 const (
 	pluginName = "load-events"
@@ -24,7 +26,8 @@ const (
 )
 
 const manifest = `{
-  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test",
+  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test, and has made-up deployments",
+  "provides": ["deployment-source.v1"],
   "configSchema": {"type": "object", "additionalProperties": false, "required": ["control"], "properties": {"control": {"type": "string", "description": "The socket it takes orders on"}}},
   "events": {"publishes": [{"type": "load-events.tick.v1", "description": "Nothing happened", "visibility": "browser"}]}
 }`
@@ -81,10 +84,31 @@ func servePlugin() error {
 		case "GET /_kigumi/health":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"status": "ok"}`)
+		case "GET /_kigumi/cap/deployment-source.v1/deployments":
+			time.Sleep(toolTakes)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(deployments(r.URL.Query().Get("entity"), time.Now()))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
+}
+
+// toolTakes is how long the deploy tool takes to answer about one entity.
+const toolTakes = 5 * time.Millisecond
+
+// deployments is deployment-source.v1's answer: every instance was deployed
+// in the last 100 days, always the same ones on the same day.
+func deployments(ref string, now time.Time) map[string]any {
+	ans := map[string]any{"source": map[string]any{"title": "Load test"}, "items": []any{}}
+	if strings.HasPrefix(ref, "instance:") {
+		h := fnv.New32a()
+		_, _ = io.WriteString(h, ref)
+		at := now.AddDate(0, 0, -int(h.Sum32()%100)).UTC().Format(time.RFC3339)
+		d := map[string]any{"id": ref, "version": "1.0.0", "status": "succeeded", "startedAt": at, "finishedAt": at}
+		ans["current"], ans["items"] = d, []any{d}
+	}
+	return ans
 }
 
 var ordersOnce sync.Once

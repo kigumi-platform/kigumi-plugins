@@ -20,6 +20,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
@@ -127,6 +128,8 @@ func runServer(addr, name, token, rawConfig, core string) error {
 		w := catalog.NewWatcher(s.core, token, catalog.WatcherOptions{})
 		w.On([]string{docKind}, func(catalog.Change) { s.reindexSoon() })
 		go w.Run(ctx)
+		s.events = events.NewPublisher(s.core, token)
+		go s.events.Run(ctx)
 	}
 	go s.runIndex(ctx)
 	slog.Info("listening", "addr", ln.Addr().String())

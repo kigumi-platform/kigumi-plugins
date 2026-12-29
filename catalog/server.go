@@ -94,6 +94,8 @@ type server struct {
 	health       health.Conditions
 	events       *events.Publisher         // nil without core: no change events
 	statuses     *statusStore              // what plugins observe about entities (see status.go)
+	toldMu       sync.Mutex                // a loop of the config before may still end
+	toldFacts    map[string]factCounts     // what scorecards were told of (tellFacts)
 	teller       *teller                   // with PostgreSQL, which replicas share (see teller.go)
 	refreshNow   chan struct{}             // holds one: read the sources now
 	configured   atomic.Bool               // it has a config; idx may be nil while it loads for the first time
@@ -524,7 +526,7 @@ func (s *server) manifest() map[string]any {
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
+		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}, "provides": []string{facts.Changed}},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{

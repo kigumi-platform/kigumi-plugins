@@ -149,6 +149,15 @@ An expression that can't be worked out, such as one that reads a field that isn'
 
 ### Where facts come from
 
+These plugins offer facts:
+
+| Fact | Plugin |
+|---|---|
+| `facts.catalog.errors`, `facts.catalog.warnings` | [catalog](../catalog/docs/reference.md#in-a-scorecard) |
+| `facts.deployments.lastSucceededAt`, `facts.deployments.lastProductionAt`, `facts.deployments.failing`, `facts.deployments.healthy`, `facts.deployments.inSync` | [deployments](../deployments/README.md#in-a-scorecard) |
+| `facts.docs.count`, `facts.docs.pages`, `facts.docs.brokenLinks` | [docs](../docs/README.md#in-a-scorecard) |
+| `facts.runs.lastStartedAt`, `facts.runs.lastSucceededAt`, `facts.runs.lastFailed` | [workflows](../workflows/README.md#in-a-scorecard) |
+
 Any plugin can offer facts with the contract `fact-source.v1`. [Facts about entities](../../kigumi/docs/plugins/providing.md#facts-about-entities) shows how to write one.
 
 When several plugins offer the same fact, the first in `kigumi.yml` that has a value counts. `GET /_kigumi/health` tells when one doesn't answer, or offers a fact with another type than the first.

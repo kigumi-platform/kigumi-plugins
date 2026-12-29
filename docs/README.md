@@ -65,6 +65,26 @@ Everyone who can read the entity can read its pages.
 
 An entity without docs that the user can read has no Docs tab. To show it anyway, set [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) in the catalog.
 
+## In a scorecard
+
+A [scorecard](../scorecards/README.md) can ask what docs a domain, system, component, resource, API or repository has:
+
+| Fact | Value |
+|---|---|
+| `facts.docs.count` | How many docs are about it |
+| `facts.docs.pages` | How many pages they have together |
+| `facts.docs.brokenLinks` | How many of their links lead to no page |
+
+This check passes when there is a doc and all its links work:
+
+```yaml
+expression: facts.docs.count > 0 && facts.docs.brokenLinks == 0
+```
+
+- **They are counted when search looks at the docs,** so they change [as fast as search does](#when-search-finds-changes).
+- **When a doc can't be read,** only `facts.docs.count` is new. The others keep their last value until it is too old.
+- **The plugin counts the docs it can read itself.** With policies, let it read every Documentation entity. Everyone who can read an entity can see its numbers in scorecards.
+
 ## Configuration
 
 | Key | Default | Description |

@@ -56,6 +56,7 @@ func (s *server) resolveEntities(ctx context.Context, checks []Check) error {
 	if s.core == nil {
 		return errEntities
 	}
+	asker := ctx
 	ctx, cancel := context.WithTimeout(ctx, entityReadTimeout)
 	defer cancel()
 	cc := &catalog.Client{Core: s.core.base, Token: s.core.token, HTTP: s.core.client}
@@ -81,7 +82,9 @@ func (s *server) resolveEntities(ctx context.Context, checks []Check) error {
 			case err == nil && json.Unmarshal(raw, &e) == nil:
 				s.metrics.entityReads.WithLabelValues("found").Inc()
 			default:
-				s.metrics.entityReads.WithLabelValues("error").Inc()
+				if asker.Err() == nil { // a caller that gave up is no error
+					s.metrics.entityReads.WithLabelValues("error").Inc()
+				}
 				mu.Lock()
 				failed = errors.Join(failed, err)
 				mu.Unlock()

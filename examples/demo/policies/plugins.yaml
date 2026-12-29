@@ -99,3 +99,19 @@ spec:
   role: plugin-reader
   plugins: [secret-store-vault]
   resources: {types: [catalog-entity], kinds: [secretstore, group]}
+---
+# What scorecards ask about deployments and runs, the plugins that answer
+# read as themselves (git-catalog/scorecards.yaml).
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: facts-for-scorecards}
+spec:
+  rules:
+    - effect: allow
+      plugins: [deployments]
+      permissions: [deployment-source.history.read]
+      resources: {types: [catalog-entity], kinds: [component, instance, resource]}
+    - effect: allow
+      plugins: [workflows]
+      permissions: [catalog.entity.read, workflow.run.read]
+      resources: {types: [catalog-entity], kinds: [system, component, instance, resource, api, repository, workflow]}

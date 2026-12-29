@@ -22,6 +22,10 @@ type world struct {
 	down    map[string]int // a source answering this status
 	noList  bool           // core cannot list the sources
 	asked   []string       // source calls, "plugin ref"
+	// asPlugin takes calls without a user, as core makes them for the
+	// plugin itself, which may not read the entity path denied.
+	asPlugin bool
+	denied   string
 }
 
 var catalogFixture = map[string]string{
@@ -68,6 +72,13 @@ func newWorld(t *testing.T) *world {
 	return wd
 }
 
+// set changes what the core answers.
+func (wd *world) set(f func()) {
+	wd.mu.Lock()
+	defer wd.mu.Unlock()
+	f()
+}
+
 func (wd *world) serveCore(w http.ResponseWriter, r *http.Request) {
 	wd.mu.Lock()
 	defer wd.mu.Unlock()
@@ -87,7 +98,7 @@ func (wd *world) serveCore(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/_kigumi/cap/catalog.v1/entities/"):
 		path := strings.TrimPrefix(p, "/_kigumi/cap/catalog.v1/entities/")
 		body, ok := catalogFixture[path]
-		if !ok || user == "" || user == "bob" && wd.hidden[path] {
+		if !ok || user == "" && (!wd.asPlugin || path == wd.denied) || user == "bob" && wd.hidden[path] {
 			http.NotFound(w, r)
 			return
 		}
@@ -142,7 +153,7 @@ func TestProtocol(t *testing.T) {
 		Optional []string
 	}
 	decodeBody(t, wd.call("GET", "/_kigumi/manifest", ""), &m)
-	if m.Name != "deployments" || strings.Join(m.Provides, ",") != "catalog-entity-ui.v1,badge.v1" || m.Optional[0] != sourceCapability {
+	if m.Name != "deployments" || strings.Join(m.Provides, ",") != "catalog-entity-ui.v1,badge.v1,fact-source.v1" || m.Optional[0] != sourceCapability {
 		t.Errorf("manifest %+v", m)
 	}
 	if rec := wd.call("GET", "/_kigumi/health", ""); rec.Code != 503 {

@@ -24,6 +24,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -104,6 +106,11 @@ type server struct {
 	health health.Conditions
 	// reindex has runIndex look at the docs at once (reindexSoon).
 	reindex chan struct{}
+
+	// facts is what facts.go counted for scorecards; events, nil without
+	// core, tells them of changes.
+	facts  atomic.Pointer[factState]
+	events *events.Publisher
 }
 
 func newServer(token string) *server {
@@ -120,6 +127,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/presence", s.handlePresence)
+	(&facts.Source{Facts: s.offeredFacts, Read: s.readFacts}).Routes(s.mux)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -357,12 +365,12 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     buildinfo.Version(),
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
-		"provides":    []string{extensionCapability},
+		"provides":    []string{extensionCapability, facts.Capability},
 		"requires":    []string{"catalog.v1", "docs-source.v1"},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
-		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}, "provides": []string{facts.Changed}},
 		"optional":   []string{diagramCapability},
 		"whenDown":   map[string]string{"catalog.v1": "refuse", "docs-source.v1": "refuse", "diagram.v1": "hide"},
 		"public":     []string{"/-/assets/"}, // the tab, loaded by sandboxed frames

@@ -20,6 +20,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -142,6 +144,13 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+
+	// facts is what facts.go reads for scorecards; events tells them of
+	// changes.
+	facts  *facts.PerEntity
+	places memo[*place]
+	tierOf memo[string]
+	events *events.Publisher
 }
 
 func newServer(token string) *server {
@@ -154,6 +163,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
+	s.initFacts()
 	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -283,7 +293,7 @@ func (s *server) manifest() map[string]any {
 		"version":     buildinfo.Version(),
 		"description": "A Deployments tab on catalog instances, with what each deploy tool says is live there and went before, and a grid of the instances on the components and resources they are instances of",
 		"title":       "Deployments",
-		"provides":    []string{capability, badgeCapability},
+		"provides":    []string{capability, badgeCapability, facts.Capability},
 		"badges":      []map[string]string{{"id": statusBadgeID, "scope": "entity", "title": "Deploying, failed or degraded"}},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
@@ -291,6 +301,7 @@ func (s *server) manifest() map[string]any {
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, sourceCapability: {permissions.DeploymentSourceHistoryRead}},
+		"events":     map[string]any{"subscribes": []string{deploymentChanged, catalog.EntityChanged}, "provides": []string{facts.Changed}},
 		"mount":      defaultPrefix,
 		"public":     []string{"/assets/"}, // the tab's module, which the catalog loads without a session
 		"api":        map[string]any{"openapi": "/openapi.yml"},

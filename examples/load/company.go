@@ -133,8 +133,7 @@ func (c *company) organization(w *bufio.Writer) {
 	fmt.Fprint(w, scorecard)
 }
 
-// scorecard measures all that teams own, with a fact and what the catalog
-// knows of the hierarchy.
+// scorecard measures all that teams own, with facts of several plugins.
 const scorecard = `---
 apiVersion: scorecard.kigumi/v1
 kind: Scorecard
@@ -153,6 +152,8 @@ spec:
     - {id: clean, title: No catalog errors, level: silver, message: Fix the errors on its page., expression: facts.catalog.errors == 0}
     - {id: tidy, title: No catalog warnings, level: gold, message: Fix the warnings on its page., expression: facts.catalog.warnings == 0}
     - {id: live, title: In production, level: gold, message: Set spec.lifecycle., when: entity.kind == "Component", expression: entity.spec.lifecycle == "production"}
+    - {id: deployed, title: Deployed lately, level: gold, message: Deploy it., when: 'entity.kind in ["Component", "Instance"]', expression: 'now - facts.deployments.lastProductionAt < duration("2160h")'}
+    - {id: documented, title: Has docs, level: gold, message: Write a runbook., when: entity.kind == "Component", expression: facts.docs.count > 0}
 `
 
 // measured is how many entities scorecard is for.

@@ -30,8 +30,23 @@ spec:
       level: silver
       expression: facts.catalog.errors == 0
       message: Fix the errors on its page.
+    - id: documented
+      title: Has docs
+      level: silver
+      expression: facts.docs.count > 0 && facts.docs.brokenLinks == 0
+      message: Write a runbook and add a Documentation entity for it. Fix its broken links.
     - id: production-lifecycle
       title: Is in production
       level: gold
       expression: entity.spec.?lifecycle.orValue("") == "production"
       message: Set spec.lifecycle to production once customers can rely on it.
+    - id: deployed-recently
+      title: Production was deployed in the last 90 days
+      level: gold
+      expression: now - facts.deployments.lastProductionAt < duration("2160h")
+      message: Deploy to production, so you know that it still works.
+    - id: last-run-succeeded
+      title: The last workflow run didn't fail
+      level: gold
+      expression: facts.runs.lastFailed == null || !facts.runs.lastFailed
+      message: Open its Runs tab, and fix what failed.

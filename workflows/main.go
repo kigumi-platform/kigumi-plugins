@@ -150,6 +150,7 @@ func runServer(addr, name, token string, records store.Options, rawConfig, core 
 		s.audit = audit.New(s.core, token, audit.WithHTTP(s.client))
 		go s.audit.Run(ctx)
 		s.startTriggers(ctx)
+		go s.runFacts(ctx)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

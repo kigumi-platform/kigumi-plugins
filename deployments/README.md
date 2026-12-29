@@ -63,6 +63,42 @@ It counts only what the person may see. The catalog's layout can move it, or lea
 - **Deployments:** each tool asks for `deployment-source.history.read` on the entity. If someone lacks it, the tool's section shows that, and the grid leaves the tool out. When every tool refuses, there is no tab.
 - **Logs of a run** still need the workflow permissions.
 
+## In a scorecard
+
+A [scorecard](../scorecards/README.md) can ask how the deployments of an instance, a component or a resource go. The facts cover the entity and all its instances, from every deploy tool:
+
+| Fact | Value |
+|---|---|
+| `facts.deployments.lastSucceededAt` | When it was last deployed with success, in any environment |
+| `facts.deployments.lastProductionAt` | The same, in an environment of the tier `production` |
+| `facts.deployments.failing` | In how many places the latest deployment that ended has failed |
+| `facts.deployments.healthy` | Whether everything live is healthy. Known only for tools that watch health |
+| `facts.deployments.inSync` | Whether everything live is what is declared, such as in git. Known only for tools that compare them |
+
+This check passes when production was deployed in the last 90 days:
+
+```yaml
+expression: now - facts.deployments.lastProductionAt < duration("2160h")
+```
+
+While a deploy tool doesn't answer, no value changes, since the missing answer may be the latest.
+
+The plugin reads these as itself, so grant it what it reads:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: deployments-reads-deployments}
+spec:
+  rules:
+    - effect: allow
+      plugins: [deployments]
+      permissions: [catalog.entity.read, deployment-source.history.read]
+      resources: {types: [catalog-entity], kinds: [component, instance, resource, environment]}
+```
+
+Without the grant, the facts are unknown. With it, everyone who can read an entity sees its facts in scorecards, even if they can't see its deployments. Leave out what they shouldn't learn about.
+
 ## Configuration
 
 | Key | Default | Description |

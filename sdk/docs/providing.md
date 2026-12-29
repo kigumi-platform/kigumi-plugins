@@ -56,6 +56,26 @@ Put `facts.Capability` in your manifest's `provides`. A scorecard's check then r
 - **The package checks the rest:** the request, that no person calls it, and that each value has its fact's type. It logs a wrong value and leaves it out.
 - **Publish `facts.Changed`** when you learn of a change, with [`events`](events.md#events). List it in `events.provides`.
 
+**When you look entities up one by one,** such as by asking another plugin about each, let `PerEntity` do the rest. It reads several at once and answers in time. It keeps what it read for 30 minutes, or until you say that something changed:
+
+```go
+per := &facts.PerEntity{
+	// The facts of one entity, and the refs of others they were made of.
+	Read: func(ctx context.Context, ref string) ([]facts.Value, []string, error) {
+		return lookUpOne(ctx, ref)
+	},
+}
+src := &facts.Source{Facts: offered, Read: per.Answer}
+
+// When you hear that ref changed:
+publisher.Publish(facts.ChangedEvents(per.Changed(ref))...)
+
+// Reads later what couldn't be read in time.
+go per.Run(ctx, func(refs []string) { publisher.Publish(facts.ChangedEvents(refs)...) })
+```
+
+Return a `facts.Away` error when your tool is down, so `Run` tries again. Return `facts.Failed` when trying again won't help. People see the text of both. Any other error is only logged, and tried again.
+
 [Facts about entities](../../../kigumi/docs/plugins/providing.md#facts-about-entities) says how to choose good ones.
 
 ## `workflowfields`

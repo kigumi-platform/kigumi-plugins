@@ -26,6 +26,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -128,6 +130,11 @@ type server struct {
 	gateAnswers *prometheus.CounterVec
 	gateErrors  *prometheus.CounterVec
 
+	// facts is what facts.go reads for scorecards; events tells them of
+	// changes.
+	facts  *facts.PerEntity
+	events *events.Publisher
+
 	// evaluator starts the runs of Workflows' triggers; nil
 	// without core.
 	evaluator        *evaluator
@@ -181,6 +188,7 @@ func newServer(token string, db *store.DB) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers/{id}/values", s.handleLookup)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
+	s.initFacts()
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -368,14 +376,14 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     buildinfo.Version(),
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
-		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability},
+		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability, facts.Capability},
 		"badges":      []map[string]string{{"id": runsBadgeID, "scope": "entity", "title": "Runs in progress, or the latest failed"}},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		// Workflows' triggers start runs on the changes the
 		// scm plugin hears of; without it, they start nothing.
 		// Workflows' image triggers, on the pushes the registry plugin
 		// hears of, and event triggers, on the delivery events tools send.
-		"events": map[string]any{"subscribes": append(slices.Concat(scmEvents, registryEvents, deliveryEvents), workflowruns.RunChanged, catalog.EntityChanged)},
+		"events": map[string]any{"subscribes": append(slices.Concat(scmEvents, registryEvents, deliveryEvents), workflowruns.RunChanged, catalog.EntityChanged), "provides": []string{facts.Changed}},
 		"audit":  map[string]any{"types": s.auditTypes()},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.

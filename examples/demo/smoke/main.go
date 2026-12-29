@@ -2840,7 +2840,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 1 && got.Items[0].Ref == "scorecard.scorecard.kigumi:kigumi-system/production-ready" && len(got.Items[0].Levels) == 3 && len(got.Items[0].Checks) == 4 {
+			if got.Complete && len(got.Items) == 1 && got.Items[0].Ref == "scorecard.scorecard.kigumi:kigumi-system/production-ready" && len(got.Items[0].Levels) == 3 && len(got.Items[0].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2849,7 +2849,8 @@ func scorecards(alice, bob *user) {
 			}
 		}
 	}
-	const results = "/api/_cap/scorecard.v1/entities/component/default/invoices/results"
+	// receipts has docs, deployments and runs, so every fact is known.
+	const results = "/api/_cap/scorecard.v1/entities/component/default/receipts/results"
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 		var got struct {
 			Items []struct {
@@ -2858,11 +2859,19 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 1 && got.Items[0].State == "rated" && len(got.Items[0].Checks) == 4 {
-			break
+		if len(got.Items) == 1 && got.Items[0].State == "rated" && len(got.Items[0].Checks) == 7 {
+			status := map[string]string{}
+			unknown := false
+			for _, c := range got.Items[0].Checks {
+				status[c.ID] = c.Status
+				unknown = unknown || c.Status == "unknown"
+			}
+			if !unknown && status["documented"] == "pass" {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
-			fail(alice, http.MethodGet, results, fmt.Sprintf("not the result of invoices: %+v", got))
+			fail(alice, http.MethodGet, results, fmt.Sprintf("not the result of receipts: %+v", got))
 			return
 		}
 	}
