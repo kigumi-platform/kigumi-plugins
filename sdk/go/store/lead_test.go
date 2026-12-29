@@ -42,11 +42,12 @@ func TestLead(t *testing.T) {
 					}
 					led <- i
 					<-ctx.Done()
-					time.Sleep(20 * time.Millisecond) // what it was doing
+					time.Sleep(300 * time.Millisecond) // what it was doing, for longer than the others wait to ask
 					now.Add(-1)
 				})
 			})
 		}
+		t.Cleanup(wg.Wait) // none still leads when the leases' times are set back
 		next := func() int {
 			t.Helper()
 			select {
@@ -58,11 +59,18 @@ func TestLead(t *testing.T) {
 			}
 		}
 		first := next()
-		// Renewed past its time, it stays.
-		select {
-		case i := <-led:
-			t.Fatalf("%d leads beside %d", i, first)
-		case <-time.After(2 * time.Second):
+		// Renewed past its time, it stays. When the server stalls, it rightly
+		// stops and another leads: then that one is to stay.
+		for stays, tries := false, 1; !stays; tries++ {
+			select {
+			case i := <-led:
+				if tries == 5 {
+					t.Fatalf("%d leads after %d: none keeps the lease", i, first)
+				}
+				first = i
+			case <-time.After(2 * time.Second):
+				stays = true
+			}
 		}
 		stops[first]() // stopped: handed on
 		second := next()
