@@ -85,3 +85,7 @@ gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.6 h1:Ku57rKfzpcmfUQybuTDxsAgdAyykvSF/dQSohvLPS3E=
+kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.6/go.mod h1:0Nak0PLkrm3jrdfFyBDK43evwAOS8GFEdgQEXOHrJbw=
+kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.6 h1:ard6MGH5UI+nsGtK5xwSlIwBYq0wgm2KHTYfUPL0uTg=
+kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.6/go.mod h1:Njh7LLHDwDIDQ8qmJfBohkDd0btV5+nkM2ZTuY913so=
