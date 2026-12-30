@@ -23,6 +23,7 @@ type scMetrics struct {
 	sweeps      *prometheus.HistogramVec
 	standing    *prometheus.GaugeVec
 	lastSweep   *prometheus.GaugeVec
+	told        *prometheus.CounterVec
 }
 
 // kindLabels are the plugin's kinds as metrics name them.
@@ -45,6 +46,7 @@ func (s *server) initMetrics() {
 		standing:  r.Gauge("results", "Entities by scorecard, state (rated, notEnoughData or notApplicable) and level, empty below the first. Only the replica that works them out tells.", "scorecard", "state", "level"),
 		lastSweep: r.Gauge("last_sweep_timestamp_seconds", "When each scorecard was last applied to the whole catalog.", "scorecard"),
 	}
+	m.told = r.Counter("notifications_total", "Notifications to owners, by topic and result: sent, refused, failed (tried again) or not_installed (no notify.v1).", "topic", "result")
 	m.measures = r.Counter("measured_total", "Entities measured on a scorecard.").WithLabelValues()
 	for _, why := range []string{becauseCard, becauseEntity, becauseFact} {
 		m.moves.WithLabelValues(why)

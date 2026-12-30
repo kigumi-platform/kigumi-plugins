@@ -3,7 +3,8 @@
 // replicas of core and of a plugin, restarts PostgreSQL and drops its
 // connections. After each it checks that they are still signed in, that no
 // request failed longer than the load balancer needs to notice, and that
-// every change reached a watcher and an endpoint outside, once.
+// every change reached a watcher and an endpoint outside, once, and was
+// measured on a scorecard.
 //
 // It works on a copy of the example and leaves nothing behind. Run it from
 // examples/ha, as make failover does, with the bundle image built. COMPOSE
@@ -22,6 +23,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -88,6 +90,7 @@ type test struct {
 	visits  *visitor
 	watched *watcher
 	changes *changer
+	rated   map[string]bool // the changes with a result
 }
 
 func newTest() (*test, error) {
@@ -108,9 +111,10 @@ func newTest() (*test, error) {
 	}
 	jar, _ := cookiejar.New(nil)
 	t := &test{dir: dir, project: fmt.Sprintf("kigumi-failover-%d", os.Getpid()), compose: compose,
-		base: "http://127.0.0.1:" + port,
-		env:  append(os.Environ(), "KIGUMI_PORT="+port, "PODMAN_COMPOSE_WARNING_LOGS=false"),
-		http: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+		base:  "http://127.0.0.1:" + port,
+		env:   append(os.Environ(), "KIGUMI_PORT="+port, "PODMAN_COMPOSE_WARNING_LOGS=false"),
+		http:  &http.Client{Jar: jar, Timeout: 10 * time.Second},
+		rated: map[string]bool{}}
 	if err := t.prepare(); err != nil {
 		return t, err
 	}
@@ -183,8 +187,35 @@ spec:
   serviceAccount: failover
   types: [catalog.entity.changed.v1]
   entities: {kinds: [component]}
+---
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata: {name: failover, title: Failover}
+spec:
+  owner: admins
+  match: {kinds: [component]}
+  scale: {preset: pass}
+  checks:
+    - {id: owned, title: Has an owner, level: passed, expression: has(entity.spec.owner), message: Set spec.owner.}
 `, at))
 	if err != nil {
+		return err
+	}
+	// Scorecards, beside each replica of core: one of the two works.
+	conf := filepath.Join(t.dir, "kigumi.yml")
+	b, err := os.ReadFile(conf)
+	if err != nil {
+		return err
+	}
+	const schemas = "        - /usr/lib/kigumi/plugins/notify-webhook/schemas\n"
+	if !strings.Contains(string(b), schemas) {
+		return errors.New("kigumi.yml no longer lists the schemas as expected")
+	}
+	if err := write(conf, strings.Replace(string(b), schemas, schemas+"        - /usr/lib/kigumi/plugins/scorecards/schemas\n", 1)+`
+  - name: scorecards
+    run: /usr/lib/kigumi/plugins/scorecards/scorecards
+    requires: [catalog.v1]
+`); err != nil {
 		return err
 	}
 	webhook := func(name string) string {
@@ -507,7 +538,7 @@ func (t *test) settle(may time.Duration) (away time.Duration, n int, err error) 
 		if len(w)+len(h) > 0 {
 			return fmt.Errorf("of %d changes the watcher misses %v, the endpoint %v", len(names), w, h)
 		}
-		return nil
+		return t.measured(names)
 	})
 	if err != nil {
 		return 0, 0, err
@@ -531,6 +562,29 @@ func (t *test) settle(may time.Duration) (away time.Duration, n int, err error) 
 		return 0, 0, fmt.Errorf("requests failed for %v, want at most %v; the last: %s", away.Round(time.Millisecond), may, last)
 	}
 	return away, len(names), nil
+}
+
+// measured checks that each of names has a result on the scorecard.
+func (t *test) measured(names []string) error {
+	for _, n := range names {
+		if t.rated[n] {
+			continue
+		}
+		b, err := t.get("/api/_cap/scorecard.v1/entities/component/default/" + n + "/results")
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(b, []byte(`"level":"passed"`)) {
+			return fmt.Errorf("%s was not measured on the scorecard: %.200s", n, b)
+		}
+		t.rated[n] = true
+	}
+	// Pages that show them were told.
+	b, err := t.get("/_kigumi/events?all=true&types=scorecard.result.changed.v1&limit=1")
+	if err == nil && !bytes.Contains(b, []byte(`"source":"scorecards"`)) {
+		err = fmt.Errorf("no scorecard.result.changed.v1: %.200s", b)
+	}
+	return err
 }
 
 // visitor is someone who keeps opening pages.

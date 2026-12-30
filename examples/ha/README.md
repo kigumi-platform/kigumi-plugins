@@ -55,6 +55,7 @@ docker compose restart postgres          # pages answer 503 for a moment, then g
 - someone is signed out
 - requests fail for longer than the load balancer needs to notice
 - a change doesn't reach everyone, or reaches them twice
+- a changed component isn't measured on a scorecard
 
 ## Make it yours
 

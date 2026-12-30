@@ -40,6 +40,13 @@ type row struct {
 	since      time.Time
 }
 
+// kept are w's checks.
+func (w *row) kept() []keptCheck {
+	var out []keptCheck
+	json.Unmarshal([]byte(w.checks), &out)
+	return out
+}
+
 // keptCheck is a check's result as it is kept.
 type keptCheck struct {
 	ID     string `json:"id"`
@@ -52,6 +59,8 @@ type change struct {
 	row
 	was    *row // nil when the entity had none
 	reason string
+	owner  string // of the entity, "" for none
+	tell   bool   // the owner of a drop
 }
 
 // marks are n parameters for an IN list.
@@ -81,7 +90,8 @@ func (r *records) rows(ctx context.Context, card string, refs []string) (map[str
 	return out, err
 }
 
-// save keeps results, and as a change each that moved.
+// save keeps results, as a change each that moved, and as a notice each
+// whose owner is to be told.
 func (r *records) save(ctx context.Context, card string, cs []change, now time.Time) error {
 	if len(cs) == 0 {
 		return nil
@@ -101,6 +111,15 @@ func (r *records) save(ctx context.Context, card string, cs []change, now time.T
 			if _, err := tx.Exec(`INSERT INTO changes (scorecard, entity, at, reason, was_state, was_level, was_score, state, level_id, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (scorecard, entity, at) DO NOTHING`,
 				card, c.entity, store.Nanos(now), c.reason, string(c.was.state), c.was.level, c.was.score, string(c.state), c.level, c.score); err != nil {
+				return err
+			}
+			if !c.tell {
+				continue
+			}
+			// One that dropped before is told from where it was first.
+			if _, err := tx.Exec(`INSERT INTO notices (scorecard, entity, owner, was_level, reason, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (scorecard, entity) DO UPDATE SET owner = excluded.owner, last_at = excluded.last_at`,
+				card, c.entity, c.owner, c.was.level, c.reason, store.Nanos(now), store.Nanos(now)); err != nil {
 				return err
 			}
 		}
@@ -134,7 +153,7 @@ func (r *records) drop(ctx context.Context, card string, refs []string) error {
 // taken away by mistake, looks the same.
 func (r *records) forget(ctx context.Context, card string) error {
 	return r.db.Tx(ctx, func(tx *store.Tx) error {
-		for _, table := range []string{"results", "sweeps", "asks"} {
+		for _, table := range []string{"results", "sweeps", "asks", "notices"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE scorecard = ?`, card); err != nil {
 				return err
 			}
@@ -247,6 +266,7 @@ func (r *records) purge(ctx context.Context, now time.Time) error {
 		{`DELETE FROM changes WHERE at < ?`, store.Nanos(old)},
 		{`DELETE FROM totals WHERE day < ?`, old.Format(time.DateOnly)},
 		{`DELETE FROM facts WHERE observed_at < ?`, store.Nanos(old)},
+		{`DELETE FROM told WHERE at < ?`, store.Nanos(old)},
 	} {
 		if _, err := r.db.Exec(ctx, q.sql, q.arg); err != nil {
 			return err

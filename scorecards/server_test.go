@@ -61,6 +61,9 @@ type fakeCore struct {
 	inside     map[string][]string // the ancestors of a ref
 	denied     bool                // every permission
 	sources    []*source
+	notes      []obj // the notifications taken
+	noteStatus int   // what notify.v1 answers; 0 = it takes them
+	published  []obj // events
 }
 
 func (f *fakeCore) set(es ...obj) { f.mu.Lock(); f.entities = es; f.mu.Unlock() }
@@ -85,6 +88,23 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			items = append(items, obj{"name": s.name, "title": strings.ToUpper(s.name), "status": "ready", "mount": "/" + s.name, "isolation": "full"})
 		}
 		writeJSON(w, http.StatusOK, obj{"items": items})
+	case path == "/_kigumi/providers/catalog.v1", path == "/_kigumi/providers/scorecard.v1":
+		name := map[string]string{"catalog.v1": "catalog", "scorecard.v1": "scorecards"}[strings.TrimPrefix(path, "/_kigumi/providers/")]
+		writeJSON(w, http.StatusOK, obj{"items": []obj{{"name": name, "title": name, "status": "ready", "mount": "/" + name, "isolation": "full"}}})
+	case path == "/_kigumi/events" && r.Method == "POST":
+		var in struct{ Events []obj }
+		json.NewDecoder(r.Body).Decode(&in)
+		f.published = append(f.published, in.Events...)
+		w.WriteHeader(http.StatusAccepted)
+	case path == "/_kigumi/cap/notify.v1/notifications":
+		if f.noteStatus != 0 {
+			writeError(w, f.noteStatus, "unavailable", "starting")
+			return
+		}
+		var in obj
+		json.NewDecoder(r.Body).Decode(&in)
+		f.notes = append(f.notes, in)
+		writeJSON(w, http.StatusAccepted, obj{"recipients": 1})
 	case strings.HasPrefix(path, "/_kigumi/cap/fact-source.v1@"):
 		name, rest, _ := strings.Cut(strings.TrimPrefix(path, "/_kigumi/cap/fact-source.v1@"), "/")
 		for _, s := range f.sources {
@@ -455,6 +475,10 @@ func TestOutages(t *testing.T) {
 			r.Header.Set("X-Kigumi-Identity", "bob")
 			return r
 		}, Before: h.s.authz.Reset},
+		notifyCapability: {Request: list, Before: func() {
+			tl := &teller{s: h.s}
+			tl.send(t.Context(), message{to: []string{"group:default/dev"}, topic: topicDropped, title: "x", severity: "info", dedupe: "x"})
+		}},
 		facts.Capability: {Request: list, Before: func() { h.s.registry.Invalidate(); h.s.sets.Invalidate() }},
 	})
 }

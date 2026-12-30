@@ -179,6 +179,8 @@ spec:
 
 It is in the scorecard's own namespace. So whoever answers for a scorecard decides who is exempt, and a team can't excuse itself from the platform's standards.
 
+Fourteen and three days before it ends, whoever answers for it and the owners of what it excuses [are told](#notifications).
+
 ## Which entities a scorecard is for
 
 A scorecard is for the entities of its own namespace that its `match` selects. One in a [global namespace](#configuration) is for every namespace. So a team can write scorecards for itself, never for another team.
@@ -219,6 +221,25 @@ Everyone sees only what they can read in the catalog, and the numbers count only
 
 Every scorecard is applied to the whole catalog each hour, and to an entity seconds after it changes. "Check again" does it for a scorecard right away, at most once a minute. It needs the permission `scorecards.check.start` on the Scorecard. The [audit trail](../audit/README.md) records it as `scorecards.check.start`.
 
+## Notifications
+
+With a plugin that sends notifications, such as [notifications](../notifications/README.md), owners hear when something of theirs needs them:
+
+| Topic | Who gets it, and when |
+|---|---|
+| `level-dropped` | The entity's owner, when it dropped to a lower level. It says what to fix. |
+| `scorecard-changed` | The same, when the scorecard, its levels or an exemption is why. |
+| `goal-near` | The owners of what isn't at a goal's level yet, 14 and 3 days before its date. |
+| `exemption-ending` | Whoever answers for the exemption and the owners of what it excuses, 14 and 3 days before its last day. |
+
+- **One notification for each owner and scorecard.** A stricter scorecard that lowers 40 services of a team is one notification.
+- **It waits two minutes.** What is back at its level by then isn't told. If notifications can't be sent for a day, what waited is dropped.
+- **Unknown is told too,** when it lowers a level, such as after a fact got too old. "Not enough data" isn't a lower level.
+- **Owners read the scorecard's title and its checks,** also when they can't see the Scorecard in the catalog. They never read a fact's value.
+- **Turn it off** for a scorecard you are still trying out, with `notify: false`. Each person chooses their topics in their settings.
+
+[`notify`](#configuration) sets the days.
+
 ## Results in the API
 
 The plugin keeps how each entity does on each scorecard that is for it:
@@ -249,6 +270,23 @@ curl -H "Authorization: Bearer $TOKEN" https://kigumi.example.com/api/_cap/score
 | Something no event told of, such as a fact that got too old | Within an hour |
 
 **When a plugin that offers facts is down,** its last facts count until they are too old, also after a restart. Then the check is unknown. While the catalog is still loading, no result changes.
+
+Open pages of the owners of the entity and of the scorecard follow in a few seconds. Others follow in a few minutes.
+
+### Events
+
+The plugin publishes `scorecard.result.changed.v1` when how an entity does changed. Its subject is the entity, and its data names the scorecard. When more than 200 entities change together, there is one event, and its subject is the scorecard.
+
+It can leave kigumi. Subscribe with an [`EventSubscription`](../notify-webhook/README.md) to tell another tool, which then asks the API above.
+
+### On the command line
+
+```sh
+kigumi scorecard show checkout
+kigumi scorecard explain checkout --scorecard production-ready
+```
+
+`explain` lists the checks that don't pass, with the facts behind them. See [the command line](../../kigumi/docs/cli.md#look-at-scorecards).
 
 ### History
 
@@ -337,6 +375,7 @@ flowchart TB
 | `spec.goals[].by` | The last day to reach it. Required. |
 | `spec.goals[].percent` | How many of the entities must reach it. 100 by default. |
 | `spec.goals[].match` | Which of the scorecard's entities it is for. All by default. |
+| `spec.notify` | [Tell owners](#notifications) when a level drops, and when a goal or an exemption is due. `true` by default. |
 | `spec.badge` | Show the level as a badge on the entities' pages. Only in a global namespace. |
 
 ### RatingScale
@@ -369,14 +408,16 @@ flowchart TB
 |---|---|---|
 | `globalNamespaces` | none | Namespaces whose scorecards are for every namespace, such as `kigumi-system`. Every scorecard can use their scales. |
 | `defaultScale` | `{preset: medals}` | The levels of a scorecard without a `scale`: a `preset`, or a `ref` to a `RatingScale` in a global namespace. |
+| `notify.goalDays` | `[14, 3]` | How many days before a goal's date owners [are told](#notifications). `0` is the day itself, and `[]` tells nobody. |
+| `notify.exemptionDays` | `[14, 3]` | The same, before an exemption's last day. |
 
 A scorecard in a global namespace rates the whole catalog. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there.
 
 ## Records and replicas
 
-The plugin keeps results, history and the last facts in its [database](../../kigumi/docs/configuration/database.md). Look after it with `scorecards db`. If you lose it, results are worked out again, but the history is gone.
+The plugin keeps results, history and the last facts in its [database](../../kigumi/docs/configuration/database.md). Look after it with `scorecards db`. If you lose it, results are worked out again, but the history is gone, and dates that were told of can be told again. See [Backup](../guides/backup.md).
 
-Of several replicas, one works out the results. When it stops, another takes over. Every replica answers people.
+Of several replicas, one works out the results and sends the notifications. When it stops, another takes over. Every replica answers people.
 
 The health condition `ResultsCurrent` is false while results can't be brought up to date. People then see the last ones.
 
@@ -394,6 +435,7 @@ The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` wit
 | `scorecards_results` | gauge | `scorecard`, `state` (`rated`, `notEnoughData`, `notApplicable`), `level` | Entities on each level, which is empty below the first. Only the replica that works out the results has it |
 | `scorecards_measured_total` | counter | | Times an entity was measured on a scorecard |
 | `scorecards_changes_total` | counter | `reason` (`scorecard`, `entity`, `fact`) | Results that changed level, state or score |
+| `scorecards_notifications_total` | counter | `topic`, `result` (`sent`, `refused`, `failed`, `not_installed`) | Notifications to owners. A `failed` one is sent again |
 | `scorecards_sweep_duration_seconds` | histogram | `result` (`success`, `error`) | How long it takes to apply a scorecard to the whole catalog |
 | `scorecards_last_sweep_timestamp_seconds` | gauge | `scorecard` | When that was last done. It is done every hour, so alert when it is older than three |
 

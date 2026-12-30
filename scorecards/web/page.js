@@ -15,14 +15,20 @@ const SIZE = 25;
 const FIXES = 5; // checks shown as the most common
 const GROUPS = 10; // rows before Show all
 const WAIT = 3000; // between looks while it is checked again
-const REFRESH = 5 * 60 * 1000;
+const REFRESH = 5 * 60 * 1000; // while events arrive; else every POLL
+const POLL = 60 * 1000;
+const CHANGED = "scorecard.result.changed.v1";
+const SOON = 5000; // after an event: others follow it
 const BY = { system: ["System", "No system"], domain: ["Domain", "No domain"], owner: ["Team", "No owner"] };
 const LIST = ["level", "state", "check"]; // narrow the list, not the counts
 const KEEP = ["scorecard", "owner", "within", "q", "by", "limit", ...LIST];
 
+const shell = document.querySelector("kigumi-shell");
 let timer = 0;
 let asked = 0;
 let allGroups = false;
+let soon = false; // an event has it loaded again
+let heard = 0; // when the last one came
 
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
@@ -335,9 +341,11 @@ function draw(d) {
 
 async function load() {
   clearTimeout(timer);
+  soon = false;
   const mine = ++asked;
   page.setAttribute("aria-busy", "true");
-  let next = REFRESH;
+  let next = shell?.events?.live ? REFRESH : POLL;
+  const from = Date.now();
   try {
     const q = query();
     for (const k of [...q.keys()]) if (!KEEP.includes(k) && k !== "page") q.delete(k);
@@ -346,6 +354,8 @@ async function load() {
     const d = await r.json().catch(() => ({}));
     if (mine !== asked) return;
     if (!r.ok) throw new Error(d?.error?.message ?? `HTTP ${r.status}`);
+    // Results are kept for a moment, so these can be older than the event.
+    if (from - d.age * 1000 < heard) next = SOON;
     if (d.checking || !d.complete) next = WAIT;
     draw(d);
   } catch (err) {
@@ -356,12 +366,26 @@ async function load() {
     drawnFor = null;
   }
   page.removeAttribute("aria-busy");
-  // Not while someone is typing in a filter.
+  wait(soon ? SOON : next); // an event came meanwhile
+}
+
+// wait loads again after ms, but not while someone is typing in a filter.
+function wait(ms) {
+  clearTimeout(timer);
   timer = setTimeout(function again() {
     if (document.hidden || form.contains(document.activeElement)) timer = setTimeout(again, WAIT);
     else load();
-  }, next);
+  }, ms);
 }
+
+// A stream of changes loads it every SOON, not after the last one.
+shell?.events?.on?.("*", (e) => {
+  if (!e.relist && e.type !== CHANGED) return;
+  if (!e.relist) heard = Date.now();
+  if (soon) return;
+  soon = true;
+  wait(SOON);
+});
 
 addEventListener("popstate", load);
 load();

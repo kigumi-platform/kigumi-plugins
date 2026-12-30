@@ -50,6 +50,7 @@ paths:
                   complete: { type: boolean, description: False while results may be missing. }
                   scorecard: { type: object, description: "The one shown, as listScorecards of scorecard.v1 has it." }
                   checkedAt: { type: string, format: date-time, description: When it was last applied to every entity. }
+                  age: { type: number, description: "How many seconds ago the results were read. They are kept for a moment, so a change can be missing until they are read again." }
                   checking: { type: boolean, description: Whether someone asked for that again and it isn't done yet. }
                   canCheck: { type: boolean, description: Whether the user may ask for that. }
                   entities: { type: integer, description: How many it measures. }

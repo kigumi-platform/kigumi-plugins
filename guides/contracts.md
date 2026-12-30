@@ -156,12 +156,12 @@ flowchart TB
     browser("<b>Browser,<br/>API clients</b>"):::user
     p_notifications("<b>notifications</b>"):::plugin
     p_notify_email_notify_webhook("notify-email<br/>notify-webhook"):::plugin
-    p_auth_token_secrets_workflow_dagu_workflows("auth-token<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+    p_auth_token_scorecards_secrets_workflow_dagu_workflows("auth-token<br/>scorecards<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
 
     p_calendar -- "calendar-source.v1" --> p_calendar_notifications
     browser -- "inbox.v1" --> p_notifications
     p_notifications -- "notify-channel.v1" --> p_notify_email_notify_webhook
-    p_auth_token_secrets_workflow_dagu_workflows -- "notify.v1" --> p_notifications
+    p_auth_token_scorecards_secrets_workflow_dagu_workflows -- "notify.v1" --> p_notifications
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
     classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
@@ -172,7 +172,7 @@ flowchart TB
 | `calendar-source.v1` | [calendar](../calendar/README.md), [notifications](../notifications/README.md) | [calendar](../calendar/README.md) |
 | `inbox.v1` | [notifications](../notifications/README.md) | Pages and API clients |
 | `notify-channel.v1` | [notify-email](../notify-email/README.md), [notify-webhook](../notify-webhook/README.md) | [notifications](../notifications/README.md) |
-| `notify.v1` | [notifications](../notifications/README.md) | [auth-token](../auth-token/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
+| `notify.v1` | [notifications](../notifications/README.md) | [auth-token](../auth-token/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
 
 ## User interface
 

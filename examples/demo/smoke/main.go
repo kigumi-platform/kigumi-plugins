@@ -2932,6 +2932,8 @@ func scorecards(alice, bob *user) {
 	if b := alice.get(badges); !bytes.Contains(b, []byte(`"label":"Production ready: `)) {
 		fail(alice, http.MethodGet, badges, "no level beside receipts")
 	}
+	// The command line tells why.
+	explainScorecard(alice, results)
 	card := func(expression string) string {
 		return `apiVersion: scorecard.kigumi/v1
 kind: Scorecard
@@ -2956,6 +2958,32 @@ spec:
 	}
 	if b := alice.get("/api/_cap/catalog.v1/problems"); bytes.Contains(b, []byte(`"plugin":"scorecards"`)) || bytes.Contains(b, []byte("validator scorecards")) {
 		fail(alice, http.MethodGet, "/api/_cap/catalog.v1/problems", "a problem with the demo's scorecard")
+	}
+}
+
+// explainScorecard asks kigumi scorecard explain about receipts, with a
+// token that may only read.
+func explainScorecard(alice *user, results string) {
+	dir, err := os.MkdirTemp("", "kigumi-smoke")
+	if err != nil {
+		failed(err.Error())
+		return
+	}
+	defer os.RemoveAll(dir)
+	var made struct {
+		Token string `json:"token"`
+	}
+	revokeOld(alice, "smoke scorecard", "")
+	b := alice.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke scorecard", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &made) != nil || made.Token == "" {
+		fail(alice, http.MethodPost, "/api/tokens/tokens", "no token made")
+		return
+	}
+	cmd := exec.Command("../data/bin/kigumi", "scorecard", "explain", "receipts", "--server", base, "--scorecard", "production-ready", "--check", "documented")
+	cmd.Env = append(os.Environ(), "KIGUMI_API_TOKEN="+made.Token, "KIGUMI_CONFIG_DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.HasPrefix(out, []byte("Production ready: ")) || !bytes.Contains(out, []byte("PASSES      Has docs (documented, for Silver)")) || !bytes.Contains(out, []byte("docs.count = ")) {
+		fail(alice, http.MethodGet, results, fmt.Sprintf("kigumi scorecard explain: %v: %.500s", err, out))
 	}
 }
 

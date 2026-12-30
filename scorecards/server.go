@@ -25,6 +25,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -55,6 +56,9 @@ var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 type config struct {
 	GlobalNamespaces []string
 	DefaultScale     *scaleRef // nil: defaultPreset
+	// Days before a goal's date and an exemption's last day on which owners
+	// are told.
+	goalDays, exemptionDays []int
 }
 
 type server struct {
@@ -70,6 +74,7 @@ type server struct {
 	outline    atomic.Pointer[catalog.Outline] // the last big one, to ask whether it changed
 	authz      *authz.Client
 	audit      *audit.Recorder
+	events     *events.Publisher
 	api        *http.ServeMux
 	now        func() time.Time // in kigumi's time zone, whose days dates mean
 	sets       *catalog.Cache[*set]
@@ -89,7 +94,7 @@ type server struct {
 
 func newServer(token string, db *store.DB) *server {
 	zone := timezone.Org()
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: &config{}, rec: &records{db},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: &config{goalDays: defaultDays, exemptionDays: defaultDays}, rec: &records{db},
 		now:     func() time.Time { return time.Now().In(zone) },
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	s.authz = &authz.Client{Token: token, HTTP: s.catalog.HTTP}
@@ -125,6 +130,7 @@ func (s *server) setCore(url string) {
 	s.catalog.Core = url
 	s.authz.Core = url
 	s.audit = audit.New(url, s.catalog.Token, audit.WithHTTP(s.catalog.HTTP))
+	s.events = events.NewPublisher(url, s.catalog.Token)
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -163,6 +169,10 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		GlobalNamespaces []string  `json:"globalNamespaces"`
 		DefaultScale     *scaleRef `json:"defaultScale"`
+		Notify           struct {
+			GoalDays      *[]int `json:"goalDays"`
+			ExemptionDays *[]int `json:"exemptionDays"`
+		} `json:"notify"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -185,7 +195,25 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: default cannot be global: anyone who may add an entity there could rate every namespace; use a namespace only those who run kigumi may write to, such as kigumi-system", i)
 		}
 	}
-	c := &config{GlobalNamespaces: in.GlobalNamespaces, DefaultScale: in.DefaultScale}
+	c := &config{GlobalNamespaces: in.GlobalNamespaces, DefaultScale: in.DefaultScale, goalDays: defaultDays, exemptionDays: defaultDays}
+	for _, d := range []struct {
+		name string
+		in   *[]int
+		out  *[]int
+	}{{"goalDays", in.Notify.GoalDays, &c.goalDays}, {"exemptionDays", in.Notify.ExemptionDays, &c.exemptionDays}} {
+		if d.in == nil {
+			continue
+		}
+		if len(*d.in) > maxDays {
+			return nil, fmt.Errorf("invalid config: notify.%s: at most %d", d.name, maxDays)
+		}
+		for i, n := range *d.in {
+			if n < 0 || n > 365 {
+				return nil, fmt.Errorf("invalid config: notify.%s[%d]: 0 to 365 days", d.name, i)
+			}
+		}
+		*d.out = *d.in
+	}
 	if d := c.DefaultScale; d != nil {
 		kind, rest, _ := strings.Cut(celx.NormalizeRef(d.Ref, scaleKind), ":")
 		ns, _, _ := strings.Cut(rest, "/")
@@ -250,22 +278,23 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	return map[string]any{
-		"apiVersion":  "kigumi/v1",
-		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"name":        s.name,
-		"version":     buildinfo.Version(),
-		"description": "Measures services against the company's standards, written as Scorecard entities",
-		"title":       "Scorecards",
-		"provides":    []string{capability, validatorCapability, uiCapability, badgeCapability},
-		"badges":      []map[string]string{{"id": levelBadgeID, "scope": "entity", "title": "Level on the platform's scorecard"}},
-		"mount":       defaultPrefix,
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Scorecards", "icon": "chart", "order": 40}},
-		"public":      []string{"/assets/"}, // the card's module, which the catalog loads without a session
-		"api":         map[string]any{"openapi": "/openapi.yml"},
-		"requires":    []string{"catalog.v1"},
-		"database":    true,
-		"optional":    []string{facts.Capability, "permission.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "refuse", facts.Capability: "stale", "permission.v1": "refuse"},
+		"apiVersion":    "kigumi/v1",
+		"telemetry":     map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
+		"name":          s.name,
+		"version":       buildinfo.Version(),
+		"description":   "Measures services against the company's standards, written as Scorecard entities",
+		"title":         "Scorecards",
+		"provides":      []string{capability, validatorCapability, uiCapability, badgeCapability},
+		"badges":        []map[string]string{{"id": levelBadgeID, "scope": "entity", "title": "Level on the platform's scorecard"}},
+		"mount":         defaultPrefix,
+		"ui":            map[string]any{"entry": "/", "nav": map[string]any{"label": "Scorecards", "icon": "chart", "order": 40}},
+		"public":        []string{"/assets/"}, // the card's module, which the catalog loads without a session
+		"api":           map[string]any{"openapi": "/openapi.yml"},
+		"requires":      []string{"catalog.v1"},
+		"database":      true,
+		"optional":      []string{facts.Capability, "permission.v1", notifyCapability},
+		"whenDown":      map[string]string{"catalog.v1": "refuse", facts.Capability: "stale", "permission.v1": "refuse", notifyCapability: "hide"},
+		"notifications": topics,
 		"permissions": []map[string]string{{"name": s.permCheck(), "resource": "catalog-entity",
 			"description": "Have a Scorecard applied to every entity again right away, with Check again on the Scorecards page"}},
 		"audit": map[string]any{"types": []map[string]any{{"type": s.typeCheck(), "class": "api_activity", "severity": "low", "activity": "execute", "resource": "entity",
@@ -274,13 +303,19 @@ func (s *server) manifest() map[string]any {
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
-		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, facts.Changed}},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, facts.Changed}, "provides": []string{resultChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()},
 					"description": "Namespaces whose scorecards are for every namespace, and whose RatingScales every scorecard can use, such as kigumi-system; let only the platform's owners write there. A scorecard anywhere else is for its own namespace only"},
+				"notify": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "When owners are told of dates that come near",
+					"properties": map[string]any{
+						"goalDays":      daysSchema("How many days before a goal's date the owners of what isn't there yet are told. An empty list tells nobody"),
+						"exemptionDays": daysSchema("How many days before an exemption's last day its owner, and the owners of what it excuses, are told. An empty list tells nobody"),
+					}},
 				"defaultScale": map[string]any{"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
 					"description": "The levels of a scorecard that names no scale. The built-in medals (Bronze, Silver, Gold) when not set",
 					"properties": map[string]any{
@@ -290,6 +325,11 @@ func (s *server) manifest() map[string]any {
 			},
 		},
 	}
+}
+
+func daysSchema(description string) map[string]any {
+	return map[string]any{"type": "array", "maxItems": maxDays, "uniqueItems": true, "default": defaultDays, "description": description,
+		"items": map[string]any{"type": "integer", "minimum": 0, "maximum": 365}}
 }
 
 // ---- what the catalog has ----

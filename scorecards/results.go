@@ -189,8 +189,7 @@ func (s *server) resultsOf(w http.ResponseWriter, r *http.Request) (items []resu
 
 func (s *server) resultJSON(reg *registry, c *card, ref string, k kept, known map[factKey]heard) resultJSON {
 	out := resultJSON{Scorecard: k.card, standingJSON: k.place.json(), Since: k.since.UTC(), Checks: []checkResultJSON{}}
-	var checks []keptCheck
-	json.Unmarshal([]byte(k.checks), &checks)
+	checks := k.kept()
 	out.Next = c.next(k.place, checks)
 	for _, kc := range checks {
 		cr := checkResultJSON{keptCheck: kc}

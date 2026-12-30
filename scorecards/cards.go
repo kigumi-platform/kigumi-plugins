@@ -37,6 +37,7 @@ type cardSpec struct {
 	Checks   []checkSpec       `json:"checks"`
 	Goals    []goalSpec        `json:"goals"`
 	Badge    bool              `json:"badge"`
+	Notify   *bool             `json:"notify"`
 }
 
 type checkSpec struct {
@@ -73,6 +74,7 @@ type card struct {
 	checks             []*check
 	goals              []*goal
 	badge              bool
+	notify             bool // tell owners
 }
 
 // goal is what a scorecard wants to reach.
@@ -138,6 +140,7 @@ type exemptionSpec struct {
 // exemption is a ScorecardExemption as this plugin applies it.
 type exemption struct {
 	ref     string
+	owner   string // a full ref
 	card    string
 	checks  []string
 	match   entitymatch.Match
@@ -301,7 +304,7 @@ func (s *set) readCard(e *entity) (*card, []finding) {
 		return nil, []finding{stop("", "spec: %v", err)}
 	}
 	c := &card{ref: e.ref(), namespace: e.Metadata.Namespace, title: e.title(), description: e.Metadata.Description,
-		owner: celx.NormalizeRef(sp.Owner, "group"), match: sp.Match, method: sp.Method, minKnown: defMinKnown, badge: sp.Badge}
+		owner: celx.NormalizeRef(sp.Owner, "group"), match: sp.Match, method: sp.Method, minKnown: defMinKnown, badge: sp.Badge, notify: sp.Notify == nil || *sp.Notify}
 	var fs []finding
 	add := func(f finding) { fs = append(fs, f) }
 	if c.owner == "" {
@@ -491,7 +494,7 @@ func (s *set) readExemption(e *entity, now time.Time) (*exemption, []finding) {
 	if err := e.decodeSpec(&sp); err != nil {
 		return nil, []finding{stop("", "spec: %v", err)}
 	}
-	x := &exemption{ref: e.ref(), card: celx.NormalizeRef(sp.Scorecard, cardKind), checks: sp.Checks, match: sp.Match}
+	x := &exemption{ref: e.ref(), owner: ownerOf(sp.Owner), card: celx.NormalizeRef(sp.Scorecard, cardKind), checks: sp.Checks, match: sp.Match}
 	var fs []finding
 	add := func(f finding) { fs = append(fs, f) }
 	if sp.Owner == "" {

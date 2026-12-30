@@ -70,6 +70,7 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 | See which plugins provide and use each contract | [How plugins connect](guides/contracts.md) |
 | Back up what plugins keep | [Backup](guides/backup.md) |
 | Connect repositories, and tell CI what a change touches | [Repositories](guides/repositories.md) |
+| Set a standard for services, and see which ones meet it | [Scorecards](guides/scorecards.md) |
 | Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
 | Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
 | Let a form field suggest values | [Pickers](guides/pickers.md) |

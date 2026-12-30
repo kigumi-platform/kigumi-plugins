@@ -6,6 +6,9 @@
 - **docs:** offers how many docs and pages an entity has, and how many links in them are broken, as facts for scorecards. See [the facts](../docs/README.md#in-a-scorecard).
 - **scorecards:** measures entities against scorecards you write as code, and keeps their results and history. See [how to start](../scorecards/README.md).
 - **scorecards:** shows an entity's level on each scorecard, and what to fix for the next one, on its page. The Scorecards page shows the levels of every system, domain and team, the goals, and what most entities still have to fix. See [where people see results](../scorecards/README.md#where-people-see-results).
+- **scorecards:** tells owners when something of theirs drops a level, and before a goal or an exemption is due. See [the notifications](../scorecards/README.md#notifications).
+- **scorecards:** pages follow changes as they happen, and other tools can hear of them with the event `scorecard.result.changed.v1`.
+- **Guides:** [Scorecards](../guides/scorecards.md), from a first scorecard to facts of your own.
 - **ui-shell:** the UI kit has bars, small tooltips, results, progress bars, number columns and named colours such as gold. See [the styles](../ui-shell/docs/styles.md).
 - **workflows:** offers when runs for an entity last started and succeeded, and whether the last one failed, as facts for scorecards. See [the facts](../workflows/README.md#in-a-scorecard).
 - **Go SDK:** the package `facts` lets a plugin offer facts about entities, such as when a service was last deployed. See [its guide](../sdk/docs/providing.md#facts).

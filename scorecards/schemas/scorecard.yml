@@ -169,6 +169,12 @@ properties:
         match:
           description: Which of the scorecard's entities it is for, an entity selector. All of them when left out.
           $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+  notify:
+    description: >
+      Tell owners when something of theirs drops a level, and when a goal or
+      an exemption is due. True when left out; false for a scorecard you are
+      still trying out.
+    type: boolean
   badge:
     description: >
       Show the level as a badge on the entities' pages. Only for a scorecard

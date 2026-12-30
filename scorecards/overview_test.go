@@ -17,6 +17,7 @@ type overview struct {
 	Scorecards []struct{ Ref string }
 	Complete   bool
 	CheckedAt  string
+	Age        float64
 	Checking   bool
 	CanCheck   bool
 	Entities   int
@@ -195,13 +196,16 @@ func TestGoalFollowsEntity(t *testing.T) {
 		b.read = b.read.Add(-boardTTL)
 		b.mu.Unlock()
 	}
-	if g := w.overview("").Goals[2]; g.Entities != 3 {
-		t.Errorf("waited for the new results: %+v", g)
+	if o := w.overview(""); o.Goals[2].Entities != 3 || o.Age < boardTTL.Seconds() {
+		t.Errorf("waited for the new results, or didn't say how old they are: %v %+v", o.Age, o.Goals[2])
 	}
 	for end := time.Now().Add(5 * time.Second); w.overview("").Goals[2].Entities != 2; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the new results never came")
 		}
+	}
+	if o := w.overview(""); o.Age >= boardTTL.Seconds() {
+		t.Errorf("the new results are %v seconds old", o.Age)
 	}
 }
 

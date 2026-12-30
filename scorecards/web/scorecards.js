@@ -5,7 +5,14 @@
 
 import { format, formatDate } from "/_kigumi/ui/time.js";
 
-const POLL = 5 * 60 * 1000;
+// scorecard.v1's own event: how an entity does changed or, with a Scorecard
+// as subject, how many do. What is shown is asked for again SOON after one,
+// and every LIVE_POLL while events arrive, POLL while not, in case one was
+// lost or was not to this user.
+const CHANGED = "scorecard.result.changed.v1";
+const SOON = 1000;
+const LIVE_POLL = 5 * 60 * 1000;
+const POLL = 60 * 1000;
 const FIXES = 3; // named on the card, for each scorecard
 const CARDS = 4; // scorecards on it
 
@@ -86,16 +93,30 @@ function safe(u) {
 class Base extends HTMLElement {
   #started = false;
   #timer = 0;
+  #off = null;
+  #shown = ""; // the answer drawn
 
   connectedCallback() {
     if (this.#started || !this.kigumi) return;
     this.#started = true;
+    this.#shown = "";
     this.replaceChildren(el("p", { class: "k-muted" }, "Loading…"));
+    this.#off = this.kigumi.events?.on?.("*", (e) => {
+      if (!e.relist && !(e.type === CHANGED && this.#concerns(String(e.subject).toLowerCase()))) return;
+      clearTimeout(this.#timer);
+      this.#timer = setTimeout(() => this.#load(), SOON);
+    }) ?? null;
     this.#load();
+  }
+
+  #concerns(subject) {
+    return subject === String(this.kigumi.entityRef).toLowerCase() || subject.startsWith("scorecard.scorecard.kigumi:");
   }
 
   disconnectedCallback() {
     clearTimeout(this.#timer);
+    this.#off?.();
+    this.#off = null;
     this.#started = false;
   }
 
@@ -111,14 +132,20 @@ class Base extends HTMLElement {
     try {
       const got = await this.get(`/results?ref=${encodeURIComponent(this.kigumi.entityRef)}`);
       const items = got.items.filter((i) => i.result.state !== "notApplicable");
+      const now = JSON.stringify(got);
+      if (now === this.#shown) return; // what someone opened stays open
+      this.#shown = now;
       if (items.length) this.replaceChildren(...this.draw(items));
       else this.replaceChildren(el("p", { class: "k-muted" }, got.complete ? "No scorecard is for this yet." : "Results are being worked out. Check back in a minute."));
     } catch (err) {
+      this.#shown = "";
       const again = el("button", { type: "button", class: "secondary k-small" }, "Try again");
       again.addEventListener("click", () => this.#load());
       this.replaceChildren(el("p", { class: "k-error", role: "alert" }, `Couldn't load scorecards: ${err.message}`), again);
+    } finally {
+      clearTimeout(this.#timer);
+      if (this.#started) this.#timer = setTimeout(() => this.#load(), this.kigumi.events?.live ? LIVE_POLL : POLL);
     }
-    if (this.#started) this.#timer = setTimeout(() => this.#load(), POLL);
   }
 }
 

@@ -126,6 +126,7 @@ func (s *server) run(ctx context.Context) {
 		},
 	})
 	var wg sync.WaitGroup
+	wg.Go(func() { s.events.Run(ctx) })
 	wg.Go(func() { w.Run(ctx) })
 	wg.Go(func() { inf.Run(ctx) })
 	wg.Go(func() { s.rec.db.Lead(ctx, "results", s.lead) })
@@ -137,6 +138,9 @@ func (s *server) lead(ctx context.Context) {
 	// What the last one heard and did not get to is not known here.
 	s.pending.mark(false, false, true)
 	e := &engine{s: s, retry: map[string]time.Time{}}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { (&teller{s: s}).run(ctx) }) // apart, so that a slow notify.v1 holds up no result
 	t := time.NewTicker(stepEvery)
 	defer t.Stop()
 	for ctx.Err() == nil {
@@ -362,11 +366,13 @@ func (e *engine) sweep(ctx context.Context, set *set, c *card, rule string, now 
 		return err
 	}
 	w, missing := s.worldFor(ctx, c), false
+	var moved hints
+	defer func() { s.publish(context.WithoutCancel(ctx), c, &moved) }() // also of a sweep that got half way
 	done, err := s.each(ctx, set.conf, c.namespace, c.match, 0, func(es []*entity) {
 		for _, x := range es {
 			delete(gone, x.ref())
 		}
-		was, err := s.measure(ctx, set, c, rule, w, es, excused, aims, now)
+		was, err := s.measure(ctx, set, c, rule, w, es, excused, aims, now, &moved)
 		if err != nil {
 			cancel(err)
 		}
@@ -463,8 +469,10 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 		}
 	}
 	w := s.worldFor(ctx, c)
+	var moved hints
+	defer func() { s.publish(ctx, c, &moved) }()
 	for page := range slices.Chunk(es, pageSize) {
-		was, err := s.measure(ctx, set, c, rule, w, page, excused, aims, now)
+		was, err := s.measure(ctx, set, c, rule, w, page, excused, aims, now, &moved)
 		if err != nil {
 			return err
 		}
@@ -478,9 +486,9 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 	return nil
 }
 
-// measure works out how es do on c, and keeps what is new. late says that
-// a fact source couldn't tell all it should.
-func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w *world, es []*entity, excused, aims map[string][]string, now time.Time) (late bool, _ error) {
+// measure works out how es do on c, keeps what is new and adds it to moved.
+// late says that a fact source couldn't tell all it should.
+func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w *world, es []*entity, excused, aims map[string][]string, now time.Time, moved *hints) (late bool, _ error) {
 	refs := make([]string, len(es))
 	for i, e := range es {
 		refs[i] = e.ref()
@@ -496,7 +504,7 @@ func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w 
 	var cs []change
 	for i, e := range es {
 		r := c.evaluate(e.raw, known[refs[i]], excused[refs[i]], w)
-		n := change{row: row{entity: refs[i], place: c.place(r), checks: r.keep(), rule: rule, hash: hash(e.raw), goals: strings.Join(aims[refs[i]], " "), since: now}, was: was[refs[i]]}
+		n := change{row: row{entity: refs[i], place: c.place(r), checks: r.keep(), rule: rule, hash: hash(e.raw), goals: strings.Join(aims[refs[i]], " "), since: now}, was: was[refs[i]], owner: e.owner()}
 		if o := n.was; o != nil {
 			if o.state == n.state && o.level == n.level {
 				n.since = o.since
@@ -512,11 +520,15 @@ func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w 
 			default:
 				n.reason = becauseFact
 			}
+			n.tell = c.notify && person(n.owner) && o.state == rated && c.dropped(o.level, n.place)
 		}
 		cs = append(cs, n)
 	}
 	if err := s.rec.save(ctx, c.ref, cs, now); err != nil {
 		return late, err
+	}
+	for _, n := range cs {
+		moved.add(n)
 	}
 	s.metrics.measured(len(es), cs)
 	return late, nil

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -128,14 +127,14 @@ func (s *server) board(ctx context.Context, c *card, swept time.Time) (*board, e
 				b.stands, b.kinds, b.read = stands, kinds, now
 			}()
 		}
-		return &board{stands: b.stands, kinds: b.kinds}, nil
+		return &board{stands: b.stands, kinds: b.kinds, read: b.read}, nil
 	}
 	stands, kinds, err := s.readBoard(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 	b.stands, b.kinds, b.read = stands, kinds, now
-	return &board{stands: stands, kinds: kinds}, nil
+	return &board{stands: stands, kinds: kinds, read: now}, nil
 }
 
 // readBoard reads the results on c from the database, and the kinds they
@@ -152,9 +151,7 @@ func (s *server) readBoard(ctx context.Context, c *card) (map[string]*stand, []s
 			return
 		}
 		st := []byte(strings.Repeat("n", len(c.checks)))
-		var ks []keptCheck
-		json.Unmarshal([]byte(w.checks), &ks)
-		for _, k := range ks {
+		for _, k := range w.kept() {
 			if i, ok := index[k.ID]; ok {
 				st[i] = letters[k.Status]
 			}
@@ -256,6 +253,7 @@ type view struct {
 	scoped   []seen // what owner, within and q select
 	listed   []seen // of those, what level, state and check do, most to do first
 	titles   map[string]string
+	read     time.Time // when the results were read
 }
 
 // see answers the page's question, or writes why it can't. A nil card is a
@@ -299,6 +297,7 @@ func (s *server) see(w http.ResponseWriter, r *http.Request, meanwhile func(*car
 		s.storeError(w, r, err)
 		return nil, false
 	}
+	v.read = b.read
 	// With what they belong to, for its titles.
 	kinds := slices.Compact(slices.Sorted(slices.Values(append([]string{"domain", "group", "system"}, b.kinds...))))
 	out, err := s.catalog.Outline(r.Context(), r.Header.Get("X-Kigumi-Identity"), s.outline.Load(), kinds...)
@@ -395,13 +394,18 @@ type goalJSON struct {
 	State    string `json:"state"` // reached, open or missed
 }
 
+// counts reports whether g is for the entity st is of.
+func (g *goal) counts(st *stand) bool {
+	return g.all() || slices.Contains(strings.Fields(st.goals), g.id)
+}
+
 // goals are c's, counted over es.
 func (c *card) progress(es []seen, now time.Time) []goalJSON {
 	out := []goalJSON{}
 	for _, g := range c.goals {
 		j := goalJSON{ID: g.id, Title: g.title, Level: c.scale.levels[g.level].ID, By: g.by.Format(time.DateOnly), Percent: g.percent, State: "open"}
 		for _, e := range es {
-			if !g.all() && !slices.Contains(strings.Fields(e.goals), g.id) {
+			if !g.counts(e.stand) {
 				continue
 			}
 			j.Entities++
@@ -572,6 +576,7 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if !v.swept.at.IsZero() {
 		out["checkedAt"] = v.swept.at.UTC()
 	}
+	out["age"] = max(0, time.Since(v.read).Seconds())
 	out["checking"] = asks[v.card.ref] != 0
 	out["canCheck"] = <-canCheck
 	out["entities"] = len(v.scoped)

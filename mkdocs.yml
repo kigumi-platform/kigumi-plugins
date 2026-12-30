@@ -24,6 +24,7 @@ nav:
       - Secrets: guides/secrets.md
       - Backup: guides/backup.md
       - Repositories: guides/repositories.md
+      - Scorecards: guides/scorecards.md
       - Events: guides/events.md
       - Expressions: guides/expressions.md
       - Pickers: guides/pickers.md
