@@ -118,14 +118,20 @@ func (b *bench) openPages(ctx context.Context, n int, people []*visitor) (p *pag
 	return p, close, err
 }
 
-// settle waits until no page heard anything for a second.
-func (p *page) settle(ctx context.Context) {
+// settle waits until all n pages are open and none heard anything for a
+// second, for half a minute at most: one that core cut off comes back after a
+// second, and then gets what it missed.
+func (p *page) settle(ctx context.Context, n int) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	for was := -1; ctx.Err() == nil; {
-		n := p.heard.count()
-		if n == was {
+		now := p.heard.count()
+		if p.open.Load() < int64(n) {
+			now = -1
+		} else if now == was {
 			return
 		}
-		was = n
+		was = now
 		time.Sleep(time.Second)
 	}
 }
@@ -160,7 +166,7 @@ func (b *bench) livePhase(ctx context.Context) error {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	p.settle(ctx)
+	p.settle(ctx, n)
 	if sent.Refused > 0 {
 		return fmt.Errorf("core refused %d events: %v", sent.Refused, sent.Why[0])
 	}
@@ -196,7 +202,7 @@ func (b *bench) eventsPhase(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		p.settle(ctx)
+		p.settle(ctx, pages)
 		key := fmt.Sprintf("events.%d", step.rate)
 		b.r.requests(key, "event to an open page, "+name, p.heard, time.Since(t))
 		b.r.busy(key, before, cpu(b.s.pids()), time.Since(t))
