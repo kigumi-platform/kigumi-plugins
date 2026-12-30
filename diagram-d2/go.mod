@@ -2,14 +2,10 @@ module kigumi.sadman.xyz/kigumi-plugins/diagram-d2
 
 go 1.27
 
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
-
 require (
 	github.com/prometheus/client_golang v1.25.0
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0-00010101000000-000000000000
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.7
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.7
 	oss.terrastruct.com/d2 v0.7.2
 )
 
