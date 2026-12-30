@@ -76,13 +76,13 @@ h test kigumi >/dev/null || fail "helm test"
 
 step "signing in"
 printf 'smoke-pass-1\nsmoke-pass-1\n' | k exec -i kigumi-0 -- \
-	kigumi plugins exec -c /etc/kigumi/kigumi.yml auth-basic users add admin --groups admins >/dev/null 2>&1 || fail "adding an admin"
+	kigumi plugin exec -c /etc/kigumi/kigumi.yml auth-basic users add admin --groups admins >/dev/null 2>&1 || fail "adding an admin"
 base=http://$(minikube -p "$profile" ip):$(k get service kigumi -o 'jsonpath={.spec.ports[0].nodePort}')
 list=/api/_cap/catalog.v1/entities
 code() { curl -s -m 4 -o /dev/null -w '%{http_code}' "$@" || true; }
 [ "$(code -u admin:smoke-pass-1 "$base$list")" = 200 ] || fail "an admin can't read the catalog"
 [ "$(code "$base$list")" = 401 ] || fail "the catalog is open to people who did not sign in"
-i=0; until k exec kigumi-0 -- kigumi plugins health >"$work/plugins" 2>&1 && ! grep -vq ' ready$' "$work/plugins"; do
+i=0; until k exec kigumi-0 -- kigumi plugin health >"$work/plugins" 2>&1 && ! grep -vq ' ready$' "$work/plugins"; do
 	i=$((i+1)); [ $i -lt 20 ] || fail "not every plugin is ready: $(cat "$work/plugins")"; sleep 2; done
 
 step "checking who may connect"

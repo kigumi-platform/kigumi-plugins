@@ -34,7 +34,7 @@ spec:
 3. **Add the EventSubscription** to the catalog.
 4. **Look at its page.** `Ready` shows what is missing, and the **Deliveries** tab what was sent.
 
-`kigumi plugins events` lists the event types you can use. They are marked `export`.
+`kigumi event types` lists the event types you can use. They are marked `export`.
 
 ## Fields
 

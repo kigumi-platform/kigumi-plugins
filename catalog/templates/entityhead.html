@@ -15,8 +15,9 @@
 <a href="{{$.Href .}}/source?format=json" data-source="{{.Metadata.Name}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-braces"/></svg>View JSON</a>
 <a href="{{$.Href .}}/source?raw=1" download="{{.Metadata.Name}}.yaml"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-download"/></svg>Download YAML</a>
 <button type="button" data-k-copy="entity-ref"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-copy"/></svg>Copy entity ref</button>
-<hr data-k-actions hidden>
-</div>
+<hr data-k-actions{{if not $.Menu}} hidden{{end}}>
+{{range $.Menu}}<button type="button" data-k-action data-k-menu data-plugin="{{.Plugin}}" data-title="{{.Title}}" data-module="{{.ModuleURL}}" data-element="{{.Tag}}" data-base="{{.BasePath}}" data-api="{{.APIBase}}" data-isolation="{{.Isolation}}" data-placement="menu" data-size="{{or .Dialog.Size "medium"}}"{{if .Dialog.Form}} data-form{{end}}>{{with .Icon}}<svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-{{.}}"/></svg>{{end}}{{.Title}}</button>
+{{end}}</div>
 </details>
 </div>
 <span id="entity-ref" hidden>{{.Ref}}</span>

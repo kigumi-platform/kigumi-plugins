@@ -152,7 +152,7 @@ The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. 
 
 Replicas of the plugin that share a PostgreSQL database need the same key, so set `keyFile`. Without it, each replica makes a key of its own.
 
-A replica whose key the running ones don't have is not ready, and answers `503` for every token. `kigumi plugins status auth-token` shows its condition `KeyShared` as false. The other replicas go on. Give it the right file, and it starts to serve.
+A replica whose key the running ones don't have is not ready, and answers `503` for every token. `kigumi plugin status auth-token` shows its condition `KeyShared` as false. The other replicas go on. Give it the right file, and it starts to serve.
 
 ### Rotating the key
 
@@ -175,7 +175,7 @@ With several replicas, each must know the new key before any of them uses it:
 2. Once all replicas have it, make the new key `keyFile` and list the old one in `previousKeyFiles`. You can do this one replica at a time.
 3. Wait and remove the old key, as above.
 
-A token stops working when the key it was made under is gone. `kigumi plugins status auth-token` then shows `TokenKeys` with how many tokens that affects.
+A token stops working when the key it was made under is gone. `kigumi plugin status auth-token` then shows `TokenKeys` with how many tokens that affects.
 
 ## Notifications
 

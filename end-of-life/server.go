@@ -52,11 +52,12 @@ const (
 var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
 type config struct {
-	GlobalNamespaces []string    `json:"globalNamespaces"`
-	Dates            datesConfig `json:"dates"`
-	SoonDays         *int        `json:"soonDays"`
-	MaxAgeDays       *int        `json:"maxAgeDays"`
-	Count            countConfig `json:"count"`
+	GlobalNamespaces []string     `json:"globalNamespaces"`
+	Dates            datesConfig  `json:"dates"`
+	SoonDays         *int         `json:"soonDays"`
+	MaxAgeDays       *int         `json:"maxAgeDays"`
+	Count            countConfig  `json:"count"`
+	Notify           notifyConfig `json:"notify"`
 }
 
 func parseConfig(raw []byte) (*config, error) {
@@ -95,7 +96,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if c.Count.Categories == nil {
 		c.Count.Categories = defaultCounts
 	}
-	if err := errors.Join(c.Dates.check(), c.Count.check()); err != nil {
+	if err := errors.Join(c.Dates.check(), c.Count.check(), c.Notify.check()); err != nil {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 	return c, nil
@@ -183,6 +184,7 @@ func (s *server) run(ctx context.Context) {
 		wg.Go(func() { s.events.Run(ctx) })
 		wg.Go(func() { w.Run(ctx) })
 		wg.Go(func() { s.db.Lead(ctx, "results", s.lead) })
+		wg.Go(func() { s.db.Lead(ctx, "notices", (&teller{s: s}).run) }) // apart, so that a slow notify.v1 holds up no result
 	}
 	wg.Go(func() { s.db.Lead(ctx, "dates", s.refreshDates) })
 	wg.Go(func() {
@@ -313,21 +315,22 @@ func (s *server) manifest() map[string]any {
 		return map[string]any{"type": "object", "additionalProperties": false, "description": d, "properties": props}
 	}
 	return map[string]any{
-		"apiVersion":  "kigumi/v1",
-		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"name":        s.name,
-		"version":     buildinfo.Version(),
-		"title":       "End of life",
-		"description": "Knows how long software is supported, from public dates and the company's own, written as SoftwareSupport entities",
-		"provides":    []string{validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability},
-		"badges":      []map[string]string{{"id": badgeID, "scope": "entity", "title": "Software out of support, or soon"}},
-		"mount":       defaultPrefix,
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "End of life", "icon": "clock", "order": 41}},
-		"public":      []string{"/assets/"}, // the card's module, which the catalog loads without a session
-		"api":         map[string]any{"openapi": "/openapi.yml"},
-		"requires":    []string{"catalog.v1"},
-		"optional":    []string{deploymentCapability, registryCapability, software.Capability, "permission.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "stale", deploymentCapability: "stale", registryCapability: "stale", software.Capability: "stale", "permission.v1": "refuse"},
+		"apiVersion":    "kigumi/v1",
+		"telemetry":     map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
+		"name":          s.name,
+		"version":       buildinfo.Version(),
+		"title":         "End of life",
+		"description":   "Knows how long software is supported, from public dates and the company's own, written as SoftwareSupport entities",
+		"provides":      []string{validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability},
+		"badges":        []map[string]string{{"id": badgeID, "scope": "entity", "title": "Software out of support, or soon"}},
+		"mount":         defaultPrefix,
+		"ui":            map[string]any{"entry": "/", "nav": map[string]any{"label": "End of life", "icon": "clock", "order": 41}},
+		"public":        []string{"/assets/"}, // the card's module, which the catalog loads without a session
+		"api":           map[string]any{"openapi": "/openapi.yml"},
+		"requires":      []string{"catalog.v1"},
+		"optional":      []string{deploymentCapability, registryCapability, software.Capability, "permission.v1", notifyCapability},
+		"whenDown":      map[string]string{"catalog.v1": "stale", deploymentCapability: "stale", registryCapability: "stale", software.Capability: "stale", "permission.v1": "refuse", notifyCapability: "hide"},
+		"notifications": topics,
 		// For a person it only asks what they can read.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, deploymentCapability: {}, registryCapability: {}, software.Capability: {}},
 		"database":   true,
@@ -347,6 +350,11 @@ func (s *server) manifest() map[string]any {
 				"file": object("For the source file", map[string]any{
 					"path": str("A file with the answer of " + publicDates + ", such as one a job downloads"),
 				}),
+			}),
+			"notify": object("When teams are told about the software they run", map[string]any{
+				"days": map[string]any{"type": "array", "maxItems": maxNotifyDays, "uniqueItems": true, "items": map[string]any{"type": "integer", "minimum": 0, "maximum": maxSoonDays},
+					"description": "How many days before a version's last day its teams are told; unset, 180, 90 and 30. Empty for not at all"},
+				"ended": map[string]any{"type": "boolean", "description": "Whether they are told of a version that isn't supported any more; unset, they are"},
 			}),
 			"count": object("Which software counts for a service; the rest is only listed", map[string]any{
 				"categories": map[string]any{"type": "array", "uniqueItems": true, "items": map[string]any{"type": "string", "enum": categories},

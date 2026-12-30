@@ -79,7 +79,7 @@ WORKDIR /data
 ENV KIGUMI_SERVER=http://127.0.0.1:8080
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
-	CMD ["/usr/local/bin/kigumi", "plugins", "health"]
+	CMD ["/usr/local/bin/kigumi", "plugin", "health"]
 ENTRYPOINT ["/usr/local/bin/kigumi"]
 CMD ["run", "-c", "/etc/kigumi/kigumi.yml"]
 

@@ -387,6 +387,13 @@ func (s *server) contentsOf(ctx context.Context, sources []core.Provider, about 
 					if c.ObservedAt.Before(was.ObservedAt) {
 						was.ObservedAt = c.ObservedAt
 					}
+					was.SentBy = cmp.Or(was.SentBy, c.SentBy)
+				case (was.SentBy == "") != (c.SentBy == ""):
+					// What a plugin read in the registry counts more than what
+					// somebody sent, however much is in that.
+					if c.SentBy == "" {
+						got[subject] = c
+					}
 				case len(c.Software) > len(was.Software):
 					got[subject] = c
 				}

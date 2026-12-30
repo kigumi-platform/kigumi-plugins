@@ -80,6 +80,7 @@ While you load something again, set `aria-busy="true"` on it. It stays, faded, u
 | `.k-form` | Fields under each other, full width. Without it, fields don't stack. |
 | `.k-toolbar.k-fields` | Filters with their labels above them. The buttons line up with the fields. |
 | `.k-toolbar` in a `.k-form` | Buttons that keep their own width, such as Back and Next. |
+| `input type="file"` | A file. It needs no class: its button looks like a secondary one. |
 | `button.secondary` | A less important action. |
 | `button.danger` | An action that destroys something or can't be undone. |
 | `.k-small` | Small controls. Put it on one, or on what holds them, such as filters. |

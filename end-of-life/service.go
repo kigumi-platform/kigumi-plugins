@@ -251,6 +251,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 		Dated        int        `json:"dated,omitempty"`
 		Method       string     `json:"method,omitempty"`
 		Tool         string     `json:"tool,omitempty"`
+		SentBy       string     `json:"sentBy,omitempty"`
 		ObservedAt   *time.Time `json:"observedAt,omitempty"`
 	}
 	type reportedJSON struct {
@@ -261,6 +262,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 		Dated        int        `json:"dated,omitempty"`
 		Method       string     `json:"method,omitempty"`
 		Tool         string     `json:"tool,omitempty"`
+		SentBy       string     `json:"sentBy,omitempty"`
 		ObservedAt   *time.Time `json:"observedAt,omitempty"`
 	}
 	noted := func(in []string, name string) []string {
@@ -285,7 +287,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			j := &reportedJSON{Environments: noted([]string{}, env), Known: i.known, Message: i.whyUnknown()}
 			if i.known {
 				seen := r.Observed.UTC()
-				j.Parts, j.Dated, j.Method, j.Tool, j.ObservedAt = r.Parts, len(i.lines), r.Method, r.Tool, &seen
+				j.Parts, j.Dated, j.Method, j.Tool, j.SentBy, j.ObservedAt = r.Parts, len(i.lines), r.Method, r.Tool, r.SentBy, &seen
 			}
 			reports = append(reports, j)
 		} else if at < 0 {
@@ -293,7 +295,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			j := &imageJSON{Image: i.Image, Digest: i.Digest, Environments: []string{}, Known: i.known, Message: i.whyUnknown()}
 			if i.known {
 				seen := i.kept.observed.UTC()
-				j.Parts, j.Dated, j.Method, j.Tool, j.ObservedAt = i.kept.parts, len(i.lines), i.kept.method, i.kept.tool, &seen
+				j.Parts, j.Dated, j.Method, j.Tool, j.SentBy, j.ObservedAt = i.kept.parts, len(i.lines), i.kept.method, i.kept.tool, i.kept.sentBy, &seen
 			}
 			images = append(images, j)
 		}

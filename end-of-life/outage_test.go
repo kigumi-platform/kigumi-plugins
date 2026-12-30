@@ -53,6 +53,9 @@ func TestOutages(t *testing.T) {
 			},
 			Before: w.s.authz.Reset,
 		},
+		notifyCapability: {Request: stands.Request, Before: func() {
+			(&teller{s: w.s}).send(t.Context(), message{to: "group:default/shop", topic: topicEnded, title: "x", severity: "info", dedupe: "x"})
+		}},
 		deploymentCapability: stands, registryCapability: stands, software.Capability: stands,
 	})
 }

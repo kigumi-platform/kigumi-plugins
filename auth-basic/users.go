@@ -37,7 +37,7 @@ commands:
   sign-out                        sign everyone out
 
 --data-dir defaults to $KIGUMI_DATA_DIR. With PostgreSQL, set KIGUMI_DATABASE_URL
-instead. kigumi plugins exec auth-basic users ... sets either from kigumi.yml.
+instead. kigumi plugin exec auth-basic users ... sets either from kigumi.yml.
 The commands work while the plugin runs.
 `
 

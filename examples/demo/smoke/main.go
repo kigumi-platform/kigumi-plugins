@@ -67,6 +67,8 @@ func main() {
 	validationRules(alice)
 	scorecards(alice, bob)
 	endOfLife(alice)
+	sentSBOM(alice)
+	supportNotices(alice)
 	entityDefaults(alice)
 	defaultsCheck(alice)
 	repositories(alice, bob)
@@ -3005,6 +3007,8 @@ func endOfLife(alice *user) {
 			return
 		}
 	}
+	// An SBOM someone uploaded while they tried the demo would count.
+	alice.do(http.MethodDelete, "/api/software-source-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
 	// Others end soon, have years left, or have no software list.
 	for name, level := range map[string]string{"notifications": "c", "invoices": "s", "payments": ""} {
 		p := "/api/_cap/scorecard.v1/entities/component/default/" + name + "/results"
@@ -3060,6 +3064,80 @@ spec:
 `}}})
 	if !strings.Contains(string(b), "merged, this would change how 1 component or resource stands: 1 from out of support to supported") {
 		fail(alice, http.MethodPost, check, fmt.Sprintf("a date for Node.js 20 changes nothing: %s", b))
+	}
+}
+
+// sentSBOM plays payments' CI, which sends the SBOM of a service with no
+// image: with its own short-lived token, and only for what its team owns.
+// Afterwards payments is as before.
+func sentSBOM(alice *user) {
+	const sboms, card = "/api/software-source-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
+	b, err := os.ReadFile("../data/ci-request-token")
+	if err != nil {
+		failed("sent SBOM: no request token: " + err.Error())
+		return
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8093/token?audience="+url.QueryEscape(base), nil)
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(b)))
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		failed("sent SBOM: ciissuer: " + err.Error())
+		return
+	}
+	defer r.Body.Close()
+	var id struct{ Value string }
+	json.NewDecoder(r.Body).Decode(&id)
+	var got struct{ Token string }
+	job := newUser("payments' CI job")
+	if b := job.postJSON("/api/_cap/token-exchange.v1/exchange", map[string]any{"subjectToken": id.Value, "serviceAccount": "serviceaccount:default/payments-ci"}); json.Unmarshal(b, &got) != nil || got.Token == "" {
+		failed("sent SBOM: no token for the job")
+		return
+	}
+	ci := newUser("payments-ci")
+	ci.bearer = got.Token
+	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []any{map[string]any{"type": "platform", "name": "node", "version": "22.11.0", "purl": "pkg:generic/node@22.11.0"}}}
+	until := func(want string) {
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			b := string(alice.get(card))
+			if strings.Contains(b, want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, card, "no "+want+": "+b)
+				return
+			}
+		}
+	}
+	ci.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
+	until(`"sentBy":"serviceaccount:default/payments-ci"`)
+	// People upload one from the entity's menu, and see there who sent it.
+	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload SBOM</button>") {
+		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload SBOM in the menu")
+	}
+	if b := string(alice.get(sboms + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
+		fail(alice, http.MethodGet, sboms, "not who sent it: "+b)
+	}
+	alice.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
+	until(`"sentBy":"user:default/alice"`)
+	ci.postJSON(sboms+"?entity=resource:kigumi-system/none", doc, http.StatusNotFound)
+	ci.postJSON(sboms+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), doc, http.StatusForbidden)
+	ci.postJSON(sboms+"?entity=component:default/payments", map[string]any{"not": "an SBOM"}, http.StatusUnprocessableEntity)
+	ci.get("/api/_cap/catalog.v1/entities", http.StatusForbidden) // the token's scopes are for sending only
+	ci.do(http.MethodDelete, sboms+"?entity=component:default/payments", "", nil, http.StatusNoContent)
+	until(`"reported":[]`)
+}
+
+// supportNotices checks that a team was told what it runs without support.
+func supportNotices(alice *user) {
+	const path = "/api/notifications/deliveries?scope=all&limit=200"
+	for deadline := time.Now().Add(100 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		if strings.Contains(string(alice.get(path)), "support-ended") {
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, path, "no team was told that its software is out of support")
+			return
+		}
 	}
 }
 

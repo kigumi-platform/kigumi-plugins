@@ -11,7 +11,8 @@
 // - "kit": the frame is out of sight, and the page draws the element's
 //   tree itself (mirror.js), playing what the user does back here.
 //
-// A dialog's frame (kigumi.dialog.open) fills the dialog the page draws.
+// A dialog's frame (kigumi.dialog.open) fills the dialog the page draws, and
+// tells how tall its content is, which the dialog grows to.
 //
 // Except in the kit layout, the frame can draw <kigumi-picker>: the page's
 // picker.js runs here with a transport over the port (the page makes its
@@ -333,7 +334,17 @@ async function start(init, port) {
   const layout = init.layout;
   // scrollHeight is rounded down, which leaves a fraction of a pixel to
   // scroll; the box's own height is not.
-  const height = () => Math.ceil(document.documentElement.getBoundingClientRect().height);
+  const root = document.documentElement;
+  const tall = () => Math.ceil(root.getBoundingClientRect().height);
+  // A dialog that is still growing to its content has a scrollbar, which
+  // narrows the content and makes it taller: measure without.
+  const height = () => {
+    if (!init.dialog) return tall();
+    root.style.overflow = "hidden";
+    const h = tall();
+    root.style.overflow = "";
+    return h;
+  };
   // In a card the page does the scrolling: scrolling here asks it to bring
   // that offset of the frame to the top of the area in view. The height goes
   // first so that the page can scroll to content just laid out.
@@ -475,7 +486,7 @@ async function start(init, port) {
   let queued = false;
   new ResizeObserver(() => {
     queueIntersections();
-    if (layout !== "grow" || queued) return;
+    if ((layout !== "grow" && !init.dialog) || queued) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;

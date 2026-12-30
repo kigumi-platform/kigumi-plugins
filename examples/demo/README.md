@@ -175,6 +175,8 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 - **Where it shows:** under **Service account tokens**, as exchanged by demo-ci.
 - **Another repository is refused.** Add `&repository_id=111` to the request URL. It is refused even with `&repository=acme/payments`: the rule names the repository by id, so a renamed one can't take its place.
 
+**Upload an SBOM.** As alice, open **payments** in the catalog, and choose **Upload SBOM** in its **⋮** menu. Make a file with `syft scan alpine --output spdx-json=sbom.json`. The page then has an **End of life** card, with who uploaded it. CI sends one the same way, as the service account `payments-ci`.
+
 ### The audit trail
 
 Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:

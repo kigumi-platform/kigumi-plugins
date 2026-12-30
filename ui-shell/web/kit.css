@@ -306,6 +306,11 @@ form {
   width: 100%;
 }
 
+/* The gap is between them already. */
+.k-form > :is(p, .k-banner, .k-toolbar) {
+  margin: 0;
+}
+
 /* A row of controls in a form, such as Back and Next, keeps each control
    its own width. */
 .k-form .k-toolbar :is(button, select) {
@@ -399,6 +404,19 @@ input[type="search"]::-webkit-search-cancel-button {
 textarea {
   min-height: 6rem;
   resize: vertical;
+}
+
+/* A file field: its button looks like a secondary one. */
+input::file-selector-button {
+  margin: 0 0.75rem 0 0;
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-weight: 500;
+  color: var(--k-fg);
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: calc(var(--k-radius) - 2px);
+  cursor: pointer;
 }
 
 input:disabled,

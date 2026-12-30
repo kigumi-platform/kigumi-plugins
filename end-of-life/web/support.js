@@ -94,7 +94,7 @@ class Summary extends Base {
     const items = got.items.filter((i) => !i.leftOut);
     const more = items.length - LINES;
     const all = el("button", { type: "button", class: "secondary k-small" }, more > 0 ? `See all software, with ${number(more)} more here` : "See all software");
-    all.addEventListener("click", () => this.kigumi.dialog.open({ element: "end-of-life-software", title: "Software support", size: "large", data: {} }));
+    all.addEventListener("click", () => this.kigumi.dialog.open({ element: "end-of-life-software", title: "End of life", size: "large", data: {} }));
     return [
       ...notes(got),
       items.length ? el("ul", { class: "k-list" }, ...items.slice(0, LINES).map(line)) : got.known ? el("p", { class: "k-muted" }, "Nothing found has a support date.") : null,
@@ -103,6 +103,9 @@ class Summary extends Base {
     ];
   }
 }
+
+// sender tells who sent a list that no plugin read itself.
+const sender = (i) => i.sentBy ? `Sent by ${i.sentBy.split("/").pop()}` : "";
 
 class Software extends Base {
   draw(got) {
@@ -125,16 +128,16 @@ class Software extends Base {
     if (!got.images.length) return null;
     return el("section", {}, el("h2", { class: "k-subhead" }, "Images"), el("ul", { class: "k-list" }, ...got.images.map((i) =>
       el("li", {}, el("code", {}, i.image), el("p", { class: "k-meta" }, i.known
-        ? joined(places(i.environments), `${count(i.parts, "piece", "pieces")} of software`, `${i.method === "sbom" ? "SBOM" : "Read"} from ${format(i.observedAt)}${i.tool ? ` by ${i.tool}` : ""}`)
+        ? joined(places(i.environments), `${count(i.parts, "piece", "pieces")} of software`, `${i.method === "sbom" ? "SBOM" : "Read"} from ${format(i.observedAt)}${i.tool ? ` by ${i.tool}` : ""}`, sender(i))
         : joined(places(i.environments), i.message))))));
   }
 
   // reported is what a tool tells of what runs, where there is no image.
   #reported(got) {
     if (!got.reported.length) return null;
-    return el("section", {}, el("h2", { class: "k-subhead" }, "Reported while it runs"), el("ul", { class: "k-list" }, ...got.reported.map((r) =>
+    return el("section", {}, el("h2", { class: "k-subhead" }, "Where this is from"), el("ul", { class: "k-list" }, ...got.reported.map((r) =>
       el("li", {}, r.known ? `${r.method === "metrics" ? "Metrics" : "Software list"}${r.tool ? ` from ${r.tool}` : ""}` : r.message, el("p", { class: "k-meta" }, r.known
-        ? joined(places(r.environments), count(r.parts, "version", "versions"), `Read ${format(r.observedAt)}`)
+        ? joined(places(r.environments), r.method === "metrics" ? count(r.parts, "version", "versions") : `${count(r.parts, "piece", "pieces")} of software`, `${r.method === "metrics" ? "Read" : "Made"} ${format(r.observedAt)}`, sender(r))
         : places(r.environments))))));
   }
 

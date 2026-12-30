@@ -5,7 +5,7 @@
 // last changed. Core polls the answer every 2 seconds: 200 means ready for
 // traffic, any other answer alive but not ready, and no answer at all, for
 // three polls, a hung plugin it restarts. Admins see the conditions on
-// core's status page and in kigumi plugins status.
+// core's status page and in kigumi plugin status.
 //
 // A plugin keeps one Conditions, sets each condition when it changes, or
 // as it answers, and writes the answer with Write:

@@ -150,7 +150,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 // handleExtensions answers the card, on the kinds that run software.
 func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(map[string]any{"items": []any{
-		map[string]any{"id": cardID, "title": "Software support", "placement": "card", "width": "medium",
+		map[string]any{"id": cardID, "title": "End of life", "placement": "card", "width": "medium",
 			"module": "/assets/support.js", "element": "end-of-life-summary", "match": map[string]any{"kinds": runKinds}, "kit": true, "presence": true},
 	}})
 	etag := etagOf(body)

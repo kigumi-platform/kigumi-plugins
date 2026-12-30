@@ -27,7 +27,9 @@ To find out what your services run, it needs these two:
 - **One that knows deployments,** such as [deployment-source-argocd](../deployment-source-argocd/README.md) or [deployment-source-workflows](../deployment-source-workflows/README.md).
 - **[registry](../registry/README.md),** set up to read your container registries. It reads the images' [SBOMs](../registry/docs/software.md).
 
-For databases and clusters that have no image, add [software-source-prometheus](../software-source-prometheus/README.md). It finds their versions in your metrics.
+For databases and clusters that have no image, add [software-source-prometheus](../software-source-prometheus/README.md). It finds their versions in your metrics. For anything else without an image, CI can send an SBOM to [software-source-upload](../software-source-upload/README.md).
+
+The guide [End of life](../guides/end-of-life.md) goes on from here: your own dates, a scorecard, and moving teams off old software.
 
 ### What it may read
 
@@ -35,7 +37,7 @@ The plugin works as itself, `plugin:default/end-of-life`. With [permission-rbac]
 
 | Permission | On | For |
 |---|---|---|
-| `catalog.entity.read` | Components, Instances, Resources, Repositories, Environments and SoftwareSupports | What there is, and your own dates |
+| `catalog.entity.read` | Components, Instances, Resources, Repositories, Environments, Groups and SoftwareSupports | What there is, whom to notify, and your own dates |
 | `deployment-source.history.read` | Components, Instances and Resources | Which images run |
 | `registry.tag.read` | Repositories | The newest image of what was never deployed |
 | `registry.image.read` | | The digest of an image's tag |
@@ -136,6 +138,8 @@ A component is as good as the worst of what its instances run. Entities with the
 
 A tag can be moved to another image. So its digest is looked up when a deployment is first seen, and kept while that deployment is live.
 
+For an image, a list its registry has comes before one that [somebody sent](../software-source-upload/README.md#how-far-to-trust-it). The entity's page names who sent one.
+
 When a source doesn't answer, what was known stays for [`maxAgeDays`](#configuration). After that it is not known. It never becomes "ended" or "supported" because something is down.
 
 ### How fast a change shows
@@ -164,7 +168,7 @@ Some software is listed and doesn't count, such as a small helper program built 
 
 ### On an entity's page
 
-The card **Software support** has what ends first, where it runs and which version to move to. **See all software** opens the rest: what doesn't count and why, the images, and everything inside them for those who have [the permission](#what-it-may-read).
+The card **End of life** has what ends first, where it runs and which version to move to. **See all software** opens the rest: what doesn't count and why, the images, and everything inside them for those who have [the permission](#what-it-may-read).
 
 A badge beside the entity's kind tells when something is out of support or ends soon. Place both with their names, `end-of-life/summary` and `end-of-life/support`:
 
@@ -200,6 +204,22 @@ The page has everything a person can read, most urgent first. Filter it by team,
 ### In the calendar
 
 With the [calendar](../calendar/README.md) plugin, the layer **End of support** has the last day of each version you run. People turn it on themselves.
+
+## Notifications
+
+With a plugin that sends notifications, such as [notifications](../notifications/README.md), teams hear about the software they run:
+
+| Topic | When |
+|---|---|
+| `support-ending` | 180, 90 and 30 days before a version's last day |
+| `support-ended` | A version isn't supported any more, or a team starts to run one that isn't |
+
+- **One for each team and version,** with the services that run it. It isn't sent again when another service of the team runs the same version.
+- **At most one a day for each topic.** When you add the plugin, a team gets one notification with everything, not one for each service.
+- **Only what counts.** What a `SoftwareSupport` allows for longer is told by your company's date.
+- **Not known isn't told.** The page's tab **Not known** has it.
+
+[`notify`](#configuration) changes the days or turns them off. Each person chooses their topics in their settings.
 
 ## In a scorecard
 
@@ -248,6 +268,8 @@ endoflife.date is run by volunteers. When a date is wrong, [fix it there](https:
 | `globalNamespaces` | none | Namespaces whose SoftwareSupports apply, such as `kigumi-system`. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there. |
 | `soonDays` | `90` | How many days before its last day software is shown as ending soon. |
 | `maxAgeDays` | `30` | For how many days what a service runs counts as known when its deployments can't be read any more. |
+| `notify.days` | `[180, 90, 30]` | How many days before a version's last day its teams [are told](#notifications). `[]` for not at all. |
+| `notify.ended` | `true` | Whether they are told of a version that isn't supported any more. |
 | `dates.source` | `url` | Where the public dates come from: `url`, `file` or `off`. |
 | `dates.url.address` | `https://endoflife.date/api/v1/products/full` | Where to download them, over HTTPS. |
 | `dates.url.caFile` | none | A PEM file with your own certificate authority, for a mirror. |
@@ -262,9 +284,10 @@ The plugin keeps in its [database](../../kigumi/docs/configuration/database.md):
 - the last public dates,
 - which images each entity runs, and the versions its metrics have,
 - the software with dates in each image, until nobody has run the image for 30 days,
-- the days on which an entity's result changed, for 400 days.
+- the days on which an entity's result changed, for 400 days,
+- which team was told of which version.
 
-If you lose it, all of it is read again, except the days behind **Over time**. Look after it with `end-of-life db`.
+If you lose it, all of it is read again, except the days behind **Over time**. Teams are then told again. Look after it with `end-of-life db`.
 
 Of several replicas, one downloads the dates and asks the other plugins. All of them answer.
 
@@ -287,6 +310,7 @@ The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` wit
 | `end_of_life_entity_looks_total` | counter | `result` (`deployed`, `newest`, `none`, `error`) | Looks at which images an entity runs. `newest` is an image not known to run |
 | `end_of_life_image_reads_total` | counter | `result` | Times a plugin was asked what an image contains: `ok`, or [why not](../registry/docs/software.md#why-software-is-missing) |
 | `end_of_life_waiting` | gauge | `what` (`entities`, `images`) | What is due and has to wait its turn |
+| `end_of_life_notifications_total` | counter | `topic`, `result` (`sent`, `refused`, `failed`, `not_installed`) | Notifications to teams. A `failed` one is tried again |
 
 ## Development
 

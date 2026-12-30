@@ -119,6 +119,9 @@ type Contents struct {
 	Tool       string    `json:"tool,omitempty"`
 	ObservedAt time.Time `json:"observedAt"`
 	URL        string    `json:"url,omitempty"`
+	// SentBy is who sent it to the provider, a full ref; "" when the
+	// provider read it itself, which counts more for an image.
+	SentBy string `json:"sentBy,omitempty"`
 }
 
 // Failure is an image or entity whose software can't be told now. People
@@ -328,7 +331,7 @@ func (out *Answer) add(ctx context.Context, ans *Answer, asked []string, of func
 // it is in, no longer than allowed. Parts are sorted by name and version.
 func (c *Contents) Tidy() {
 	c.ObservedAt = c.ObservedAt.UTC()
-	c.Tool, c.Platform = clip(c.Tool, maxTool), clip(c.Platform, 64)
+	c.Tool, c.Platform, c.SentBy = clip(c.Tool, maxTool), clip(c.Platform, 64), clip(c.SentBy, 512)
 	if c.OS != nil {
 		if c.OS.Name = clip(c.OS.Name, 128); c.OS.Name == "" {
 			c.OS = nil

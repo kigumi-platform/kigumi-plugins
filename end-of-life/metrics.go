@@ -23,6 +23,7 @@ type eolMetrics struct {
 	standing    *prometheus.GaugeVec
 	images      *prometheus.GaugeVec
 	waiting     *prometheus.GaugeVec
+	told        *prometheus.CounterVec
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -42,9 +43,15 @@ func (s *server) initMetrics() {
 		standing:    r.Gauge("entities", "Components and resources by how the software they run is supported: supported, securityOnly, endingSoon, ended, noEndAnnounced or unknown. Only the replica that does the work has it.", "state"),
 		images:      r.Gauge("images", "Images that run, by whether their software is known: true or false. Only the replica that does the work has it.", "known"),
 		waiting:     r.Gauge("waiting", "What is due but has to wait for the next step, by what: entities or images.", "what"),
+		told:        r.Counter("notifications_total", "Notifications to teams, by topic and result: sent, refused, failed (tried again) or not_installed (no notify.v1).", "topic", "result"),
 	}
 	for _, x := range []string{howDeployed, howNewest, "none", "error"} {
 		m.looks.WithLabelValues(x)
+	}
+	for _, topic := range topics {
+		for _, x := range []string{"sent", "refused", "failed", "not_installed"} {
+			m.told.WithLabelValues(topic["id"].(string), x)
+		}
 	}
 	m.reads.WithLabelValues("ok")
 	for x := range software.Reasons {

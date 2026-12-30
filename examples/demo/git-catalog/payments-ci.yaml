@@ -1,0 +1,21 @@
+# Sends the SBOMs of dev's services from CI (software-source-upload), with no
+# stored secret: the job exchanges the token of its platform, here the demo's
+# ciissuer. What it may send for is in policies/plugins.yaml.
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: payments-ci
+  title: Payments CI
+  description: Sends the software lists of dev's services into kigumi.
+spec:
+  type: ci
+  owner: dev
+  memberOf: [dev]
+  federation:
+    - name: payments-main
+      issuer: http://127.0.0.1:8093
+      claims:
+        repository_id: "987654"     # acme/payments
+        ref: refs/heads/main
+      maxLifetimeMinutes: 15
+      scopes: ["software-source-upload:write"]

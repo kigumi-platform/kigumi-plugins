@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store/storetest"
@@ -620,6 +622,91 @@ func TestReportedBesideImages(t *testing.T) {
 		st := makeView(have, m, viewKey{today: now.Format(day), dates: d, cfg: cfg}, now, nil, nil).entities[web]
 		if st.known != c.known || len(st.images) != c.images || st.how != howDeployed {
 			t.Errorf("%s: known %v with %d, %q", name, st.known, len(st.images), st.how)
+		}
+	}
+}
+
+// What somebody sent for an image counts only while no registry has one,
+// however much is in it, and never takes the place of what a registry had.
+func TestSentSoftware(t *testing.T) {
+	w := newWorld(t, webAndInstances()...)
+	w.live[prod] = deployedAs("1", "1.0", img("ghcr.io/acme/web:1.0", digest("a")))
+	sent := &software.Contents{Software: append(php("8.4.1").Software, software.Part{Name: "padding", Version: "1"}, software.Part{Name: "more", Version: "1"}), Method: software.SBOM, ObservedAt: w.now, SentBy: "serviceaccount:default/web-ci"}
+	w.cat.others["providers/"+software.Capability] = func(*http.Request, []byte) (int, any) {
+		return 200, map[string]any{"items": []any{map[string]any{"name": "registry", "title": "Registry", "status": "ready"}, map[string]any{"name": "upload", "title": "Upload", "status": "ready"}}}
+	}
+	w.cat.others["cap/"+software.Capability+"@upload/software/query"] = func(_ *http.Request, b []byte) (int, any) {
+		var in struct{ Images []string }
+		json.Unmarshal(b, &in)
+		a := software.Answer{Items: []software.Contents{}}
+		for _, i := range in.Images {
+			c := *sent
+			c.Image = i
+			a.Items = append(a.Items, c)
+		}
+		return 200, a
+	}
+	image := "ghcr.io/acme/web@" + digest("a")
+	is := func(what, by, version string) {
+		t.Helper()
+		w.s.pending.add(&w.s.pending.images, image)
+		w.step()
+		if err := w.s.follow(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		k := w.s.records.images[image]
+		if k == nil || !k.known || k.sentBy != by || !slices.ContainsFunc(k.hits, func(h hit) bool { return h.Software == "php" && strings.HasPrefix(h.Version, version) }) {
+			t.Errorf("%s: %+v", what, k)
+		}
+	}
+	w.failures[digest("a")] = software.NoSoftware
+	is("no SBOM in the registry", "serviceaccount:default/web-ci", "8.4")
+	w.contents[digest("a")] = php("7.4.33")
+	is("the registry has one", "", "7.4")
+	w.down[software.Capability] = true
+	is("the registry is away", "", "7.4")
+}
+
+// TestHeard: an event about software or a deployment has only what it is
+// about looked at again.
+func TestHeard(t *testing.T) {
+	const image, service = "ghcr.io/acme/web@sha256:aa", "component:default/web"
+	for _, c := range []struct {
+		typ, subject                string
+		entities, runs, images, all bool
+	}{
+		{typ: software.Changed, subject: image, images: true},
+		{typ: software.Changed, subject: "component:default/Web", runs: true},
+		{typ: software.Changed, all: true},
+		{typ: deploymentChanged, subject: service, runs: true},
+		{typ: deploymentChanged, all: true},
+		{typ: imagePushed, subject: image, entities: true},
+	} {
+		s := &server{}
+		s.heard(events.Received{Type: c.typ, Subject: c.subject, Data: []byte(`{"repositories": ["repository:default/web"]}`)})
+		entities, runs, images, missed := s.pending.take()
+		if entities["repository:default/web"] != c.entities || runs[service] != c.runs || images[image] != c.images || missed != c.all {
+			t.Errorf("%s about %q: entities %v, runs %v, images %v, missed %v", c.typ, c.subject, entities, runs, images, missed)
+		}
+	}
+}
+
+// TestRest: while more is due the next step comes soon, but never takes more
+// than half the time.
+func TestRest(t *testing.T) {
+	for _, c := range []struct {
+		took time.Duration
+		more bool
+		want time.Duration
+	}{
+		{50 * time.Millisecond, false, workEvery - 50*time.Millisecond},
+		{time.Minute, false, restLeast},
+		{time.Millisecond, true, restLeast},
+		{700 * time.Millisecond, true, 700 * time.Millisecond},
+		{time.Minute, true, workEvery},
+	} {
+		if got := rest(c.took, c.more); got != c.want {
+			t.Errorf("after %s, more %v: %s, want %s", c.took, c.more, got, c.want)
 		}
 	}
 }

@@ -52,6 +52,7 @@ type reported struct {
 	Parts       int       `json:"parts,omitempty"`
 	Method      string    `json:"method,omitempty"`
 	Tool        string    `json:"tool,omitempty"`
+	SentBy      string    `json:"sentBy,omitempty"`
 	Observed    time.Time `json:"observed,omitzero"`
 	Reason      string    `json:"reason,omitempty"` // why it isn't known, or the last look failed
 	Message     string    `json:"message,omitempty"`
@@ -68,6 +69,7 @@ type keptImage struct {
 	hits            []hit
 	parts           int
 	method, tool    string
+	sentBy          string // who sent it, "" when a source read it itself
 	observed        time.Time
 	reason, message string
 	fingerprint     string
@@ -123,12 +125,12 @@ func (s *server) save(ctx context.Context, c change) error {
 		}
 		for _, k := range c.images {
 			hits, _ := json.Marshal(k.hits)
-			if _, err := tx.Exec(`INSERT INTO images (image, known, software, parts, method, tool, observed_at, reason, message, fingerprint, first_at, next_at, tries, used_at, gone, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (image) DO UPDATE SET known = excluded.known, software = excluded.software, parts = excluded.parts, method = excluded.method, tool = excluded.tool,
+			if _, err := tx.Exec(`INSERT INTO images (image, known, software, parts, method, tool, observed_at, reason, message, fingerprint, first_at, next_at, tries, used_at, gone, rev, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (image) DO UPDATE SET known = excluded.known, software = excluded.software, parts = excluded.parts, method = excluded.method, tool = excluded.tool, sent_by = excluded.sent_by,
 				observed_at = excluded.observed_at, reason = excluded.reason, message = excluded.message, fingerprint = excluded.fingerprint, first_at = excluded.first_at,
 				next_at = excluded.next_at, tries = excluded.tries, used_at = excluded.used_at, gone = excluded.gone, rev = excluded.rev`,
 				k.image, bit(k.known), string(hits), k.parts, k.method, k.tool, store.Nanos(k.observed), k.reason, k.message, k.fingerprint, store.Nanos(k.first),
-				store.Nanos(k.next), k.tries, store.Nanos(k.used), bit(k.gone), rev); err != nil {
+				store.Nanos(k.next), k.tries, store.Nanos(k.used), bit(k.gone), rev, k.sentBy); err != nil {
 				return err
 			}
 		}
@@ -212,10 +214,10 @@ func (s *server) follow(ctx context.Context) error {
 		return err
 	}
 	var is []*keptImage
-	err = s.db.Each(ctx, `SELECT image, known, software, parts, method, tool, observed_at, reason, message, fingerprint, first_at, next_at, tries, used_at, gone FROM images WHERE rev > ? AND rev <= ?`, []any{since, rev}, func(scan func(...any) error) error {
+	err = s.db.Each(ctx, `SELECT image, known, software, parts, method, tool, observed_at, reason, message, fingerprint, first_at, next_at, tries, used_at, gone, sent_by FROM images WHERE rev > ? AND rev <= ?`, []any{since, rev}, func(scan func(...any) error) error {
 		k, hits := &keptImage{}, ""
 		var known, observed, first, next, used, gone int64
-		if err := scan(&k.image, &known, &hits, &k.parts, &k.method, &k.tool, &observed, &k.reason, &k.message, &k.fingerprint, &first, &next, &k.tries, &used, &gone); err != nil {
+		if err := scan(&k.image, &known, &hits, &k.parts, &k.method, &k.tool, &observed, &k.reason, &k.message, &k.fingerprint, &first, &next, &k.tries, &used, &gone, &k.sentBy); err != nil {
 			return err
 		}
 		k.known, k.gone = known == 1, gone == 1

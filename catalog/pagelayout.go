@@ -646,6 +646,9 @@ func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 	tabs = own(builtinTabs)
 	cards = own(builtinCards[:cardsBefore])
 	for _, x := range exts {
+		if x.Placement == placedInMenu {
+			continue // see menuItems
+		}
 		it := item{Ref: x.Plugin + "/" + x.ID, Title: x.Title, Ext: x}
 		if x.Placement == "tab" {
 			if x.Badge != "" {
@@ -661,6 +664,19 @@ func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 		cards = append(cards, it)
 	}
 	return tabs, append(cards, own(builtinCards[cardsBefore:])...)
+}
+
+// menuItems are the items extensions add to the menu of a page l arranges:
+// not those l hides, nor those with nothing for the entity.
+func menuItems(l pageLayout, exts []*extension, absent map[string]bool) []*extension {
+	var out []*extension
+	for _, x := range exts {
+		ref := x.Plugin + "/" + x.ID
+		if x.Placement == placedInMenu && !x.Unavailable && !absent[ref] && !slices.ContainsFunc(l.Hide, func(p string) bool { return covers(p, ref) }) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // pageItems are e's tabs and cards as the layout for e arranges them, and

@@ -257,9 +257,9 @@ plugins:
               - docs/docs
             hide: [scorecards/scorecards]   # the card has every check behind its button
             cards:                       # what it is and where to go first, then how it connects, then its runs
-              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]   # grow: Metadata takes the row without a scorecard
+              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row without links
+              - { ref: scorecards/summary, width: full }
               - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
-              - { ref: catalog/links, width: full }
               - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }
@@ -342,6 +342,10 @@ plugins:
           software: [postgresql]
           labels: {service: "{name}"}
           limits: {namespace: ["{spec.owner|name}"]}   # a team's own databases only
+
+  - name: software-source-upload   # takes SBOMs from CI, as payments-ci's (git-catalog/payments-ci.yaml)
+    run: ../../software-source-upload/bin/software-source-upload
+    requires: [catalog.v1, permission.v1]
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

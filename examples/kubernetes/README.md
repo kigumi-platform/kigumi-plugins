@@ -31,7 +31,7 @@ Your cluster needs a default StorageClass, and a network plugin that enforces ne
 
    ```sh
    kubectl -n kigumi exec -it kigumi-0 -- \
-     kigumi plugins exec -c /etc/kigumi/kigumi.yml auth-basic users add admin --groups admins
+     kigumi plugin exec -c /etc/kigumi/kigumi.yml auth-basic users add admin --groups admins
    ```
 
 4. Open <http://localhost:18080> and sign in as `admin`:

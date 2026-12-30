@@ -27,6 +27,8 @@ import (
 
 const (
 	workEvery = 2 * time.Second
+	// restLeast is the least pause between two steps while more is due.
+	restLeast = 100 * time.Millisecond
 	// listEvery is how often the catalog is listed again, which heals
 	// whatever no event told of.
 	listEvery = time.Hour
@@ -102,21 +104,24 @@ func (s *server) hear(ctx context.Context, w *catalog.Watcher, wg *sync.WaitGrou
 	})
 	inf := events.NewInformer(s.catalog.Core, s.catalog.Token, events.InformerOptions{
 		Name: "software", Types: []string{deploymentChanged, imagePushed, software.Changed},
-		List: func(context.Context) error { s.pending.miss(); return nil },
-		OnEvent: func(ev events.Received) {
-			switch {
-			case ev.Type == imagePushed:
-				s.pushed(ev)
-			case ev.Subject == "":
-				s.pending.miss()
-			case ev.Type == deploymentChanged:
-				s.pending.add(&s.pending.runs, strings.ToLower(ev.Subject))
-			case strings.Contains(ev.Subject, "@"):
-				s.pending.add(&s.pending.images, ev.Subject)
-			}
-		},
+		List:    func(context.Context) error { s.pending.miss(); return nil },
+		OnEvent: s.heard,
 	})
 	wg.Go(func() { inf.Run(ctx) })
+}
+
+// heard takes an event about what runs, or what is in it.
+func (s *server) heard(ev events.Received) {
+	switch {
+	case ev.Type == imagePushed:
+		s.pushed(ev)
+	case ev.Subject == "":
+		s.pending.miss()
+	case ev.Type == software.Changed && strings.Contains(ev.Subject, "@"):
+		s.pending.add(&s.pending.images, ev.Subject)
+	default: // an entity's deployments, or its own software
+		s.pending.add(&s.pending.runs, strings.ToLower(ev.Subject))
+	}
 }
 
 // pushed takes an image pushed to Repositories: it can be the newest, or the
@@ -144,6 +149,7 @@ type engine struct {
 	missedAt time.Time            // everything looked at before is looked at again
 	purged   time.Time
 	told     *view
+	more     bool // whether something due had to wait for the next step
 
 	tools, sources []core.Provider // that tell deployments, and software
 	asked          time.Time       // when they were read
@@ -153,15 +159,14 @@ func (s *server) lead(ctx context.Context) {
 	// What the last one heard and did not get to is not known here.
 	s.pending.miss()
 	e := &engine{s: s, looked: map[string]time.Time{}}
-	t := time.NewTicker(workEvery)
-	defer t.Stop()
 	for ctx.Err() == nil {
+		began, ok := time.Now(), true
 		if s.configured.Load() {
-			e.step(ctx)
+			ok = e.step(ctx)
 		}
 		select {
 		case <-ctx.Done():
-		case <-t.C:
+		case <-time.After(rest(time.Since(began), ok && e.more)):
 		}
 	}
 	s.metrics.standing.Reset()
@@ -170,7 +175,18 @@ func (s *server) lead(ctx context.Context) {
 	s.health.Remove(condResults)
 }
 
-func (e *engine) step(ctx context.Context) {
+// rest is how long to wait after a step that took this long. While more is
+// due it is as long as the step, so that a big company is done soon, and at
+// least half the time is left for everything else.
+func rest(took time.Duration, more bool) time.Duration {
+	if more {
+		return min(max(took, restLeast), workEvery)
+	}
+	return max(workEvery-took, restLeast)
+}
+
+// step answers whether it did what it could.
+func (e *engine) step(ctx context.Context) bool {
 	err := e.work(ctx)
 	switch {
 	case ctx.Err() != nil:
@@ -182,11 +198,13 @@ func (e *engine) step(ctx context.Context) {
 	default:
 		e.s.health.Set(condResults, true, "Current", "")
 	}
+	return err == nil
 }
 
 func (e *engine) work(ctx context.Context) error {
 	s := e.s
 	now := s.now()
+	e.more = false
 	changed, runs, images, missed := s.pending.take()
 	again := func(err error) error { // what was taken isn't lost
 		s.pending.add(&s.pending.entities, slices.Collect(maps.Keys(changed))...)
@@ -376,6 +394,7 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 	})
 	s.metrics.waiting.WithLabelValues("entities").Set(float64(max(0, len(jobs)-entitiesAStep)))
 	if len(jobs) > entitiesAStep {
+		e.more = true
 		var later []string
 		for _, j := range jobs[entitiesAStep:] {
 			if runs[j.t.ref] {
@@ -451,7 +470,7 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 // has no metrics, and still has its version.
 func report(m *matcher, fingerprint string, was *reported, c *software.Contents, f failure, failed bool, oldest time.Time) *reported {
 	if c != nil {
-		return &reported{Known: true, Hits: m.identify(c), Parts: len(c.Software), Method: c.Method, Tool: c.Tool, Observed: c.ObservedAt, Fingerprint: fingerprint,
+		return &reported{Known: true, Hits: m.identify(c), Parts: len(c.Software), Method: c.Method, Tool: c.Tool, SentBy: c.SentBy, Observed: c.ObservedAt, Fingerprint: fingerprint,
 			// Another source that failed can have more.
 			Reason: string(f.Reason), Message: f.Message, Tries: tried(nil, f.Reason)}
 	}
@@ -522,6 +541,7 @@ func (e *engine) images(ctx context.Context, have records, told map[string]bool,
 	slices.SortFunc(due, func(a, b string) int { return cmp.Or(next(a).Compare(next(b)), strings.Compare(a, b)) })
 	s.metrics.waiting.WithLabelValues("images").Set(float64(max(0, len(due)-imagesAStep)))
 	if len(due) > imagesAStep {
+		e.more = true
 		var later []string
 		for _, i := range due[imagesAStep:] {
 			if told[i] {
@@ -556,12 +576,18 @@ func (e *engine) keep(m *matcher, fingerprint, image string, was *keptImage, c *
 		*k = *was
 	}
 	k.used = now
+	if c != nil && c.SentBy != "" && f.Reason != "" && k.known && k.sentBy == "" {
+		c = nil // what the registry had stays while it is away
+	}
 	if c != nil {
-		k.known, k.hits, k.parts, k.method, k.tool, k.observed = true, m.identify(c), len(c.Software), c.Method, c.Tool, c.ObservedAt
+		k.known, k.hits, k.parts, k.method, k.tool, k.sentBy, k.observed = true, m.identify(c), len(c.Software), c.Method, c.Tool, c.SentBy, c.ObservedAt
 		if k.hits == nil {
 			k.hits = []hit{}
 		}
 		k.reason, k.message, k.tries, k.fingerprint, k.next = "", "", 0, fingerprint, now.Add(spread(rereadEvery))
+		if c.SentBy != "" && (f.Reason == software.Pending || f.Reason == software.Unavailable) {
+			k.next = now.Add(backoff(0)) // its registry can have one that counts more
+		}
 		e.s.metrics.reads.WithLabelValues("ok").Inc()
 		return k
 	}

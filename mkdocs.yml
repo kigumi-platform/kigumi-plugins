@@ -27,6 +27,8 @@ nav:
       - Backup: guides/backup.md
       - Repositories: guides/repositories.md
       - Scorecards: guides/scorecards.md
+      - End of life: guides/end-of-life.md
+      - Turn on SBOMs: guides/sboms.md
       - Events: guides/events.md
       - Expressions: guides/expressions.md
       - Pickers: guides/pickers.md
@@ -71,6 +73,7 @@ nav:
       - scorecards: scorecards/README.md
       - end-of-life: end-of-life/README.md
       - software-source-prometheus: software-source-prometheus/README.md
+      - software-source-upload: software-source-upload/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

@@ -1,0 +1,29 @@
+# Sends the SBOMs of images others build, for a registry you can't write to.
+# images.txt has one image a line, such as docker.io/library/redis:8.4.
+# The job may send SBOMs of any image, so keep it in a repository that only
+# the platform's owners can change.
+name: scan-images
+on:
+  schedule: [{cron: "17 3 * * *"}]
+  push: {branches: [main], paths: [images.txt]}
+permissions:
+  contents: read
+  id-token: write
+env:
+  KIGUMI: https://kigumi.example.com
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Scan and send
+        shell: bash   # stops at the first error, also in a pipe
+        run: |   # install Syft, crane and the kigumi CLI in the runner first
+          TOKEN=$(kigumi auth exchange --server "$KIGUMI" --github-actions --audience "$KIGUMI" --service-account serviceaccount:default/image-scanner)
+          while read -r image; do
+            [ -n "$image" ] || continue
+            pinned="${image%:*}@$(crane digest "$image")"   # what the tag is now: the whole image, not one platform of it
+            syft scan "$pinned" --output spdx-json | gzip > sbom.json.gz
+            curl --fail-with-body --retry 5 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" \
+              --data-binary @sbom.json.gz "$KIGUMI/api/software-source-upload/sboms?image=$pinned"
+          done < images.txt

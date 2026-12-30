@@ -185,7 +185,7 @@ var visits = []visit{
 	{"list", "catalog list", 15, func(v *visitor, r *rand.Rand) string {
 		return "/catalog/?kind=" + []string{"component", "api", "system", "resource", "group"}[r.IntN(5)]
 	}, shell},
-	{"search", "catalog search", 20, func(v *visitor, r *rand.Rand) string {
+	{"search", "catalog search", 15, func(v *visitor, r *rand.Rand) string {
 		return "/catalog/?q=" + words[r.IntN(len(words))]
 	}, shell},
 	{"find", "find box, one key", 20, func(v *visitor, r *rand.Rand) string {
@@ -204,6 +204,9 @@ var visits = []visit{
 	{"scorecards", "Scorecards page", 5, func(v *visitor, r *rand.Rand) string {
 		return "/api/scorecards/overview?by=" + []string{"system", "domain", "owner"}[r.IntN(3)]
 	}, `"checkedAt"`},
+	{"endOfLife", "End of life page", 5, func(v *visitor, r *rand.Rand) string {
+		return "/api/end-of-life/overview?show=" + []string{"software", "software", "entities", "unknown"}[r.IntN(4)]
+	}, `"complete":true`},
 	{"inbox", "notifications", 5, func(*visitor, *rand.Rand) string { return "/notifications/" }, shell},
 }
 

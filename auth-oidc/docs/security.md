@@ -56,7 +56,7 @@ Discovery and keys are fetched when first needed, not at start. So the plugin st
 
 kigumi keeps the session and its cookie, so its `auth.sessions` rules apply: idle timeout, maximum age and sessions per user.
 
-Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. `kigumi plugins exec auth-oidc sign-out` ends every sign-in, so everyone who signed in here is signed out within a minute.
+Every minute at most, kigumi asks the plugin whether a session's sign-in still stands. `kigumi plugin exec auth-oidc sign-out` ends every sign-in, so everyone who signed in here is signed out within a minute.
 
 **The plugin accepts no bearer tokens.** API clients need another plugin, such as auth-token or auth-basic.
 

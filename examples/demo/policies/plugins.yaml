@@ -108,7 +108,7 @@ metadata: {name: end-of-life-reads-services}
 spec:
   role: plugin-reader
   plugins: [end-of-life]
-  resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment, softwaresupport.endoflife.kigumi]}
+  resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment, group, softwaresupport.endoflife.kigumi]}
 ---
 # It reads what is deployed, the tags and digests of images, and what they
 # contain. The version of a database is in its metrics.
@@ -141,6 +141,31 @@ spec:
   role: plugin-reader
   plugins: [software-source-prometheus]
   resources: {types: [catalog-entity], kinds: [instance, group]}
+---
+# Whose images an SBOM can be sent for, by their Repositories.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: software-source-upload-reads-repositories}
+spec:
+  role: plugin-reader
+  plugins: [software-source-upload]
+  resources: {types: [catalog-entity], kinds: [repository, group]}
+---
+# payments' CI sends SBOMs of what its team owns.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: payments-ci-sends-sboms}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/payments-ci]
+      permissions: [plugin.access]
+      resources: {types: [plugin], refs: [software-source-upload]}
+    - effect: allow
+      subjects: [serviceaccount:default/payments-ci]
+      permissions: [catalog.entity.read, software-source-upload.sbom.create]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
 ---
 # What scorecards ask about deployments and runs, the plugins that answer
 # read as themselves (git-catalog/scorecards.yaml).

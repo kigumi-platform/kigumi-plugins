@@ -10,7 +10,7 @@ import (
 
 // TestPluginsReportConditions: every plugin answers GET /_kigumi/health
 // through the health package, with Configured among its conditions, so the
-// status page and kigumi plugins status say why any plugin is not well,
+// status page and kigumi plugin status say why any plugin is not well,
 // the same way for each. A plugin handing over to an SDK package's Main is
 // checked in that package.
 func TestPluginsReportConditions(t *testing.T) {

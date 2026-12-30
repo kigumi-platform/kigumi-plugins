@@ -156,6 +156,7 @@ paths:
                         dated: { type: integer, description: How many of them have support dates. }
                         method: { type: string, enum: [sbom, metrics] }
                         tool: { type: string }
+                        sentBy: { type: string, description: "Who sent it, a full ref, when no plugin read it itself." }
                         observedAt: { type: string, format: date-time }
                   reported:
                     type: array
@@ -171,6 +172,7 @@ paths:
                         dated: { type: integer, description: How many of them have support dates. }
                         method: { type: string, enum: [sbom, metrics] }
                         tool: { type: string }
+                        sentBy: { type: string, description: "Who sent it, a full ref, when no plugin read it itself." }
                         observedAt: { type: string, format: date-time }
                   canListSoftware: { type: boolean, description: Whether the user may ask for all the software. }
         "400": { $ref: "#/components/responses/Error" }

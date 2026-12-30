@@ -20,7 +20,7 @@ plugins:
 Create a user, where your `kigumi.yml` is:
 
 ```sh
-kigumi plugins exec auth-basic users add alice --groups admins
+kigumi plugin exec auth-basic users add alice --groups admins
 ```
 
 Alice can now sign in from kigumi's sign-in page. Scripts send the password directly:
@@ -32,18 +32,18 @@ curl -u alice:secret https://kigumi.example.com/api/...
 ## Managing users
 
 ```sh
-kigumi plugins exec auth-basic users add alice --groups dev,ops
-kigumi plugins exec auth-basic users passwd alice
-kigumi plugins exec auth-basic users groups alice dev     # replaces groups; "" clears them
-kigumi plugins exec auth-basic users remove alice
-kigumi plugins exec auth-basic users list
-kigumi plugins exec auth-basic users sign-out             # signs everyone out
+kigumi plugin exec auth-basic users add alice --groups dev,ops
+kigumi plugin exec auth-basic users passwd alice
+kigumi plugin exec auth-basic users groups alice dev     # replaces groups; "" clears them
+kigumi plugin exec auth-basic users remove alice
+kigumi plugin exec auth-basic users list
+kigumi plugin exec auth-basic users sign-out             # signs everyone out
 ```
 
-- The command asks for a password twice, without showing it. In scripts, pipe it: `printf 'pw\npw\n' | kigumi plugins exec auth-basic users add alice`.
+- The command asks for a password twice, without showing it. In scripts, pipe it: `printf 'pw\npw\n' | kigumi plugin exec auth-basic users add alice`.
 - Passwords need at least 8 characters. User names are lowercase.
 - The commands work while kigumi runs.
-- `kigumi plugins exec` finds the users from `kigumi.yml`. Where the plugin runs on its own, run `auth-basic users` with its `KIGUMI_DATA_DIR` or `KIGUMI_DATABASE_URL`.
+- `kigumi plugin exec` finds the users from `kigumi.yml`. Where the plugin runs on its own, run `auth-basic users` with its `KIGUMI_DATA_DIR` or `KIGUMI_DATABASE_URL`.
 
 ### When a change takes effect
 

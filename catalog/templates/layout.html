@@ -226,22 +226,23 @@ h1 .avatar { width: 2.6rem; height: 2.6rem; font-size: 1.4rem; }
 .ext-kit { display: block; min-width: 0; contain: paint; }
 .ext-kit > * > :first-child { margin-top: 0; }
 .ext-kit > * > :last-child { margin-bottom: 0; }
-.ext-dialog { width: min(var(--w), calc(100vw - 2rem)); height: min(var(--h), calc(100dvh - 2rem)); max-width: none; max-height: none;
+.ext-dialog { width: min(var(--w), calc(100vw - 2rem)); height: fit-content; max-width: none; --most: min(var(--h), calc(100dvh - 2rem)); max-height: var(--most); min-height: min(var(--grown, 9rem), var(--most));
   padding: 0; overflow: hidden; color: var(--k-fg); background: var(--k-surface); border: 1px solid var(--k-line);
   border-radius: var(--k-radius); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
 .ext-dialog[open] { display: flex; flex-direction: column; }
 /* The page behind a dialog stays where it is, and keeps its scrollbar's room. */
 html:has(.ext-dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .ext-dialog::backdrop { background: rgb(0 0 0 / .45); }
-.ext-dialog-small { --w: 28rem; --h: 20rem; }
-.ext-dialog-medium { --w: 40rem; --h: 32rem; }
+.ext-dialog-small { --w: 28rem; --h: 40rem; }
+.ext-dialog-medium { --w: 40rem; --h: 40rem; }
 .ext-dialog-large { --w: 60rem; --h: 44rem; }
-.ext-dialog-full { --w: 100vw; --h: 100dvh; }
+.ext-dialog-full { --w: 100vw; --h: 100dvh; height: var(--most); }
 .ext-dialog-bar { display: flex; align-items: center; gap: .5rem; padding: .5rem .5rem .5rem 1rem; border-bottom: 1px solid var(--k-line); }
 .ext-dialog-bar h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-dialog-close { padding: .2rem .55rem; font-size: 1.25rem; line-height: 1; color: var(--k-muted); background: transparent; border: 0; }
 .ext-dialog-close:hover { color: var(--k-fg); background: var(--k-soft); }
-.ext-dialog-body { flex: 1; min-height: 0; overflow: auto; }
+.ext-dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.ext-dialog-body:has(> .ext-dialog-frame) { display: flex; flex-direction: column; }
 .ext-dialog-native { padding: 1rem; }
 /* The entity's source in a dialog (web/source.js). */
 .source-dialog { padding: 0 1rem 1rem; }
@@ -249,15 +250,15 @@ html:has(.ext-dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .source-dialog-head .k-tabs { margin: 0; }
 .source-dialog-actions { display: flex; align-items: center; gap: 1rem; }
 .source-dialog pre { margin: .75rem 0 0; }
-.ext-dialog-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.ext-dialog-frame { display: block; flex: 1 1 auto; width: 100%; height: 0; min-height: 0; border: 0; background: transparent; }
 /* kigumi.confirm: a question over the page, sized to its text. */
-.ext-confirm { height: fit-content; }
+.ext-confirm { min-height: 0; }
 .ext-confirm-message { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ext-confirm-check { display: flex; align-items: center; gap: .5rem; padding: 0 1rem 1rem; font-weight: 400; }
 .ext-confirm-buttons { display: flex; justify-content: flex-end; gap: .5rem; padding: 0 1rem 1rem; }
 /* Extensions' actions in the entity's menu, below the catalog's own. */
 .k-menu hr[data-k-actions] { margin: .3rem 0; border: 0; border-top: 1px solid var(--k-line); }
-.k-menu [data-k-action] { padding-left: calc(.65rem + 1rem + .55rem); } /* lined up with the items' text, after their icons */
+.k-menu [data-k-action]:not(:has(svg)) { padding-left: calc(.65rem + 1rem + .55rem); } /* lined up with the items' text, after their icons */
 .k-menu .ext-action-danger { color: var(--k-danger); }
 .ext-failed { color: var(--k-muted); font-size: .875rem; }
 </style>

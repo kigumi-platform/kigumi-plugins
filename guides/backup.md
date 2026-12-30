@@ -33,7 +33,7 @@ Plugins that aren't listed here keep nothing.
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `store.db` | Users seen signing in | Cache | Users come back as they sign in |
 | `docs-source-git` | `repos/` | Clones of the repositories | Cache | Cloned again at start |
-| `end-of-life` | `store.db` | The last public dates of software, which images run, what is in them, and the days on which results changed | Yes | The dates and images are read again; the chart of past days starts empty |
+| `end-of-life` | `store.db` | The last public dates of software, which images run, what is in them, the days on which results changed, and what teams were told | Yes | The dates and images are read again; the chart of past days starts empty; teams are told once more |
 | `event-intake` | `store.db` | The day of delivery events taken, how far core has them, and each IncomingWebhook's latest requests with credentials left out | Yes, while it runs | Events taken and not yet published are lost; `listEvents` and the Received tabs start empty; an event sent again may be taken twice |
 | `notifications` | `store.db` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `store.db` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
@@ -42,6 +42,7 @@ Plugins that aren't listed here keep nothing.
 | `scm` | `store.db` | Webhooks taken and not yet made into events, the events of the last day, and how far core has them | Yes, while it runs | Changes taken and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `scorecards` | `store.db` | How each entity does on each scorecard, when that changed, the last facts, and what owners were told | Yes | Results are worked out again, the history is gone; owners may be told of near dates again |
 | `secrets` | `store.db` | What owners were told of their secrets, by name; never a value | No | Owners are told of open problems again |
+| `software-source-upload` | `store.db` | The list of software of each entity and image that was sent an SBOM, and who sent it | Yes | Their software is not known until CI sends the SBOMs again |
 | `workflows` | `store.db` | The runs, events and approvals that Workflow triggers follow or wait for, how far each plugin's events were read, and what triggers decided in the last week, with git host logins | Yes | What waited starts no runs; changes, pushes and events heard while it was lost start none either; pull requests from forks have to be updated to ask again; trigger activity starts empty |
 | `workflow-dagu` | `store.db` | Who paused each schedule, why and until when, and the runs already told of | Yes | Paused schedules stay paused in Dagu, without who or why; runs finished while it was lost may be told twice |
 

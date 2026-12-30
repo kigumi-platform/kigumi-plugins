@@ -198,6 +198,12 @@ func run(ctx context.Context, o options) (*report, error) {
 	}
 	r.set("start.scorecards", time.Since(began))
 	r.goal("Every entity has its scorecard result within 5 minutes of the start", time.Since(began), 5*time.Minute)
+	say("waiting for what runs, and how long it is supported")
+	if err := s.softwareKnown(ctx, float64(c.counts["Component"]+c.counts["Resource"])); err != nil {
+		return fail("end of life", err)
+	}
+	r.set("start.endOfLife", time.Since(began))
+	r.goal("How long everything that runs is supported is known within 10 minutes of the start", time.Since(began), 10*time.Minute)
 	mem := &memory{}
 	go mem.follow(ctx, s.pids())
 	defer func() { _, r.Memory = mem.read() }()
