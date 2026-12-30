@@ -391,3 +391,39 @@ func TestLateFacts(t *testing.T) {
 		t.Error("asked again with nothing missing")
 	}
 }
+
+// A source that tells it knows more is asked within seconds while facts are
+// missing, but not for ever.
+func TestLateFactsTold(t *testing.T) {
+	src := scan()
+	w := newWorker(newHarness(t, src))
+	w.core.set(readyCard(readyChecks()...), comp("default", "a", obj{"lifecycle": "production"}))
+	w.s.registry.Load(t.Context())
+	src.failing = true
+	w.must(0)
+	n := src.queries
+	for range 6 {
+		w.s.pending.mark(true, false, false)
+		w.must(toldGap)
+	}
+	if got := src.queries - n; got != 3 {
+		t.Errorf("asked %d times in a minute, want 3", got)
+	}
+
+	src = scan()
+	w = newWorker(newHarness(t, src))
+	w.core.set(readyCard(readyChecks()...), comp("default", "a", obj{"lifecycle": "production"}))
+	w.s.registry.Load(t.Context())
+	src.failing = true
+	w.must(0)
+	src.failing = false
+	w.s.pending.mark(true, false, false)
+	w.must(toldGap)
+	w.is("told", "a", "rated silver 66 live=pass safe=pass top=fail")
+	n = src.queries
+	w.s.pending.mark(true, false, false)
+	w.must(toldGap)
+	if src.queries != n {
+		t.Error("asked again after 10 seconds with nothing missing")
+	}
+}

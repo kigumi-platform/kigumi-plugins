@@ -266,7 +266,7 @@ curl -H "Authorization: Bearer $TOKEN" https://kigumi.example.com/api/_cap/score
 | An entity changes, or a plugin tells that its facts did | In a few seconds |
 | Hundreds of entities change at once | In a minute or two |
 | A scorecard, its scale or an exemption changes, or an exemption or a `startsOn` date comes due | In a few seconds, and longer for a large catalog |
-| A plugin that offers facts was down or still starting, and is back | In a minute or two, and up to an hour after a long time away |
+| A plugin that offers facts was down or still starting, and is back | In seconds when it tells so, else in a minute or two, and up to an hour after a long time away |
 | Something no event told of, such as a fact that got too old | Within an hour |
 
 **When a plugin that offers facts is down,** its last facts count until they are too old, also after a restart. Then the check is unknown. While the catalog is still loading, no result changes.

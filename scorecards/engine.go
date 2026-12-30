@@ -35,6 +35,12 @@ const (
 	// couldn't tell, such as one that still starts. It doubles while that
 	// lasts, up to sweepEvery.
 	lateGap = time.Minute
+	// toldGap takes manyGap's place while facts are missing, for a source
+	// that then tells it knows more, as after a first start. Only the first
+	// few times: a source could go on like that, and a sweep of a large
+	// catalog takes a while.
+	toldGap  = 10 * time.Second
+	toldUpTo = 4 * lateGap // of late.wait, so three times
 	// maxPending is how many entities are looked at one by one.
 	maxPending = 500
 	purgeEvery = 24 * time.Hour
@@ -257,12 +263,16 @@ func (e *engine) work(ctx context.Context) error {
 		gap := now.Sub(last.at)
 		wantsRelated := related && c.depends()
 		l, isLate := e.late[c.ref]
+		bulkGap := manyGap
+		if isLate && l.wait <= toldUpTo {
+			bulkGap = toldGap
+		}
 		switch {
 		case now.Before(e.retry[c.ref]):
 			manyLeft, relatedLeft = manyLeft || many || len(refs) > 0, relatedLeft || wantsRelated
 			errs = append(errs, errors.New(c.title+" waits to be tried again"))
 			continue
-		case !had, last.rule != rule, asked[c.ref] != 0, isLate && !now.Before(l.at), gap >= sweepEvery, missed && gap >= missedGap, (many || wantsRelated) && gap >= manyGap:
+		case !had, last.rule != rule, asked[c.ref] != 0, isLate && !now.Before(l.at), gap >= sweepEvery, missed && gap >= missedGap, (many || wantsRelated) && gap >= bulkGap:
 			start := time.Now()
 			err := e.sweep(ctx, set, c, rule, now)
 			s.metrics.swept(ctx, start, err)
