@@ -19,9 +19,12 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -39,6 +42,8 @@ const (
 	catalogTTL          = 10 * time.Second
 	defSoonDays         = 90
 	maxSoonDays         = 730
+	defMaxAgeDays       = 30
+	maxMaxAgeDays       = 365
 )
 
 var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
@@ -47,6 +52,7 @@ type config struct {
 	GlobalNamespaces []string    `json:"globalNamespaces"`
 	Dates            datesConfig `json:"dates"`
 	SoonDays         *int        `json:"soonDays"`
+	MaxAgeDays       *int        `json:"maxAgeDays"`
 	Count            countConfig `json:"count"`
 }
 
@@ -77,6 +83,12 @@ func parseConfig(raw []byte) (*config, error) {
 	} else if *c.SoonDays < 0 || *c.SoonDays > maxSoonDays {
 		return nil, fmt.Errorf("invalid config: soonDays: 0 to %d", maxSoonDays)
 	}
+	if c.MaxAgeDays == nil {
+		n := defMaxAgeDays
+		c.MaxAgeDays = &n
+	} else if *c.MaxAgeDays < 1 || *c.MaxAgeDays > maxMaxAgeDays {
+		return nil, fmt.Errorf("invalid config: maxAgeDays: 1 to %d", maxMaxAgeDays)
+	}
 	if c.Count.Categories == nil {
 		c.Count.Categories = defaultCounts
 	}
@@ -90,6 +102,7 @@ func parseConfig(raw []byte) (*config, error) {
 type supports struct {
 	*rules
 	ents []*entity
+	key  string // changes with what they say
 }
 
 type server struct {
@@ -107,6 +120,14 @@ type server struct {
 	dates     atomic.Pointer[dates] // never nil
 	usedDates atomic.Int64          // their read_at in the database; -1 for none, as configured
 	wake      chan struct{}         // the config changed
+
+	pending pending
+	events  *events.Publisher
+
+	recMu   sync.Mutex
+	records records // follow
+	view    *view   // of records, see current
+	judged  map[judgedKey][]line
 
 	mu  sync.Mutex
 	cfg *config
@@ -130,6 +151,7 @@ func newServer(token string, db *store.DB) *server {
 	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
+	(&facts.Source{Facts: offeredFacts, Read: s.readFacts}).Routes(s.api)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -145,19 +167,25 @@ func (s *server) run(ctx context.Context) {
 	if s.catalog.Core != "" {
 		w := catalog.NewWatcher(s.catalog.Core, s.catalog.Token, catalog.WatcherOptions{})
 		s.support.Watch(w, supportKind)
+		s.events = events.NewPublisher(s.catalog.Core, s.catalog.Token)
+		s.hear(ctx, w, &wg)
+		wg.Go(func() { s.events.Run(ctx) })
 		wg.Go(func() { w.Run(ctx) })
+		wg.Go(func() { s.db.Lead(ctx, "results", s.lead) })
 	}
 	wg.Go(func() { s.db.Lead(ctx, "dates", s.refreshDates) })
 	wg.Go(func() {
-		t := time.NewTicker(stepEvery)
-		defer t.Stop()
 		for ctx.Err() == nil {
 			if s.configured.Load() {
 				s.takeDates(ctx)
 			}
+			wait := stepEvery
+			if s.usedDates.Load() == 0 {
+				wait = time.Second // nothing can be answered without
+			}
 			select {
 			case <-ctx.Done():
-			case <-t.C:
+			case <-time.After(wait):
 			}
 		}
 	})
@@ -180,7 +208,11 @@ func (s *server) fetchSupport(ctx context.Context) (*supports, bool, error) {
 	}
 	rs := compile(ents, s.config(), s.dates.Load())
 	s.metrics.read(rs)
-	return &supports{rs, ents}, complete, nil
+	h := sha256.New()
+	for _, e := range ents {
+		json.NewEncoder(h).Encode([]any{e.ref(), e.Spec})
+	}
+	return &supports{rs, ents, string(h.Sum(nil))}, complete, nil
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -276,15 +308,19 @@ func (s *server) manifest() map[string]any {
 		"version":     buildinfo.Version(),
 		"title":       "End of life",
 		"description": "Knows how long software is supported, from public dates and the company's own, written as SoftwareSupport entities",
-		"provides":    []string{validatorCapability},
+		"provides":    []string{validatorCapability, facts.Capability},
 		"requires":    []string{"catalog.v1"},
-		"whenDown":    map[string]string{"catalog.v1": "stale"},
-		"database":    true,
-		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"optional":    []string{deploymentCapability, registryCapability, software.Capability},
+		"whenDown":    map[string]string{"catalog.v1": "stale", deploymentCapability: "stale", registryCapability: "stale", software.Capability: "stale"},
+		// It never calls for a person.
+		"delegation": map[string][]string{"catalog.v1": {}, deploymentCapability: {}, registryCapability: {}, software.Capability: {}},
+		"database":   true,
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, deploymentChanged, imagePushed, software.Changed}, "provides": []string{facts.Changed}},
 		"configSchema": object("", map[string]any{
 			"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()},
 				"description": "Namespaces whose SoftwareSupports apply, such as kigumi-system; let only the platform's owners write there. One anywhere else is not applied"},
-			"soonDays": map[string]any{"type": "integer", "minimum": 0, "maximum": maxSoonDays, "description": "How many days before its last day software is shown as ending soon"},
+			"soonDays":   map[string]any{"type": "integer", "minimum": 0, "maximum": maxSoonDays, "description": "How many days before its last day software is shown as ending soon"},
+			"maxAgeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxMaxAgeDays, "description": "For how many days what a service runs counts as known when its deployments can't be read any more"},
 			"dates": object("Where the public dates come from", map[string]any{
 				"source": map[string]any{"type": "string", "enum": []string{sourceURL, sourceFile, sourceOff},
 					"description": "url (the default), file, or off for only the company's own dates"},

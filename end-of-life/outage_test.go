@@ -1,0 +1,49 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+)
+
+// The checks need the catalog. How services stand is answered from what is
+// kept, whatever is down.
+func TestOutages(t *testing.T) {
+	defer func(d time.Duration) { askFor = d }(askFor)
+	askFor = time.Second
+	w := newWorld(t, webAndInstances()...)
+	w.live[prod] = deployedAs("1", "1.0", img("ghcr.io/acme/web:1.0", "")) // so that its tag is looked up
+	w.digests["ghcr.io/acme/web:1.0"] = digest("a")
+	w.contents[digest("a")] = php("7.4.33")
+	w.step()
+	faults, url := coretest.Break(t, contracts, w.s.catalog.Core)
+	w.s.setCore(url)
+	body, _ := json.Marshal(map[string]any{"mode": "load", "entities": []any{softwareSupport("x", map[string]any{"software": "php", "versions": versions("7.4")})}})
+	stands := plugintest.Outage{
+		Request: func() *http.Request {
+			return httptest.NewRequest("POST", "/_kigumi/cap/fact-source.v1/facts/query", strings.NewReader(`{"entities": ["`+web+`"], "facts": ["endOfLife.ended", "endOfLife.softwareKnown"]}`))
+		},
+		Before: func() {
+			w.live[prod]["id"] = w.live[prod]["id"].(string) + "1" // a new deployment
+			w.s.pending.add(&w.s.pending.runs, prod)
+			w.s.pending.add(&w.s.pending.images, "ghcr.io/acme/web@"+digest("a"))
+			w.e.work(t.Context()) // it reports what it can't do in the health
+		},
+	}
+	coretest.Outages(t, contracts, w.s, faults, map[string]plugintest.Outage{
+		"catalog.v1": {
+			Request: func() *http.Request {
+				return httptest.NewRequest("POST", "/_kigumi/cap/entity-validator.v1/validate", strings.NewReader(string(body)))
+			},
+			Before: w.s.support.Invalidate,
+		},
+		deploymentCapability: stands, registryCapability: stands, software.Capability: stands,
+	})
+}

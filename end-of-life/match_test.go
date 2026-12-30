@@ -114,7 +114,7 @@ func TestRealImages(t *testing.T) {
 		}
 		name := strings.TrimSuffix(filepath.Base(f), ".json.gz")
 		lines := []string{}
-		for _, f := range m.match(contents(t, name), "docker.io/library/"+n[1]+":"+n[2]) {
+		for _, f := range m.judge(m.identify(contents(t, name)), "docker.io/library/"+n[1]+":"+n[2]) {
 			lines = append(lines, m.line(f))
 		}
 		got[name] = lines
@@ -141,7 +141,7 @@ func TestKnownRules(t *testing.T) {
 		if e.Path != "" {
 			part.Locations = []string{e.Path}
 		}
-		got := m.match(&software.Contents{Software: []software.Part{part}}, "")
+		got := m.judge(m.identify(&software.Contents{Software: []software.Part{part}}), "")
 		if len(got) != 1 || got[0].Software != want || got[0].Release != e.Release || got[0].LeftOut != "" {
 			t.Errorf("%s: found %+v, want %s %s", what, got, want, e.Release)
 		}
@@ -150,7 +150,7 @@ func TestKnownRules(t *testing.T) {
 		find(r.Name, r.Software, r.Example)
 		if r.Version != "" { // the distribution's own package follows its dates
 			part := software.Part{Name: "x", Purl: r.Example.Purl, Version: "1.28.3-1ubuntu2"}
-			if got := m.match(&software.Contents{Software: []software.Part{part}}, ""); len(got) != 0 {
+			if got := m.judge(m.identify(&software.Contents{Software: []software.Part{part}}), ""); len(got) != 0 {
 				t.Errorf("%s: the distribution's own package is %+v", r.Name, got)
 			}
 		}

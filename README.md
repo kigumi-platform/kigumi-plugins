@@ -106,7 +106,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [catalog-defaults](catalog-defaults/README.md) | Fills in fields that entities leave out, such as an `env` label |
 | [catalog-validation](catalog-validation/README.md) | Your own rules for catalog entities, shown as problems and checked in CI |
 | [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
-| [end-of-life](end-of-life/README.md) | Has the dates software is supported until: public ones, and your own |
+| [end-of-life](end-of-life/README.md) | Tells which services run software that is out of support, or soon will be |
 
 ### Workflows and deployments
 

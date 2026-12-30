@@ -66,6 +66,7 @@ func main() {
 	within(alice, bob)
 	validationRules(alice)
 	scorecards(alice, bob)
+	endOfLife(alice)
 	entityDefaults(alice)
 	defaultsCheck(alice)
 	repositories(alice, bob)
@@ -77,6 +78,7 @@ func main() {
 	entityStatus(alice)
 	deployments(alice, bob)
 	badges(alice, guest)
+	entityReads() // before anything is broken on purpose
 	// These mostly wait: for kigumi to notice a process broken, each its
 	// own (diagram-d2 crashed and hung, Dagu hung), for the CLI's device
 	// login to come round, and for triggers' runs. Run together, they wait
@@ -2869,7 +2871,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 2 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
+			if got.Complete && len(got.Items) == 3 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2888,7 +2890,7 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 2 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
+		if len(got.Items) == 3 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
 			for _, c := range got.Items[1].Checks {
@@ -2958,6 +2960,57 @@ spec:
 	}
 	if b := alice.get("/api/_cap/catalog.v1/problems"); bytes.Contains(b, []byte(`"plugin":"scorecards"`)) || bytes.Contains(b, []byte("validator scorecards")) {
 		fail(alice, http.MethodGet, "/api/_cap/catalog.v1/problems", "a problem with the demo's scorecard")
+	}
+}
+
+// endOfLife checks that the software in receipts' images reaches its
+// scorecard: production runs a Node.js that has ended, which the image's SBOM
+// tells and the dates run.sh made. A change to the company's dates says how
+// many services it would change.
+func endOfLife(alice *user) {
+	const results, check = "/api/_cap/scorecard.v1/entities/component/default/receipts/results", "/api/_cap/catalog.v1/check"
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var got struct {
+			Items []struct {
+				Scorecard, State string
+				Checks           []struct {
+					ID, Status string
+					Facts      []struct {
+						Name  string
+						Value any
+					}
+				}
+			}
+		}
+		alice.getJSON(results, &got)
+		ended := false
+		for _, i := range got.Items {
+			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || len(i.Checks) != 4 || i.Checks[0].Status != "fail" {
+				continue
+			}
+			ended = true
+			if fs := i.Checks[0].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
+				fail(alice, http.MethodGet, results, fmt.Sprintf("receipts' software: %+v, want 30 days past its end", fs))
+			}
+		}
+		if ended {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't out of support: %+v", got))
+			return
+		}
+	}
+	b := alice.postJSON(check, map[string]any{"files": []map[string]string{{"name": "software-support.yaml", "content": `apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata: {name: nodejs, namespace: kigumi-system}
+spec:
+  owner: admins
+  software: nodejs
+  versions: [{version: "20", supportedUntil: "2040-01-31", reason: We buy support for it.}]
+`}}})
+	if !strings.Contains(string(b), "merged, this would change how 1 component or resource stands: 1 from out of support to supported") {
+		fail(alice, http.MethodPost, check, fmt.Sprintf("a date for Node.js 20 changes nothing: %s", b))
 	}
 }
 
@@ -4253,6 +4306,14 @@ func scrape() string {
 	return string(b)
 }
 
+// entityReads checks that permission-rbac could read every entity a check was
+// about. Once the catalog is stopped, some reads rightly fail.
+func entityReads() {
+	if want := regexp.MustCompile(`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`); !want.MatchString(scrape()) {
+		failed("metrics: permission-rbac couldn't read some entities")
+	}
+}
+
 // metrics checks that core's listener keeps no metrics, that plugins name
 // their routes, and that capability calls count as edges between plugins
 // and from browsers.
@@ -4307,7 +4368,6 @@ func metrics(anon *user) {
 		// That docs is refused other kinds, outages checks.
 		`(?m)^permission_rbac_plugin_decisions_total\{caller="workflow-dagu",permission="catalog.entity.read",plugin="permission-rbac",result="allow"\} [1-9]`,
 		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="found"\} [1-9]`,
-		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`,
 		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
 		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
 		`(?m)^catalog_source_git_fetches_total\{plugin="catalog-source-git",result="success"\} [1-9]`,

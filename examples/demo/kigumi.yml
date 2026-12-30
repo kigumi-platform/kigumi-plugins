@@ -232,7 +232,7 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas, ../../end-of-life/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook; SoftwareSupport
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:
@@ -313,6 +313,15 @@ plugins:
     requires: [catalog.v1]
     config:
       globalNamespaces: [kigumi-system]
+
+  - name: end-of-life            # how long the software in receipts' images is supported, for the Software support scorecard
+    run: ../../end-of-life/bin/end-of-life
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]
+      dates:                     # made up by tools/eoldates, so the demo needs no internet; leave dates out for the public ones
+        source: file
+        file: {path: data/dates.json}
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

@@ -12,14 +12,14 @@ import (
 	"sync"
 	"testing"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
 const testToken = "test-token"
 
-var contracts = plugintest.New(testToken).Provides(validatorCapability).Config("README.md")
+var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability).Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -32,6 +32,11 @@ type fakeCatalog struct {
 	entities   []map[string]any
 	incomplete bool
 	status     int // when not 0, every list fails with it
+
+	// Other plugins' answers, by the path under /_kigumi/ without the query;
+	// one that isn't here is no installed capability.
+	others map[string]func(r *http.Request, body []byte) (int, any)
+	events []map[string]any // published
 }
 
 func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,9 +46,44 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, f.status, "broken", "broken")
 		return
 	}
-	items := f.entities
-	if items == nil {
-		items = []map[string]any{}
+	path, _ := strings.CutPrefix(r.URL.Path, "/_kigumi/")
+	if path == "events" && r.Method == http.MethodPost {
+		var ev map[string]any
+		json.NewDecoder(r.Body).Decode(&ev)
+		f.events = append(f.events, ev)
+		writeJSON(w, http.StatusAccepted, map[string]any{})
+		return
+	}
+	one, isOne := strings.CutPrefix(path, "cap/catalog.v1/entities/")
+	if path != "cap/catalog.v1/entities" && !isOne {
+		answer := f.others[path]
+		if answer == nil {
+			writeError(w, http.StatusNotFound, "capability_not_found", "no plugin provides it")
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		code, v := answer(r, body)
+		writeJSON(w, code, v)
+		return
+	}
+	items := []map[string]any{}
+	for _, e := range f.entities {
+		b, _ := json.Marshal(e)
+		read, err := readEntity(b)
+		if err != nil {
+			continue
+		}
+		if isOne && strings.Replace(read.ref(), ":", "/", 1) == one {
+			writeJSON(w, http.StatusOK, e)
+			return
+		}
+		if read.kindRef() == r.URL.Query().Get("kind") {
+			items = append(items, e)
+		}
+	}
+	if isOne {
+		writeError(w, http.StatusNotFound, "not_found", "no such entity")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "complete": !f.incomplete})
 }
@@ -86,6 +126,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	s.setDates(testDates(t))
+	s.usedDates.Store(1)
 	return &harness{t, s, cat}
 }
 
@@ -225,21 +266,6 @@ func TestValidateBadRequests(t *testing.T) {
 			t.Errorf("%s: %d", b, rec.Code)
 		}
 	}
-}
-
-func TestOutages(t *testing.T) {
-	h := newHarness(t)
-	faults, url := coretest.Break(t, contracts, h.s.catalog.Core)
-	h.s.setCore(url)
-	body, _ := json.Marshal(map[string]any{"mode": "check", "entities": []any{softwareSupport("x", map[string]any{"software": "php", "versions": versions("7.4")})}})
-	coretest.Outages(t, contracts, h.s, faults, map[string]plugintest.Outage{
-		"catalog.v1": {
-			Request: func() *http.Request {
-				return httptest.NewRequest("POST", "/_kigumi/cap/entity-validator.v1/validate", strings.NewReader(string(body)))
-			},
-			Before: h.s.support.Invalidate,
-		},
-	})
 }
 
 func TestProtocol(t *testing.T) {

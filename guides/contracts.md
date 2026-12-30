@@ -58,18 +58,17 @@ flowchart TB
     p_catalog("<b>catalog</b>"):::plugin
     p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>end-of-life<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>scorecards<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
     p_scorecards("<b>scorecards</b>"):::plugin
-    p_catalog_deployments_docs_workflows("catalog<br/>deployments<br/>docs<br/>workflows"):::plugin
+    p_catalog_deployments_docs_end_of_life_workflows("catalog<br/>deployments<br/>docs<br/>end-of-life<br/>workflows"):::plugin
     browser("<b>Browser,<br/>API clients</b>"):::user
-    core("<b>kigumi core</b>"):::core
+    p_end_of_life("<b>end-of-life</b>"):::plugin
     p_registry("<b>registry</b>"):::plugin
 
     p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows
-    p_scorecards -- "fact-source.v1" --> p_catalog_deployments_docs_workflows
+    p_scorecards -- "fact-source.v1" --> p_catalog_deployments_docs_end_of_life_workflows
     browser -- "scorecard.v1" --> p_scorecards
-    core -- "software-source.v1" --> p_registry
+    p_end_of_life -- "software-source.v1" --> p_registry
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
-    classDef core fill:#3b82f62e,stroke:#3b82f6,stroke-width:2px
     classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
 ```
 
@@ -81,23 +80,37 @@ flowchart TB
 | `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
 | `entity-status.v1` | [catalog](../catalog/README.md) | [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
 | `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
-| `fact-source.v1` | [catalog](../catalog/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [workflows](../workflows/README.md) | [scorecards](../scorecards/README.md) |
+| `fact-source.v1` | [catalog](../catalog/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [end-of-life](../end-of-life/README.md), [workflows](../workflows/README.md) | [scorecards](../scorecards/README.md) |
 | `scorecard.v1` | [scorecards](../scorecards/README.md) | Pages and API clients |
-| `software-source.v1` | [registry](../registry/README.md) | Core |
+| `software-source.v1` | [registry](../registry/README.md) | [end-of-life](../end-of-life/README.md) |
 
 ## Workflows and delivery
 
 ```mermaid
 flowchart TB
     p_workflows("<b>workflows</b>"):::plugin
-    p_event_intake_registry_scm("event-intake<br/>registry<br/>scm"):::plugin
+    p_event_intake_scm("event-intake<br/>scm"):::plugin
     p_deployments("<b>deployments</b>"):::plugin
     p_deployment_source_argocd_deployment_source_workflows("deployment-source-argocd<br/>deployment-source-workflows"):::plugin
+    p_end_of_life("<b>end-of-life</b>"):::plugin
+    p_registry("<b>registry</b>"):::plugin
+
+    p_workflows -- "cdevents.v1<br/>scm.v1" --> p_event_intake_scm
+    p_deployments -- "deployment-source.v1" --> p_deployment_source_argocd_deployment_source_workflows
+    p_end_of_life -- "deployment-source.v1" --> p_deployment_source_argocd_deployment_source_workflows
+    p_end_of_life -- "registry.v1" --> p_registry
+
+    classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+```
+
+```mermaid
+flowchart TB
+    p_workflows("<b>workflows</b>"):::plugin
+    p_registry("<b>registry</b>"):::plugin
     p_deployment_source_workflows("<b>deployment-source-workflows</b>"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
 
-    p_workflows -- "cdevents.v1<br/>registry.v1<br/>scm.v1" --> p_event_intake_registry_scm
-    p_deployments -- "deployment-source.v1" --> p_deployment_source_argocd_deployment_source_workflows
+    p_workflows -- "registry.v1" --> p_registry
     p_deployment_source_workflows -- "workflow.v1" --> p_workflow_dagu
     p_workflows -- "workflow.v1" --> p_workflow_dagu
 
@@ -107,8 +120,8 @@ flowchart TB
 | Contract | Provided by | Used by |
 |---|---|---|
 | `cdevents.v1` | [event-intake](../event-intake/README.md) | [workflows](../workflows/README.md), pages and API clients |
-| `deployment-source.v1` | [deployment-source-argocd](../deployment-source-argocd/README.md), [deployment-source-workflows](../deployment-source-workflows/README.md) | [deployments](../deployments/README.md) |
-| `registry.v1` | [registry](../registry/README.md) | [workflows](../workflows/README.md), pages and API clients |
+| `deployment-source.v1` | [deployment-source-argocd](../deployment-source-argocd/README.md), [deployment-source-workflows](../deployment-source-workflows/README.md) | [deployments](../deployments/README.md), [end-of-life](../end-of-life/README.md) |
+| `registry.v1` | [registry](../registry/README.md) | [end-of-life](../end-of-life/README.md), [workflows](../workflows/README.md), pages and API clients |
 | `scm.v1` | [scm](../scm/README.md) | [workflows](../workflows/README.md), pages and API clients |
 | `workflow.v1` | [workflow-dagu](../workflow-dagu/README.md) | [deployment-source-workflows](../deployment-source-workflows/README.md), [workflows](../workflows/README.md) |
 

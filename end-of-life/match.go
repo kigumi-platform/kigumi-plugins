@@ -2,7 +2,10 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -139,9 +142,54 @@ func (m *matcher) product(name string) *product {
 	return nil
 }
 
-// match finds the software in c and in the name of the image, each of which
-// can be missing. image has its tag.
-func (m *matcher) match(c *software.Contents, image string) []found {
+// hit is software with dates among an image's parts. It is kept: whether it
+// counts and which release it is depend on the day's dates and settings.
+type hit struct {
+	Software  string   `json:"s"`
+	Version   string   `json:"v"` // as the source has it
+	From      string   `json:"f"`
+	Locations []string `json:"l,omitempty"`
+	Helper    bool     `json:"h,omitempty"`
+}
+
+// fingerprint changes when identify can find something else.
+func (m *matcher) fingerprint() string {
+	h := sha256.New()
+	h.Write(knownYAML)
+	e := json.NewEncoder(h)
+	for _, p := range m.d.Products {
+		e.Encode([]any{p.Name, p.Category == catOS, p.Aliases, p.Purls, p.CPEs})
+	}
+	for _, r := range m.rules.inOrder {
+		if len(r.Match.Packages) > 0 {
+			e.Encode([]any{r.Software, r.Match.Packages})
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+// identify finds the software with dates in c.
+func (m *matcher) identify(c *software.Contents) []hit {
+	var out []hit
+	if p, version := m.system(c.OS); p != nil {
+		out = append(out, hit{Software: p.Name, Version: version, From: fromOS})
+	}
+	for i := range c.Software {
+		part := &c.Software[i]
+		if part.Version == "" {
+			continue
+		}
+		if p := m.part(part); p != nil {
+			helper := len(part.Locations) > 0 && !slices.ContainsFunc(part.Locations, func(l string) bool { return !isHelper(l) })
+			out = append(out, hit{p.Name, part.Version, fromPackage, part.Locations, helper})
+		}
+	}
+	return out
+}
+
+// judge says what the hits of an image are today, with the main software its
+// name tells when they lack it. image has its tag.
+func (m *matcher) judge(hits []hit, image string) []found {
 	var out []found
 	at := map[string]int{}
 	add := func(p *product, version, from string, locations []string, leftOut string) {
@@ -171,22 +219,13 @@ func (m *matcher) match(c *software.Contents, image string) []found {
 			}
 		}
 	}
-	if c != nil {
-		if p, version := m.system(c.OS); p != nil {
-			add(p, version, fromOS, nil, "")
-		}
-		for i := range c.Software {
-			part := &c.Software[i]
-			if part.Version == "" {
-				continue
+	for _, h := range hits {
+		if p := m.product(h.Software); p != nil {
+			helper := ""
+			if h.Helper {
+				helper = leftOutHelper
 			}
-			if p := m.part(part); p != nil {
-				helper := ""
-				if len(part.Locations) > 0 && !slices.ContainsFunc(part.Locations, func(l string) bool { return !isHelper(l) }) {
-					helper = leftOutHelper
-				}
-				add(p, part.Version, fromPackage, part.Locations, helper)
-			}
+			add(p, h.Version, h.From, h.Locations, helper)
 		}
 	}
 	if p, version := m.image(image); p != nil && !slices.ContainsFunc(out, func(f found) bool {

@@ -67,6 +67,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	rs := compile(next, s.config(), s.dates.Load())
 	var found []problem
+	previewed := in.Mode != "check"
 	for _, e := range mine {
 		var ps []problem
 		for _, f := range rs.findings[e.ref()] {
@@ -76,6 +77,17 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			}
 			p.Message = clip(p.Message, maxMessageOut)
 			ps = append(ps, p)
+		}
+		// Once for all of the change, on the first that applies.
+		if !previewed && slices.ContainsFunc(rs.inOrder, func(r *supportRule) bool { return r.ref == e.ref() }) {
+			previewed = true
+			msg, err := s.preview(r.Context(), rs)
+			if err != nil {
+				msg = "which services this would change can't be told now: " + err.Error()
+			}
+			if msg != "" {
+				ps = append(ps, problem{Severity: "warning", Message: clip(msg, maxMessageOut)})
+			}
 		}
 		if len(ps) > 0 {
 			ps = ps[:min(len(ps), maxProblems)]

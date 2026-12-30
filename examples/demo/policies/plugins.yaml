@@ -100,6 +100,35 @@ spec:
   plugins: [secret-store-vault]
   resources: {types: [catalog-entity], kinds: [secretstore, group]}
 ---
+# What runs software, where its images are kept, and until when the company
+# supports software.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: end-of-life-reads-services}
+spec:
+  role: plugin-reader
+  plugins: [end-of-life]
+  resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment, softwaresupport.endoflife.kigumi]}
+---
+# It reads what is deployed, the tags and digests of images, and what they
+# contain.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: end-of-life-reads-images}
+spec:
+  rules:
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [deployment-source.history.read]
+      resources: {types: [catalog-entity], kinds: [component, instance, resource]}
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [registry.tag.read]
+      resources: {types: [catalog-entity], kinds: [repository]}
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [registry.image.read, software-source.image.read]
+---
 # What scorecards ask about deployments and runs, the plugins that answer
 # read as themselves (git-catalog/scorecards.yaml).
 apiVersion: rbac.kigumi/v1

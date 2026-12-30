@@ -1,6 +1,6 @@
 # end-of-life
 
-Knows how long software is supported. The dates are public ones, and your company's own where you set them.
+Tells which services run software that is no longer supported, or soon won't be. The dates are public ones, and your company's own where you set them.
 
 The public dates come from [endoflife.date](https://endoflife.date), which has them for hundreds of languages, databases, frameworks and operating systems. Nobody types in versions: they are read from the images your services run.
 
@@ -22,7 +22,24 @@ plugins:
 
 It then downloads the public dates and looks for newer ones once a day.
 
-The plugin reads the catalog as itself. With [permission-rbac](../permission-rbac/README.md), grant `plugin:default/end-of-life` the permission `catalog.entity.read` on its own kind.
+To find out what your services run, it needs two more plugins:
+
+- **One that knows deployments,** such as [deployment-source-argocd](../deployment-source-argocd/README.md) or [deployment-source-workflows](../deployment-source-workflows/README.md).
+- **[registry](../registry/README.md),** set up to read your container registries. It reads the images' [SBOMs](../registry/docs/software.md).
+
+### What it may read
+
+The plugin works as itself, `plugin:default/end-of-life`. With [permission-rbac](../permission-rbac/README.md), grant it:
+
+| Permission | On | For |
+|---|---|---|
+| `catalog.entity.read` | Components, Instances, Resources, Repositories, Environments and SoftwareSupports | What there is, and your own dates |
+| `deployment-source.history.read` | Components, Instances and Resources | Which images run |
+| `registry.tag.read` | Repositories | The newest image of what was never deployed |
+| `registry.image.read` | | The digest of an image's tag |
+| `software-source.image.read` | | What an image contains |
+
+The demo's [`plugins.yaml`](../examples/demo/policies/plugins.yaml) has these as policies.
 
 ## Your company's own dates
 
@@ -96,7 +113,30 @@ spec:
 | `spec.counts` | `false` to only list the software, `true` when its category doesn't count. |
 | `spec.reason` | Why it doesn't count. Required with `counts: false`. |
 
-It applies in a [global namespace](#configuration) only. Mistakes show in `kigumi catalog validate`, so CI finds them before the change is merged. An unknown name or version is a warning, since the public dates can be behind.
+It applies in a [global namespace](#configuration) only. Mistakes show in `kigumi catalog validate`, so CI finds them before the change is merged. It also tells how many services the change would make supported or not. An unknown name or version is a warning, since the public dates can be behind.
+
+## Which images count
+
+For each component, instance and resource, the first of these that is known:
+
+1. **The images of its live deployment,** sidecars too.
+2. **The image tagged with the deployed version,** when the deploy tool names no images. It looks in the entity's `Repository` of type `oci`.
+3. **The newest image in its Repository,** when no deployment is known. It isn't known to run.
+
+A component is as good as the worst of what its instances run. Entities with the lifecycle `archived` are left out.
+
+A tag can be moved to another image. So its digest is looked up when a deployment is first seen, and kept while that deployment is live.
+
+When a source doesn't answer, what was known stays for [`maxAgeDays`](#configuration). After that it is not known. It never becomes "ended" or "supported" because something is down.
+
+### How fast a change shows
+
+| Change | It shows |
+|---|---|
+| A deployment, an image push, a new SBOM, a changed entity or `SoftwareSupport` | In a few seconds |
+| A last day passes | At midnight UTC |
+| New public dates | Within a day |
+| Something no event told of | Within 8 hours |
 
 ## What is found in an image
 
@@ -109,6 +149,30 @@ The plugin reads the image's [SBOM](../registry/docs/software.md) and picks out 
 A package of the operating system follows the operating system's date. Debian 12 still fixes its own Python when Python's makers have stopped.
 
 Some software is listed and doesn't count, such as a small helper program built with an old Go. [`count`](#configuration) has the categories that do.
+
+## In a scorecard
+
+[Scorecards](../scorecards/README.md) can use these facts of components, instances and resources:
+
+| Fact | Type | Meaning |
+|---|---|---|
+| `facts.endOfLife.daysLeft` | number | For how many days all of its software is still supported, by your company's dates where there are any. Below 0 once support has ended |
+| `facts.endOfLife.osDaysLeft` | number | The same for its operating systems |
+| `facts.endOfLife.runtimeDaysLeft` | number | The same for its languages and runtimes, such as Java and Node.js |
+| `facts.endOfLife.databaseDaysLeft` | number | The same for the databases it runs |
+| `facts.endOfLife.vendorDaysLeft` | number | As `daysLeft`, by the vendors' dates only |
+| `facts.endOfLife.ended` | strings | What isn't supported any more, such as `PHP 7.4` |
+| `facts.endOfLife.softwareKnown` | boolean | Whether it is known what all of it contains |
+
+A number is `null` when no end is announced, or when there is no such software. So check for both:
+
+```yaml
+expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 90
+```
+
+When a part isn't known, the numbers are unknown too, and so is the check. There is one exception: software that has ended is always told.
+
+[`examples/scorecard.yaml`](examples/scorecard.yaml) ranks services S, A, B and C by the days they have left. Change the days and names to your company's.
 
 ## Where the public dates come from
 
@@ -132,6 +196,7 @@ endoflife.date is run by volunteers. When a date is wrong, [fix it there](https:
 |---|---|---|
 | `globalNamespaces` | none | Namespaces whose SoftwareSupports apply, such as `kigumi-system`. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there. |
 | `soonDays` | `90` | How many days before its last day software is shown as ending soon. |
+| `maxAgeDays` | `30` | For how many days what a service runs counts as known when its deployments can't be read any more. |
 | `dates.source` | `url` | Where the public dates come from: `url`, `file` or `off`. |
 | `dates.url.address` | `https://endoflife.date/api/v1/products/full` | Where to download them, over HTTPS. |
 | `dates.url.caFile` | none | A PEM file with your own certificate authority, for a mirror. |
@@ -141,9 +206,17 @@ endoflife.date is run by volunteers. When a date is wrong, [fix it there](https:
 
 ## Records and replicas
 
-The plugin keeps the last public dates in its [database](../../kigumi/docs/configuration/database.md). If you lose it, they are downloaded again. Look after it with `end-of-life db`.
+The plugin keeps in its [database](../../kigumi/docs/configuration/database.md):
 
-Of several replicas, one downloads the dates and all use them.
+- the last public dates,
+- which images each entity runs,
+- the software with dates in each image, until nobody has run the image for 30 days.
+
+If you lose it, all of it is read again. Look after it with `end-of-life db`.
+
+Of several replicas, one downloads the dates and asks the other plugins. All of them answer.
+
+While the results are behind, the health condition `ResultsCurrent` has the reason.
 
 ## Metrics
 
@@ -157,6 +230,11 @@ The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` wit
 | `end_of_life_software_supports` | gauge | `state` (`applied`, `invalid`) | SoftwareSupports in the catalog. An `invalid` one is not applied until it is fixed |
 | `end_of_life_validations_total` | counter | `mode` (`load`, `check`) | Requests to check SoftwareSupports: `load` as the catalog loads, `check` for a change before it is merged |
 | `end_of_life_problems_total` | counter | `mode`, `severity` (`error`, `warning`) | Problems found |
+| `end_of_life_entities` | gauge | `state` (`supported`, `securityOnly`, `endingSoon`, `ended`, `noEndAnnounced`, `unknown`) | Components and resources by their worst software. Only on the replica that does the work |
+| `end_of_life_images` | gauge | `known` (`true`, `false`) | Images that run, by whether their software is known. Only on the replica that does the work |
+| `end_of_life_entity_looks_total` | counter | `result` (`deployed`, `newest`, `none`, `error`) | Looks at which images an entity runs. `newest` is an image not known to run |
+| `end_of_life_image_reads_total` | counter | `result` | Times a plugin was asked what an image contains: `ok`, or [why not](../registry/docs/software.md#why-software-is-missing) |
+| `end_of_life_waiting` | gauge | `what` (`entities`, `images`) | What is due and has to wait its turn |
 
 ## Development
 
