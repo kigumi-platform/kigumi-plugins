@@ -142,6 +142,38 @@ func top(m map[string]float64, n int, format func(float64) string) string {
 	return strings.Join(out, ", ")
 }
 
+// amount is v with its unit, as people read it.
+func amount(v float64, unit string) string {
+	switch {
+	case unit == "ms":
+		return span(time.Duration(v * float64(time.Millisecond)))
+	case unit == "":
+		return fmt.Sprintf("%.0f", v)
+	}
+	return fmt.Sprintf("%.4g %s", v, unit)
+}
+
+// span is d as people read it: 1.8 ms, 300 ms, 15.2 s.
+func span(d time.Duration) string {
+	v, unit := ms(d), "ms"
+	if d >= time.Second {
+		v, unit = d.Seconds(), "s"
+	}
+	digits := 0
+	if d < 10*time.Millisecond || d >= time.Second {
+		digits = 1
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.*f", digits, v), ".0") + " " + unit
+}
+
+// many is n of a thing: 1 page, 2 pages.
+func many(n int, one, more string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, more)
+}
+
 func (r *report) print(w io.Writer) {
 	fmt.Fprintf(w, "\n%d entities, on %d CPUs", r.Entities, r.Machine.CPUs)
 	if r.Machine.ServerCPUs != "" {
@@ -181,7 +213,7 @@ func (r *report) print(w io.Writer) {
 		if !g.Met {
 			mark = "MISSED"
 		}
-		fmt.Fprintf(w, "%s %s: %.4g %s (goal %.4g)\n", mark, g.What, g.Got, g.Unit, g.Goal)
+		fmt.Fprintf(w, "%s %s: %s (goal %s)\n", mark, g.What, amount(g.Got, g.Unit), amount(g.Goal, g.Unit))
 	}
 	fmt.Fprintf(w, "\n%d of %d goals met\n", len(r.Goals)-r.missed(), len(r.Goals))
 }

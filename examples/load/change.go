@@ -75,7 +75,7 @@ func (b *bench) changePhase(ctx context.Context) error {
 				people = max(people, p)
 			}
 		}
-		say("changing up to %d entities while %d people use it", n, people)
+		say("changing up to %s while %d people use it", many(n, "entity", "entities"), people)
 		if err := b.arrive(ctx, people); err != nil {
 			return err
 		}
@@ -100,8 +100,8 @@ func (b *bench) changePhase(ctx context.Context) error {
 		b.r.count(key+".entities", float64(changed))
 		u.report(b.r, key+".people", fmt.Sprintf("%d changed, %d people", changed, people))
 		b.r.busy(key, before, cpu(b.s.pids()), time.Since(t))
-		b.r.goal(fmt.Sprintf("%d changed: shows within %v of being read, which is every %v", changed, shown, refresh), took, refresh+shown)
-		b.r.goal(fmt.Sprintf("%d changed: 95 of 100 pages and searches within %v meanwhile", changed, slowest), u.pages.at(.95), slowest)
+		b.r.goal(fmt.Sprintf("%d changed: shows within %s of being read, which is every %s", changed, span(shown), span(refresh)), took, refresh+shown)
+		b.r.goal(fmt.Sprintf("%d changed: 95 of 100 pages and searches within %s meanwhile", changed, span(slowest)), u.pages.at(.95), slowest)
 		b.r.none(fmt.Sprintf("%d changed: no request fails meanwhile", changed), u.all.failures())
 	}
 	return nil
