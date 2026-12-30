@@ -11,6 +11,7 @@ bin/
 /*/registry
 /*/scm
 /*/scorecards
+/*/end-of-life
 /*/secrets
 /*/secret-store-vault
 /*/catalog-api-docs

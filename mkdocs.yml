@@ -6,6 +6,7 @@ not_in_nav: |
   AGENTS.md
   CLAUDE.md
   changes/**
+  end-of-life/testdata/**
   examples/demo/git-docs/**
   examples/demo/handbook/**
   examples/demo/templates/**
@@ -68,6 +69,7 @@ nav:
       - catalog-defaults: catalog-defaults/README.md
       - catalog-validation: catalog-validation/README.md
       - scorecards: scorecards/README.md
+      - end-of-life: end-of-life/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

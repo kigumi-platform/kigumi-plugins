@@ -1,0 +1,172 @@
+# end-of-life
+
+Knows how long software is supported. The dates are public ones, and your company's own where you set them.
+
+The public dates come from [endoflife.date](https://endoflife.date), which has them for hundreds of languages, databases, frameworks and operating systems. Nobody types in versions: they are read from the images your services run.
+
+## Quick start
+
+Add the plugin, and tell the catalog about its kind:
+
+```yaml
+plugins:
+  - name: catalog
+    config:
+      extraKindSchemas: [../end-of-life/schemas]   # SoftwareSupport
+  - name: end-of-life
+    run: ./end-of-life/bin/end-of-life
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]   # only the platform's owners write here
+```
+
+It then downloads the public dates and looks for newer ones once a day.
+
+The plugin reads the catalog as itself. With [permission-rbac](../permission-rbac/README.md), grant `plugin:default/end-of-life` the permission `catalog.entity.read` on its own kind.
+
+## Your company's own dates
+
+The vendor's date isn't always yours. Say you still have services on PHP 7, which ended in 2022, and allow it until the end of the year. Write a `SoftwareSupport`:
+
+```yaml
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: php
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: php
+  versions:
+    - version: "7"
+      supportedUntil: "2026-12-31"
+      reason: The last services on PHP 7 move to 8.4 this year.
+      link: https://wiki.example.com/php-8
+      replacedBy: "8.4"
+```
+
+A service on PHP 7.4.33 is now supported until 31 December. The public dates count for every other version of PHP, so you write down only what differs.
+
+- **A version is also all below it.** `7` is 7.4 and 7.4.33 too. With both `7` and `7.4`, the most exact one counts.
+- **The date can be earlier** than the vendor's, for software you want to leave sooner.
+- **One entity for each software,** with all its versions. A second one for the same software is an error.
+
+### Your own software
+
+Software without public dates needs a `match`, so it is found:
+
+```yaml
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: ledger-engine
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: ledger-engine
+  title: Ledger engine
+  category: framework
+  match:
+    packages: ["pkg:maven/com.example.ledger/*"]
+  versions:
+    - version: "3"
+      supportedUntil: "2027-03-31"
+      reason: Version 4 has the new posting rules.
+```
+
+[`examples/softwaresupport.yaml`](examples/softwaresupport.yaml) has more.
+
+### SoftwareSupport
+
+| Field | Description |
+|---|---|
+| `spec.owner` | Who answers for these dates, a group or a user. Required. |
+| `spec.software` | The software's short name, as in its address on endoflife.date, such as `php`. For your own, any name. Required. |
+| `spec.title` | What people see. Software with public dates has a title already. |
+| `spec.category` | `os`, `language`, `framework`, `database`, `server`, `application` or `service`. Software with public dates has one already, others are an `application`. |
+| `spec.match` | How to find it, when kigumi doesn't by itself. |
+| `spec.match.packages` | Package URLs without a version, as SBOMs have them. `*` stands for anything. |
+| `spec.match.images` | Images with their registry and without a tag. The version is the image's tag. |
+| `spec.versions` | The versions you have a date for. |
+| `spec.versions[].version` | A version, and all below it. |
+| `spec.versions[].supportedUntil` | The last day it is supported. |
+| `spec.versions[].reason` | Why, for whoever has to act on it. |
+| `spec.versions[].link` | A page with more, such as a migration guide. |
+| `spec.versions[].replacedBy` | The version to move to. Without it, the newest supported one is suggested. |
+| `spec.counts` | `false` to only list the software, `true` when its category doesn't count. |
+| `spec.reason` | Why it doesn't count. Required with `counts: false`. |
+
+It applies in a [global namespace](#configuration) only. Mistakes show in `kigumi catalog validate`, so CI finds them before the change is merged. An unknown name or version is a warning, since the public dates can be behind.
+
+## What is found in an image
+
+The plugin reads the image's [SBOM](../registry/docs/software.md) and picks out what has a support date:
+
+- **The operating system,** such as Debian 12.
+- **What was installed besides it,** such as Node.js, PHP or PostgreSQL from the vendor.
+- **The image itself,** when it is a well-known one and its SBOM doesn't tell the version.
+
+A package of the operating system follows the operating system's date. Debian 12 still fixes its own Python when Python's makers have stopped.
+
+Some software is listed and doesn't count, such as a small helper program built with an old Go. [`count`](#configuration) has the categories that do.
+
+## Where the public dates come from
+
+`dates.source` is one of:
+
+| Source | Use it when |
+|---|---|
+| `url` | kigumi can reach the internet, or a mirror of yours. This is the default. |
+| `file` | It can't. Another job puts the file there, and a change is noticed within minutes. |
+| `off` | Only your own dates should count. |
+
+The request says nothing about you: it has no names, no software and no address of yours besides the one it comes from.
+
+The last good dates stay in use when the source is away. Newer ones are refused when more than a tenth of the software is missing from them. After a week without an answer, the health condition `DatesCurrent` warns with the reason.
+
+endoflife.date is run by volunteers. When a date is wrong, [fix it there](https://endoflife.date/contribute) for everyone. Until then, a `SoftwareSupport` has the right one for you.
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `globalNamespaces` | none | Namespaces whose SoftwareSupports apply, such as `kigumi-system`. Let only the people who run kigumi write there. `default` is refused: anyone can add entities there. |
+| `soonDays` | `90` | How many days before its last day software is shown as ending soon. |
+| `dates.source` | `url` | Where the public dates come from: `url`, `file` or `off`. |
+| `dates.url.address` | `https://endoflife.date/api/v1/products/full` | Where to download them, over HTTPS. |
+| `dates.url.caFile` | none | A PEM file with your own certificate authority, for a mirror. |
+| `dates.file.path` | none | The file, with what the address above answers. Required for the source `file`. |
+| `count.categories` | `[os, language, framework, database, server]` | The categories that count for a service. |
+| `count.ignore` | `[]` | Software that doesn't count, by its short name, such as `openssl`. A `SoftwareSupport` with `counts: false` does the same, with a reason. |
+
+## Records and replicas
+
+The plugin keeps the last public dates in its [database](../../kigumi/docs/configuration/database.md). If you lose it, they are downloaded again. Look after it with `end-of-life db`.
+
+Of several replicas, one downloads the dates and all use them.
+
+## Metrics
+
+The plugin serves its metrics to core, which adds them to `/_kigumi/metrics` with `plugin="end-of-life"`. It also serves [the SDK's](../sdk/README.md#the-sdks-metrics).
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `end_of_life_date_reads_total` | counter | `result` (`new`, `unchanged`, `refused`, `error`) | Reads of the public dates from their source. `refused` ones look incomplete |
+| `end_of_life_dates_checked_timestamp_seconds` | gauge | | When the source last answered that these dates are the newest |
+| `end_of_life_dates_software` | gauge | | Kinds of software the public dates have |
+| `end_of_life_software_supports` | gauge | `state` (`applied`, `invalid`) | SoftwareSupports in the catalog. An `invalid` one is not applied until it is fixed |
+| `end_of_life_validations_total` | counter | `mode` (`load`, `check`) | Requests to check SoftwareSupports: `load` as the catalog loads, `check` for a change before it is merged |
+| `end_of_life_problems_total` | counter | `mode`, `severity` (`error`, `warning`) | Problems found |
+
+## Development
+
+```sh
+make build   # bin/end-of-life and bin/plugin.yml
+make test
+```
+
+[`rules.yaml`](rules.yaml) has what the public dates don't tell about packages and images. Each entry has an example that a test checks, and [`testdata/want.json`](testdata/README.md) has what is found in real images.
+
+## Credits
+
+The dates are the work of [endoflife.date](https://endoflife.date) and its contributors, under the MIT License.

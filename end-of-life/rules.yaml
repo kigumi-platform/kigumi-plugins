@@ -1,0 +1,110 @@
+# What the public dates and SBOMs don't tell by themselves. Each entry has an
+# example, which a test runs, taken from a real image where there is one.
+
+# The operating systems whose names in SBOMs, /etc/os-release's ID, are not a
+# name or alias of the public dates.
+os:
+  ol: oracle-linux
+  oraclelinux: oracle-linux
+  amzn: amazon-linux
+  amazonlinux: amazon-linux
+  amazon: amazon-linux
+  rocky: rocky-linux
+  alma: almalinux
+  redhat: rhel
+  opensuse-leap: opensuse
+  photon: photon
+
+# Categories that differ from the public dates': people think of these as the
+# language they write in.
+categories:
+  nodejs: language
+  bun: language
+  deno: language
+  dotnet: language
+  dotnetfx: language
+
+# Packages of an operating system follow its dates. These don't: their makers
+# publish them in repositories of their own, told apart by the version.
+packages:
+  - software: postgresql
+    types: [deb, rpm]
+    name: "^postgresql-?[0-9]+(-server)?$"
+    version: "pgdg"
+    example: {purl: "pkg:deb/debian/postgresql-17", version: 17.12-1.pgdg13+1, release: "17"}
+  - software: mysql
+    types: [deb, rpm]
+    name: "^mysql-community-server(-minimal|-core)?$"
+    example: {purl: "pkg:rpm/oraclelinux/mysql-community-server-minimal", version: 8.4.13.1-1.el9, release: "8.4"}
+  - software: mariadb
+    types: [deb, rpm]
+    name: "^mariadb-server(-core)?$"
+    version: "\\+maria"
+    example: {purl: "pkg:deb/ubuntu/mariadb-server", version: "1:11.8.10+maria~ubu2404", release: "11.8"}
+  - software: mongodb
+    types: [deb, rpm]
+    name: "^mongodb-(org|enterprise)-server$"
+    example: {purl: "pkg:deb/ubuntu/mongodb-org-server", version: 8.3.18, release: "8.3"}
+  - software: nginx
+    types: [deb, rpm, apk]
+    name: "^nginx$"
+    version: "(-r?[0-9]+~[a-z]|\\.ngx$)"
+    example: {purl: "pkg:deb/debian/nginx", version: 1.28.3-1~trixie, release: "1.28"}
+
+  - software: amazon-corretto
+    types: [deb, rpm, apk]
+    name: "^java-?[0-9.]+-amazon-corretto(-jdk|-jre|-headless|-devel)?$"
+    example: {purl: "pkg:rpm/amazonlinux/java-21-amazon-corretto-headless", version: "1:21.0.13.1.2-1.amzn2023.1", release: "21"}
+
+# Programs whose SBOM entries don't say which product they are.
+programs:
+  - software: eclipse-temurin
+    package: pkg:generic/*openjdk
+    path: /opt/java/openjdk/*
+    example: {purl: "pkg:generic/oraclelinux/openjdk", version: 21.0.13.1+2-LTS, path: /opt/java/openjdk/release, release: "21"}
+  - software: apache-cassandra
+    package: pkg:maven/apache-cassandra/apache-cassandra
+    example: {purl: "pkg:maven/apache-cassandra/apache-cassandra", version: 5.0.9, path: /opt/cassandra/lib/apache-cassandra-5.0.9.jar, release: "5.0"}
+  - software: rabbitmq
+    package: pkg:otp/rabbit
+    example: {purl: "pkg:otp/rabbit", version: 4.4.2, path: /opt/rabbitmq/plugins/rabbit-4.4.2/ebin/rabbit.app, release: "4.4"}
+  - software: go
+    package: pkg:golang/stdlib
+    example: {purl: "pkg:golang/stdlib", version: go1.27.5, path: /usr/local/bin/kigumi, release: "1.27"}
+
+# Java once called its version 8 1.8.
+jdks: [amazon-corretto, azul-zulu, eclipse-temurin, microsoft-build-of-openjdk, openjdk-builds-from-oracle, oracle-jdk, redhat-build-of-openjdk]
+
+# Images whose main software the public dates don't name, by repository.
+# Docker Hub's official images need no entry when their name is the
+# software's.
+images:
+  docker.io/library/amazoncorretto: amazon-corretto
+  docker.io/grafana/grafana: grafana
+  docker.io/grafana/grafana-oss: grafana
+  docker.io/prom/prometheus: prometheus
+  quay.io/prometheus/prometheus: prometheus
+  quay.io/keycloak/keycloak: keycloak
+
+# Programs that came with the image and that its team doesn't choose, by
+# where they are. They are listed and don't count.
+helpers:
+  - /usr/local/bin/gosu
+  - /usr/sbin/gosu
+  - /usr/bin/pebble
+  - /usr/bin/tini
+  - /sbin/tini
+  - /usr/local/bin/tini
+  - "*/node_modules/*"
+  - "*/dist-packages/*/bin/*"
+  - /usr/bin/bsondump
+  - /usr/bin/mongodump
+  - /usr/bin/mongoexport
+  - /usr/bin/mongofiles
+  - /usr/bin/mongoimport
+  - /usr/bin/mongorestore
+  - /usr/bin/mongostat
+  - /usr/bin/mongotop
+
+# Small libraries with dates of their own. They are listed and don't count.
+libraries: [gorilla, oniguruma, jquery-ui, font-awesome, twig]

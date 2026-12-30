@@ -33,6 +33,7 @@ Plugins that aren't listed here keep nothing.
 | `catalog-source-ical` | `feeds/` | The last copy of each feed | Cache | Schedules are missing until the feeds answer |
 | `catalog-source-signins` | `store.db` | Users seen signing in | Cache | Users come back as they sign in |
 | `docs-source-git` | `repos/` | Clones of the repositories | Cache | Cloned again at start |
+| `end-of-life` | `store.db` | The last public dates of software | Cache | Downloaded again at start |
 | `event-intake` | `store.db` | The day of delivery events taken, how far core has them, and each IncomingWebhook's latest requests with credentials left out | Yes, while it runs | Events taken and not yet published are lost; `listEvents` and the Received tabs start empty; an event sent again may be taken twice |
 | `notifications` | `store.db` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `store.db` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |

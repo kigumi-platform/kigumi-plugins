@@ -505,6 +505,7 @@ The page of each plugin explains its kinds, with a picture of how they connect w
 |---|---|---|---|
 | DefaultRule | [catalog-defaults](../../catalog-defaults/README.md) | `defaults.kigumi` | `ownedBy` |
 | ValidationRule | [catalog-validation](../../catalog-validation/README.md) | `validation.kigumi` | `ownedBy` |
+| SoftwareSupport | [end-of-life](../../end-of-life/README.md) | `endoflife.kigumi` | `ownedBy` |
 | IncomingWebhook | [event-intake](../../event-intake/docs/incoming-webhooks.md) | `events.kigumi` | `ownedBy`, `sendsAs` |
 | NotificationPolicy | [notifications](../../notifications/docs/routing.md) | `notify.kigumi` | `routesFor`, `usesSchedule` |
 | EventSubscription | [notify-webhook](../../notify-webhook/README.md) | `notify.kigumi` | `ownedBy`, `deliversTo`, `deliversAs` |

@@ -298,6 +298,7 @@ var kindDocs = map[string]struct {
 }{
 	"catalog-defaults":   {"catalog-defaults/README.md", false},   // only an owner
 	"catalog-validation": {"catalog-validation/README.md", false}, // only an owner
+	"end-of-life":        {"end-of-life/README.md", false},        // only an owner
 	"event-intake":       {"event-intake/docs/incoming-webhooks.md", true},
 	"notifications":      {"notifications/docs/routing.md", true},
 	"notify-webhook":     {"notify-webhook/README.md", true},
