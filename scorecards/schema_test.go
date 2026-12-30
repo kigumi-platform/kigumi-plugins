@@ -236,7 +236,7 @@ func TestExamples(t *testing.T) {
 		if n < min {
 			t.Errorf("%s: %d entities, want %d", name, n, min)
 		}
-		known := map[string]bool{"deployments.lastSucceededAt": true, "vulnerabilities.critical": true, "endOfLife.daysLeft": true}
+		known := map[string]bool{"deployments.lastSucceededAt": true, "vulnerabilities.critical": true, "endOfLife.daysLeft": true, "endOfLife.softwareKnown": true}
 		reg := &registry{facts: exampleFacts}
 		st := newSet(es, reg, &config{GlobalNamespaces: []string{"kigumi-system"}}, testNow)
 		for ref, fs := range st.findings {

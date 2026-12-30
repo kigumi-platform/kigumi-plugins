@@ -1,6 +1,7 @@
 // The Scorecards page: how everything the person can read does on one
 // scorecard. What is chosen is in the address, so any view is a link.
 
+import { shareBar, standOut } from "/_kigumi/ui/bar.js";
 import { format, formatDate } from "/_kigumi/ui/time.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
 
@@ -92,23 +93,10 @@ async function showing(changes) {
 // for; without it they can't be clicked. The levels above and the names
 // beside the bars do the same for who uses a keyboard.
 function bar(card, standings, counts, { large = false, narrow = null } = {}) {
-  const said = [];
-  const all = counts.reduce((a, n) => a + n, 0);
-  const b = el("div", { class: large ? "k-bar k-bar-large" : "k-bar", role: "img" });
-  standings.forEach((s, i) => {
-    if (!counts[i]) return;
+  return shareBar(standings.map((s, i) => {
     const [word, cls] = standing(card, s);
-    said.push(`${word}: ${number(counts[i])}`);
-    const part = el("span", { class: `k-tip ${cls}`, "data-at": i, "data-tip": `${word}: ${number(counts[i])} of ${number(all)} (${Math.round((counts[i] / all) * 100)}%)` });
-    part.style.flex = `${counts[i]} 0 0`;
-    if (narrow) {
-      part.classList.add("sc-pick");
-      part.addEventListener("click", () => showing({ ...levelIs(s), ...narrow }));
-    }
-    b.append(part);
-  });
-  b.setAttribute("aria-label", said.join(", "));
-  return b;
+    return { at: i, word, cls, count: counts[i], pick: narrow && (() => showing({ ...levelIs(s), ...narrow })) };
+  }), { large });
 }
 
 function levels(d) {
@@ -126,23 +114,10 @@ function levels(d) {
     card.description ? el("p", { class: "k-muted" }, card.description) : null,
     el("p", { class: "k-meta" }, things(d.entities), d.checkedAt ? ` · Last checked ${format(d.checkedAt)}` : "", d.checking ? " · Checking again…" : ""),
     bar(card, standings, standings.map((s) => s.entities), { large: true, narrow: {} }),
-    el("ul", { class: "sc-levels" }, ...items.filter(Boolean)));
+    el("ul", { class: "k-counts" }, ...items.filter(Boolean)));
 }
 
-// Pointing at a level stands it out: from the list of levels, in every bar;
-// from a part of a bar, in that bar and in the list.
-function standOut(e) {
-  const at = e.target.closest?.("[data-at]");
-  for (const old of page.querySelectorAll(".sc-out, .sc-on")) old.classList.remove("sc-out", "sc-on");
-  if (!at) return;
-  const own = at.closest(".k-bar");
-  for (const group of own ? [own, page.querySelector(".sc-levels")] : page.querySelectorAll(".k-bar, .sc-levels")) {
-    const same = group?.querySelector(`[data-at="${at.dataset.at}"]`);
-    group?.classList.add("sc-out");
-    same?.classList.add("sc-on");
-  }
-}
-for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) page.addEventListener(type, standOut);
+standOut(page);
 
 const GOAL = { reached: ["Reached", "k-tone-ok"], missed: ["Missed", "k-tone-danger"], open: null };
 
@@ -215,15 +190,15 @@ function list(d) {
       el("td", {}, el("span", { class: `k-badge ${cls}` }, word)),
       scored ? el("td", { class: "k-num" }, e.score == null ? "" : String(e.score)) : null,
       el("td", { class: "k-num" }, `${e.passing} of ${e.counted}`),
-      el("td", { class: "sc-hide" }, first ? first.title : "", more > 0 ? el("span", { class: "k-meta" }, ` and ${more} more`) : ""),
-      el("td", { class: "sc-hide" }, formatDate(e.since)));
+      el("td", { class: "k-wide-only" }, first ? first.title : "", more > 0 ? el("span", { class: "k-meta" }, ` and ${more} more`) : ""),
+      el("td", { class: "k-wide-only" }, formatDate(e.since)));
   });
   const size = sizeOf(q);
   const at = Math.max(1, Number(q.get("page")) || 1);
   return el("section", { id: "list" }, head,
-    el("div", { class: "sc-scroll" }, el("table", {},
+    el("div", { class: "k-scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "Level"), scored ? el("th", { class: "k-num" }, "Score") : null, el("th", { class: "k-num" }, "Checks passed"),
-        el("th", { class: "sc-hide" }, "Fix next"), el("th", { class: "sc-hide" }, "Since"))),
+        el("th", { class: "k-wide-only" }, "Fix next"), el("th", { class: "k-wide-only" }, "Since"))),
       el("tbody", {}, ...rows))),
     total > SIZES[0] ? pager({
       page: at, pages: Math.ceil(total / size), start: (at - 1) * size, count: items.length, total, size, label: "Pages of entities",
@@ -244,7 +219,7 @@ function pageHref(p) {
 
 // ---- filters ----
 
-const form = el("form", { class: "k-toolbar k-small", role: "search" });
+const form = el("form", { class: "k-toolbar k-fields k-small", role: "search" });
 let drawnFor = null;
 
 // filters draws the form when what it holds isn't what the address says, so
@@ -334,7 +309,7 @@ function draw(d) {
     parts.push(el("p", { class: "k-muted" }, filtered ? "Nothing matches these filters." : d.complete ? "Nothing in the catalog is measured by this scorecard yet." : "Results are being worked out. This page updates by itself."));
   } else {
     if (!d.complete) parts.push(el("p", { class: "k-banner k-tone-info" }, "Results are still being worked out, so some can be missing."));
-    parts.push(levels(d), el("div", { class: "k-grid sc-two" }, ...[goals(d), fixes(d)].filter(Boolean)), groups(d), list(d));
+    parts.push(levels(d), el("div", { class: "k-grid k-grid-wide sc-cards" }, ...[goals(d), fixes(d)].filter(Boolean)), groups(d), list(d));
   }
   page.replaceChildren(...parts);
 }

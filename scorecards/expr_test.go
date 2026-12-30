@@ -21,6 +21,7 @@ var knownFacts = map[string]facts.Fact{
 var exampleFacts = map[string]facts.Fact{
 	"deployments.lastSucceededAt": {Name: "deployments.lastSucceededAt", Type: facts.Time},
 	"endOfLife.daysLeft":          {Name: "endOfLife.daysLeft", Type: facts.Number},
+	"endOfLife.softwareKnown":     {Name: "endOfLife.softwareKnown", Type: facts.Boolean},
 	"vulnerabilities.critical":    {Name: "vulnerabilities.critical", Type: facts.Number},
 }
 

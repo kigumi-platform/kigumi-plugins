@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -24,6 +25,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
@@ -112,6 +115,8 @@ type server struct {
 	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	catalog    *catalog.Client
+	authz      *authz.Client
+	outline    atomic.Pointer[catalog.Outline] // the last large one
 	db         *store.DB
 	api        *http.ServeMux
 	now        func() time.Time
@@ -140,6 +145,7 @@ func newServer(token string, db *store.DB) *server {
 	}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: cfg, db: db, now: time.Now, wake: make(chan struct{}, 1),
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
+	s.authz = &authz.Client{Token: token, HTTP: s.catalog.HTTP}
 	s.dates.Store(noDates())
 	s.support = &catalog.Cache[*supports]{What: "SoftwareSupports", TTL: catalogTTL, Now: func() time.Time { return s.now() }, Fetch: s.fetchSupport}
 	s.health.SetSeverity(condDates, health.SeverityWarning)
@@ -152,14 +158,19 @@ func newServer(token string, db *store.DB) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	(&facts.Source{Facts: offeredFacts, Read: s.readFacts}).Routes(s.api)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
+	s.api.HandleFunc("GET /_kigumi/cap/"+calendarCapability+"/events", s.handleCalendarEvents)
+	s.api.HandleFunc("/", s.serveUI)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	return s
 }
 
 // setCore points the plugin at core.
-func (s *server) setCore(url string) { s.catalog.Core = url }
+func (s *server) setCore(url string) { s.catalog.Core, s.authz.Core = url, url }
 
 // run does the plugin's work besides answering until ctx ends.
 func (s *server) run(ctx context.Context) {
@@ -222,7 +233,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	s.api.ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -308,12 +319,17 @@ func (s *server) manifest() map[string]any {
 		"version":     buildinfo.Version(),
 		"title":       "End of life",
 		"description": "Knows how long software is supported, from public dates and the company's own, written as SoftwareSupport entities",
-		"provides":    []string{validatorCapability, facts.Capability},
+		"provides":    []string{validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability},
+		"badges":      []map[string]string{{"id": badgeID, "scope": "entity", "title": "Software out of support, or soon"}},
+		"mount":       defaultPrefix,
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "End of life", "icon": "clock", "order": 41}},
+		"public":      []string{"/assets/"}, // the card's module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"requires":    []string{"catalog.v1"},
-		"optional":    []string{deploymentCapability, registryCapability, software.Capability},
-		"whenDown":    map[string]string{"catalog.v1": "stale", deploymentCapability: "stale", registryCapability: "stale", software.Capability: "stale"},
-		// It never calls for a person.
-		"delegation": map[string][]string{"catalog.v1": {}, deploymentCapability: {}, registryCapability: {}, software.Capability: {}},
+		"optional":    []string{deploymentCapability, registryCapability, software.Capability, "permission.v1"},
+		"whenDown":    map[string]string{"catalog.v1": "stale", deploymentCapability: "stale", registryCapability: "stale", software.Capability: "stale", "permission.v1": "refuse"},
+		// For a person it only asks what they can read.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, deploymentCapability: {}, registryCapability: {}, software.Capability: {}},
 		"database":   true,
 		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, deploymentChanged, imagePushed, software.Changed}, "provides": []string{facts.Changed}},
 		"configSchema": object("", map[string]any{

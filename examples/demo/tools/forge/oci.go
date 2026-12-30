@@ -107,7 +107,7 @@ func (f *forge) pushTag(repository, tag string) string {
 	return d
 }
 
-// seedImages makes acme/receipts' tags and acme/charts/receipts' charts.
+// seedImages makes the images of acme's services and receipts' charts.
 // f.mu is held.
 func (f *forge) seedImages() {
 	now := time.Now()
@@ -122,6 +122,16 @@ func (f *forge) seedImages() {
 		} else {
 			f.contains("acme/receipts", d, "12", "20.19.2", "2.8.1")
 		}
+	}
+	// notifications runs a Node.js that ends within three months, and invoices one
+	// with more than a year left (eoldates).
+	for _, s := range []struct {
+		repository, tag, node string
+		days                  int
+	}{{"acme/notifications", "0.7.0", "22.14.0", 9}, {"acme/invoices", "1.9.4", "24.4.0", 40}} {
+		d, _ := f.image("linux", "amd64", now.Add(-time.Duration(s.days)*day), 21_000_000)
+		f.tag(s.repository, s.tag, d)
+		f.contains(s.repository, d, "13", s.node, "3.0.0")
 	}
 	// CI's builds of main, tagged by commit, as many pipelines push them:
 	// more than a page of tags.

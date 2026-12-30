@@ -3,7 +3,7 @@
 # access, and the credentials are named by where they are kept, never
 # written. Components name the folder of the monorepo they are in, which
 # kigumi catalog affected and the Repository's Used by card read. The
-# monorepo and the receipts image are on forge (run.sh), acme's stand-in git
+# monorepo and the services' images are on forge (run.sh), acme's stand-in git
 # host and registry: scm and registry take their webhooks, which start
 # Workflows' triggers (workflows.yaml).
 apiVersion: kigumi/v1
@@ -59,6 +59,28 @@ metadata:
 spec:
   type: oci
   url: oci://127.0.0.1:8097/acme/receipts
+  owner: dev
+  purpose: images
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: notifications-image
+  description: The notifications service's container image
+spec:
+  type: oci
+  url: oci://127.0.0.1:8097/acme/notifications
+  owner: dev
+  purpose: images
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: invoices-image
+  description: The invoices service's container image
+spec:
+  type: oci
+  url: oci://127.0.0.1:8097/acme/invoices
   owner: dev
   purpose: images
 ---

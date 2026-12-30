@@ -505,6 +505,9 @@ func (e *engine) tell(ctx context.Context) error {
 	if v == e.told {
 		return nil
 	}
+	if err := e.s.save(ctx, change{states: e.s.moved(v)}); err != nil {
+		return err
+	}
 	if e.told != nil {
 		var refs []string
 		for ref, st := range v.entities {
@@ -525,6 +528,20 @@ func (e *engine) tell(ctx context.Context) error {
 	e.told = v
 	e.s.metrics.results(v)
 	return nil
+}
+
+// moved are the entities of v that don't stand as last noted.
+func (s *server) moved(v *view) (out []stood) {
+	s.recMu.Lock()
+	defer s.recMu.Unlock()
+	for ref, st := range v.entities {
+		h := s.records.history[ref]
+		if st.waiting || len(h) > 0 && h[len(h)-1].state == st.state {
+			continue
+		}
+		out = append(out, stood{ref, v.key.today, st.state})
+	}
+	return out
 }
 
 // backoff is how long to wait after a failure that wasn't the first.

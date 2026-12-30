@@ -22,6 +22,7 @@ func TestOutages(t *testing.T) {
 	w.live[prod] = deployedAs("1", "1.0", img("ghcr.io/acme/web:1.0", "")) // so that its tag is looked up
 	w.digests["ghcr.io/acme/web:1.0"] = digest("a")
 	w.contents[digest("a")] = php("7.4.33")
+	newPeople(w).can = true
 	w.step()
 	faults, url := coretest.Break(t, contracts, w.s.catalog.Core)
 	w.s.setCore(url)
@@ -43,6 +44,14 @@ func TestOutages(t *testing.T) {
 				return httptest.NewRequest("POST", "/_kigumi/cap/entity-validator.v1/validate", strings.NewReader(string(body)))
 			},
 			Before: w.s.support.Invalidate,
+		},
+		"permission.v1": {
+			Request: func() *http.Request {
+				r := httptest.NewRequest("GET", "/api/end-of-life/software?ref="+web+"&digest="+digest("a"), nil)
+				r.Header.Set("X-Kigumi-Identity", "bob")
+				return r
+			},
+			Before: w.s.authz.Reset,
 		},
 		deploymentCapability: stands, registryCapability: stands, software.Capability: stands,
 	})

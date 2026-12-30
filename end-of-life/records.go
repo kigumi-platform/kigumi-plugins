@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
@@ -14,6 +16,9 @@ const (
 	howDeployed = "deployed" // a deploy tool says that they run
 	howNewest   = "newest"   // only the newest in its registry
 )
+
+// historyDays is for how long how entities stood is kept.
+const historyDays = 400
 
 // use is an image an entity runs.
 type use struct {
@@ -56,7 +61,11 @@ type keptImage struct {
 type change struct {
 	entities []*kept
 	images   []*keptImage
+	states   []stood
 }
+
+// stood is that an entity stood in state from day on.
+type stood struct{ entity, day, state string }
 
 func bit(b bool) int64 {
 	if b {
@@ -68,7 +77,7 @@ func bit(b bool) int64 {
 // save keeps c. The revision's row is held until all of it is there, so who
 // reads a revision has everything before it.
 func (s *server) save(ctx context.Context, c change) error {
-	if len(c.entities)+len(c.images) == 0 {
+	if len(c.entities)+len(c.images)+len(c.states) == 0 {
 		return nil
 	}
 	return s.db.Tx(ctx, func(tx *store.Tx) error {
@@ -99,6 +108,12 @@ func (s *server) save(ctx context.Context, c change) error {
 				return err
 			}
 		}
+		for _, h := range c.states {
+			if _, err := tx.Exec(`INSERT INTO history (entity, day, state, rev) VALUES (?, ?, ?, ?)
+				ON CONFLICT (entity, day) DO UPDATE SET state = excluded.state, rev = excluded.rev`, h.entity, h.day, h.state, rev); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -111,7 +126,13 @@ func (s *server) purge(ctx context.Context, before time.Time) error {
 			return err
 		}
 	}
-	return nil
+	if _, err := s.db.Exec(ctx, `DELETE FROM history WHERE NOT EXISTS (SELECT 1 FROM entities e WHERE e.entity = history.entity)`); err != nil {
+		return err
+	}
+	// The last one before what is kept says how it started.
+	_, err := s.db.Exec(ctx, `DELETE FROM history WHERE EXISTS (SELECT 1 FROM history l WHERE l.entity = history.entity AND l.day > history.day AND l.day <= ?)`,
+		s.now().UTC().AddDate(0, 0, -historyDays).Format(day))
+	return err
 }
 
 // records is what the database has, as a replica last read it. Its values
@@ -120,6 +141,7 @@ type records struct {
 	rev      int64
 	entities map[string]*kept
 	images   map[string]*keptImage
+	history  map[string][]stood // by entity, the oldest first
 }
 
 // snapshot is what the database has now, for the caller to keep.
@@ -129,7 +151,7 @@ func (s *server) snapshot(ctx context.Context) (records, error) {
 	if err := s.follow(ctx); err != nil {
 		return records{}, err
 	}
-	return records{s.records.rev, maps.Clone(s.records.entities), maps.Clone(s.records.images)}, nil
+	return records{s.records.rev, maps.Clone(s.records.entities), maps.Clone(s.records.images), nil}, nil
 }
 
 // follow reads what is new into s.records. s.recMu is held.
@@ -144,7 +166,7 @@ func (s *server) follow(ctx context.Context) error {
 	}
 	since := have.rev
 	if have.entities == nil || rev < have.rev { // the first time, or another database
-		have, since = records{entities: map[string]*kept{}, images: map[string]*keptImage{}}, -1
+		have, since = records{entities: map[string]*kept{}, images: map[string]*keptImage{}, history: map[string][]stood{}}, -1
 	}
 	var es []*kept
 	err := s.db.Each(ctx, `SELECT entity, parent, environment, how, uses, message, looked_at, next_at, tries, gone FROM entities WHERE rev > ? AND rev <= ?`, []any{since, rev}, func(scan func(...any) error) error {
@@ -175,8 +197,30 @@ func (s *server) follow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var hs []stood
+	err = s.db.Each(ctx, `SELECT entity, day, state FROM history WHERE rev > ? AND rev <= ? ORDER BY entity, day`, []any{since, rev}, func(scan func(...any) error) error {
+		var h stood
+		if err := scan(&h.entity, &h.day, &h.state); err != nil {
+			return err
+		}
+		hs = append(hs, h)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, h := range hs {
+		was := have.history[h.entity]
+		i, again := slices.BinarySearchFunc(was, h, func(a, b stood) int { return strings.Compare(a.day, b.day) })
+		if again {
+			was[i] = h
+		} else {
+			have.history[h.entity] = slices.Insert(was, i, h)
+		}
+	}
 	for _, k := range es {
 		if k.gone {
+			delete(have.history, k.entity)
 			delete(have.entities, k.entity)
 		} else {
 			have.entities[k.entity] = k

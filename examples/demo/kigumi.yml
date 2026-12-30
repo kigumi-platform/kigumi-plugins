@@ -238,7 +238,7 @@ plugins:
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything
       entityPage:
-        badges: [scorecards/level]       # beside the kind: the level on the platform's scorecard
+        badges: [scorecards/level, end-of-life/support]   # beside the kind: the level on the platform's scorecard, and software out of support
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
             match: { kinds: [api] }
@@ -258,6 +258,7 @@ plugins:
             hide: [scorecards/scorecards]   # the card has every check behind its button
             cards:                       # what it is and where to go first, then how it connects, then its runs
               - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]   # grow: Metadata takes the row without a scorecard
+              - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
               - { ref: catalog/links, width: full }
               - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
@@ -314,7 +315,7 @@ plugins:
     config:
       globalNamespaces: [kigumi-system]
 
-  - name: end-of-life            # how long the software in receipts' images is supported, for the Software support scorecard
+  - name: end-of-life            # how long the software in services' images is supported, for the Software support scorecard
     run: ../../end-of-life/bin/end-of-life
     requires: [catalog.v1]
     config:

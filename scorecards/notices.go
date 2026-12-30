@@ -327,7 +327,7 @@ func (t *teller) dropped(ctx context.Context, c *card, owner string, rule bool, 
 		}
 		fmt.Fprintf(&b, "%s was at %s and is now at %s.", titles[n.entity], name(n.was), name(w.level))
 		if f := fixes(w); f != "" {
-			b.WriteString(" To get back up, fix: " + f + ".")
+			b.WriteString(" To get back up: " + f + ".")
 		}
 		m.link = t.entityPage(ctx, n.entity)
 	} else {

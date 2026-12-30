@@ -1,0 +1,287 @@
+openapi: 3.1.0
+info:
+  title: end-of-life
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/end-of-life` by
+    default), which its page, and its card on entity pages, call as the
+    signed-in user. Scorecards read the same through fact-source.v1.
+paths:
+  /overview:
+    get:
+      operationId: getEndOfLifeOverview
+      summary: How long the software of everything is supported
+      description: >
+        The End of life page: how many entities have software that is out of
+        support, or soon will be, how that went over the last 90 days, and
+        the software or the entities themselves, the most urgent first.
+        Counted from the entities the user may read, and only those. An
+        instance counts with the component or resource it is of, unless
+        `environment` names one: then each instance there counts.
+      parameters:
+        - { name: show, in: query, description: "What to list: software with who has it, entities, the entities with software that isn't known, or software the company supports longer than its vendor.", schema: { type: string, enum: [software, entities, unknown, allowed], default: software } }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+        - { $ref: "#/components/parameters/q" }
+        - { $ref: "#/components/parameters/software" }
+        - { $ref: "#/components/parameters/release" }
+        - { $ref: "#/components/parameters/state" }
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/limit" }
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [complete, entities, states, soonDays, trend, list, environments, dates]
+                properties:
+                  complete: { type: boolean, description: False while results may be missing. }
+                  entities: { type: integer }
+                  states:
+                    type: array
+                    description: How many entities are in each state, the most urgent first. An entity's is the worst of its software.
+                    items:
+                      type: object
+                      required: [state, entities]
+                      properties:
+                        state: { $ref: "#/components/schemas/State" }
+                        entities: { type: integer }
+                  soonDays: { type: integer, description: How many days before its last day software is ending soon. }
+                  trend:
+                    type: array
+                    description: "How many entities stood where on each day in UTC, the oldest first, from the first day noted and at most 90. Only entities that are still there count."
+                    items:
+                      type: object
+                      required: [day, entities, ended, endingSoon, unknown]
+                      properties:
+                        day: { type: string, format: date }
+                        entities: { type: integer }
+                        ended: { type: integer }
+                        endingSoon: { type: integer }
+                        unknown: { type: integer }
+                  list:
+                    type: object
+                    required: [show, items, total]
+                    properties:
+                      show: { type: string }
+                      total: { type: integer }
+                      items:
+                        type: array
+                        items:
+                          oneOf:
+                            - $ref: "#/components/schemas/SoftwareRow"
+                            - $ref: "#/components/schemas/EntityRow"
+                  environments:
+                    type: array
+                    description: Those to choose from.
+                    items: { $ref: "#/components/schemas/Named" }
+                  dates:
+                    type: object
+                    description: The public dates.
+                    required: [source]
+                    properties:
+                      source: { type: string, enum: [url, file, "off"] }
+                      checkedAt: { type: string, format: date-time, description: When their source last had no newer ones. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /export:
+    get:
+      operationId: exportEndOfLife
+      summary: Download the list as CSV
+      description: Every page of what the overview lists for the same parameters, a line for each piece of software of each entity.
+      parameters:
+        - { name: show, in: query, schema: { type: string, enum: [software, entities, unknown, allowed], default: software } }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+        - { $ref: "#/components/parameters/q" }
+        - { $ref: "#/components/parameters/software" }
+        - { $ref: "#/components/parameters/release" }
+        - { $ref: "#/components/parameters/state" }
+      responses:
+        "200":
+          description: The file.
+          content:
+            text/csv: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /entity:
+    get:
+      operationId: getEntitySupport
+      summary: How long an entity's software is supported
+      description: The card on its page. A component or resource has what all its instances run. Environments are named only for the instances the user may read.
+      parameters:
+        - { $ref: "#/components/parameters/ref" }
+      responses:
+        "200":
+          description: Its software with support dates.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entity, state, known, message, running, items, images, canListSoftware]
+                properties:
+                  entity: { type: string }
+                  state: { $ref: "#/components/schemas/State" }
+                  known: { type: boolean, description: Whether all of its software is known. }
+                  message: { type: string, description: Why it isn't. }
+                  running: { type: boolean, description: "Whether this is what runs. False for the newest image of something no deployment is known of." }
+                  items:
+                    type: array
+                    description: What counts first, the most urgent first.
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Software"
+                        - type: object
+                          required: [environments]
+                          properties:
+                            environments: { type: array, items: { type: string } }
+                  images:
+                    type: array
+                    items:
+                      type: object
+                      required: [image, environments, known]
+                      properties:
+                        image: { type: string }
+                        digest: { type: string }
+                        environments: { type: array, items: { type: string } }
+                        known: { type: boolean }
+                        message: { type: string, description: Why its software isn't known. }
+                        parts: { type: integer, description: How many pieces of software it has. }
+                        dated: { type: integer, description: How many of them have support dates. }
+                        method: { type: string, enum: [sbom, metrics] }
+                        tool: { type: string }
+                        observedAt: { type: string, format: date-time }
+                  canListSoftware: { type: boolean, description: Whether the user may ask for all the software. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /software:
+    get:
+      operationId: listEntitySoftware
+      summary: List all the software in one of an entity's images
+      description: Everything its SBOM names, by name. It needs software-source.software.read on the entity.
+      parameters:
+        - { $ref: "#/components/parameters/ref" }
+        - { name: digest, in: query, required: true, description: "The image's, as the entity's images have it.", schema: { type: string } }
+        - { name: q, in: query, description: "Only software whose name, version or type has this text.", schema: { type: string, maxLength: 200 } }
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/limit" }
+      responses:
+        "200":
+          description: The software.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, all, truncated, observedAt]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name]
+                      properties:
+                        name: { type: string }
+                        version: { type: string }
+                        type: { type: string, description: "The kind of package, such as deb or npm." }
+                        locations: { type: array, items: { type: string } }
+                  total: { type: integer, description: How many have the text asked for. }
+                  all: { type: integer }
+                  truncated: { type: boolean, description: Whether the image has more than are here. }
+                  tool: { type: string }
+                  observedAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  parameters:
+    ref: { name: ref, in: query, required: true, description: "The entity's full ref, such as component:default/payments.", schema: { type: string } }
+    owner: { name: owner, in: query, description: "Only entities this one owns, a full ref.", schema: { type: string } }
+    within: { name: within, in: query, description: "Only entities inside this one at any depth, a full ref.", schema: { type: string } }
+    environment: { name: environment, in: query, description: "Only what runs in this Environment, a full ref.", schema: { type: string } }
+    q: { name: q, in: query, description: Only entities or software whose name has this text., schema: { type: string, maxLength: 200 } }
+    software: { name: software, in: query, description: "Only this software, by its short name, such as php.", schema: { type: string } }
+    release: { name: release, in: query, description: Only this release of it., schema: { type: string } }
+    state: { name: state, in: query, description: List only the software or the entities in this state., schema: { $ref: "#/components/schemas/State" } }
+    page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+  responses:
+    Error:
+      description: "An error: a bad parameter, nobody signed in, no permission, no such entity, or the catalog or the results can't be read now."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, not_found, unavailable] }
+            message: { type: string }
+    State:
+      type: string
+      enum: [ended, endingSoon, unknown, securityOnly, supported, noEndAnnounced]
+    Named:
+      type: object
+      required: [ref]
+      properties:
+        ref: { type: string }
+        title: { type: string }
+    Software:
+      type: object
+      required: [software, title, category, state]
+      properties:
+        software: { type: string, description: Its short name., examples: [php] }
+        title: { type: string, examples: [PHP] }
+        category: { type: string }
+        version: { type: string, examples: [7.4.33] }
+        release: { type: string, description: "Left out for a version without a date.", examples: ["7.4"] }
+        state: { $ref: "#/components/schemas/State" }
+        until: { type: string, format: date, description: "The last day of support that counts: the company's when it has one." }
+        days: { type: integer, description: Days left until then; below 0 once it is over. }
+        vendorUntil: { type: string, format: date }
+        vendorEnded: { type: boolean }
+        extendedUntil: { type: string, format: date, description: Until when the vendor sells support. }
+        company:
+          type: object
+          description: The company's own date.
+          required: [reason]
+          properties:
+            reason: { type: string }
+            link: { type: string }
+        moveTo: { type: string, description: The release to change to. }
+        leftOut: { type: string, description: "Why it doesn't count, when it doesn't.", enum: [helper, library, category, config, rule] }
+    SoftwareRow:
+      allOf:
+        - $ref: "#/components/schemas/Software"
+        - type: object
+          required: [entities, owners, teams]
+          properties:
+            entities: { type: integer }
+            owners: { type: array, description: "The owners with the most of them, at most 5.", items: { $ref: "#/components/schemas/Named" } }
+            teams: { type: integer, description: How many owners there are. }
+    EntityRow:
+      type: object
+      required: [ref, state, known, running, items]
+      properties:
+        ref: { type: string }
+        title: { type: string }
+        owner: { $ref: "#/components/schemas/Named" }
+        state: { $ref: "#/components/schemas/State" }
+        known: { type: boolean }
+        running: { type: boolean }
+        message: { type: string, description: Why not all of its software is known. }
+        items: { type: array, items: { $ref: "#/components/schemas/Software" } }

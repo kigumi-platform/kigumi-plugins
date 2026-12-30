@@ -2968,12 +2968,16 @@ spec:
 // tells and the dates run.sh made. A change to the company's dates says how
 // many services it would change.
 func endOfLife(alice *user) {
+	lastMonths := func() url.Values {
+		now := time.Now().UTC()
+		return url.Values{"from": {now.AddDate(0, -2, 0).Format(time.RFC3339)}, "to": {now.Format(time.RFC3339)}}
+	}
 	const results, check = "/api/_cap/scorecard.v1/entities/component/default/receipts/results", "/api/_cap/catalog.v1/check"
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 		var got struct {
 			Items []struct {
-				Scorecard, State string
-				Checks           []struct {
+				Scorecard, State, Level string
+				Checks                  []struct {
 					ID, Status string
 					Facts      []struct {
 						Name  string
@@ -2985,11 +2989,11 @@ func endOfLife(alice *user) {
 		alice.getJSON(results, &got)
 		ended := false
 		for _, i := range got.Items {
-			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || len(i.Checks) != 4 || i.Checks[0].Status != "fail" {
+			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || i.Level != "f" || len(i.Checks) != 5 || i.Checks[1].Status != "fail" {
 				continue
 			}
 			ended = true
-			if fs := i.Checks[0].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
+			if fs := i.Checks[1].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
 				fail(alice, http.MethodGet, results, fmt.Sprintf("receipts' software: %+v, want 30 days past its end", fs))
 			}
 		}
@@ -2999,6 +3003,39 @@ func endOfLife(alice *user) {
 		if time.Now().After(deadline) {
 			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't out of support: %+v", got))
 			return
+		}
+	}
+	// Others end soon, have years left, or have no software list.
+	for name, level := range map[string]string{"notifications": "c", "invoices": "s", "payments": ""} {
+		p := "/api/_cap/scorecard.v1/entities/component/default/" + name + "/results"
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			var got struct {
+				Items []struct{ Scorecard, State, Level string }
+			}
+			alice.getJSON(p, &got)
+			if slices.ContainsFunc(got.Items, func(i struct{ Scorecard, State, Level string }) bool {
+				return i.Scorecard == "scorecard.scorecard.kigumi:kigumi-system/software-support" && i.State == "rated" && i.Level == level
+			}) {
+				break
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, p, fmt.Sprintf("software support of %s isn't %q: %+v", name, level, got))
+				return
+			}
+		}
+	}
+	// The page, the card, the badge and the calendar tell the same.
+	const page, card = "/api/end-of-life/overview", "/api/end-of-life/entity?ref=component:default/receipts"
+	for path, want := range map[string]string{
+		page:                                  `"software":"nodejs"`,
+		page + "?show=entities&state=ended":   `"ref":"component:default/receipts"`,
+		card:                                  `"canListSoftware":true`,
+		"/api/end-of-life/export?state=ended": "component:default/receipts,",
+		"/api/_cap/badge.v1@end-of-life/badges?entity=component:default/receipts": "Out of support",
+		"/api/calendar/events?" + lastMonths().Encode():                           "Node.js 20: last day of support",
+	} {
+		if b := alice.get(path); !strings.Contains(string(b), want) {
+			fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %s", want, b))
 		}
 	}
 	b := alice.postJSON(check, map[string]any{"files": []map[string]string{{"name": "software-support.yaml", "content": `apiVersion: endoflife.kigumi/v1

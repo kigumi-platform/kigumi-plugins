@@ -39,6 +39,10 @@ The plugin works as itself, `plugin:default/end-of-life`. With [permission-rbac]
 | `registry.image.read` | | The digest of an image's tag |
 | `software-source.image.read` | | What an image contains |
 
+People see what they can read in the catalog. The pages count, list and name nothing else.
+
+The full list of what is inside an image tells more than its support dates do. So it takes a permission of its own: grant people `software-source.software.read` on the entities they work on.
+
 The demo's [`plugins.yaml`](../examples/demo/policies/plugins.yaml) has these as policies.
 
 ## Your company's own dates
@@ -150,6 +154,47 @@ A package of the operating system follows the operating system's date. Debian 12
 
 Some software is listed and doesn't count, such as a small helper program built with an old Go. [`count`](#configuration) has the categories that do.
 
+## What people see
+
+### On an entity's page
+
+The card **Software support** has what ends first, where it runs and which version to move to. **See all software** opens the rest: what doesn't count and why, the images, and everything inside them for those who have [the permission](#what-it-may-read).
+
+A badge beside the entity's kind tells when something is out of support or ends soon. Place both with their names, `end-of-life/summary` and `end-of-life/support`:
+
+```yaml
+# the catalog plugin's config
+entityPage:
+  badges: [end-of-life/support]
+  layouts:
+    - name: services
+      match: { kinds: [component], types: [service] }
+      cards:
+        - catalog/metadata
+        - end-of-life/summary
+```
+
+[Entity pages](../catalog/docs/entity-pages.md) has more on layouts.
+
+### The End of life page
+
+The page has everything a person can read, most urgent first. Filter it by team, by what the entities are part of, or by environment.
+
+| Tab | What it lists |
+|---|---|
+| **By software** | Each version, with how many entities and which teams run it |
+| **By entity** | Each component and resource with its software. With an environment chosen, its instances there |
+| **Not known** | What has no result, and why |
+| **Allowed longer** | What your company supports for longer than its vendor does |
+
+**Over time** has how many entities were out of support, or close to it, on each of the last 90 days. It starts on the day you add the plugin. An entity's team and system are those of today.
+
+**Download CSV** has every row of the tab you are on, with the same filters.
+
+### In the calendar
+
+With the [calendar](../calendar/README.md) plugin, the layer **End of support** has the last day of each version you run. People turn it on themselves.
+
 ## In a scorecard
 
 [Scorecards](../scorecards/README.md) can use these facts of components, instances and resources:
@@ -172,7 +217,7 @@ expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 90
 
 When a part isn't known, the numbers are unknown too, and so is the check. There is one exception: software that has ended is always told.
 
-[`examples/scorecard.yaml`](examples/scorecard.yaml) ranks services S, A, B and C by the days they have left. Change the days and names to your company's.
+[`examples/scorecard.yaml`](examples/scorecard.yaml) ranks services S, A, B or C by the days they have left, and F when something has ended. Change the days and names to your company's.
 
 ## Where the public dates come from
 
@@ -210,9 +255,10 @@ The plugin keeps in its [database](../../kigumi/docs/configuration/database.md):
 
 - the last public dates,
 - which images each entity runs,
-- the software with dates in each image, until nobody has run the image for 30 days.
+- the software with dates in each image, until nobody has run the image for 30 days,
+- the days on which an entity's result changed, for 400 days.
 
-If you lose it, all of it is read again. Look after it with `end-of-life db`.
+If you lose it, all of it is read again, except the days behind **Over time**. Look after it with `end-of-life db`.
 
 Of several replicas, one downloads the dates and asks the other plugins. All of them answer.
 

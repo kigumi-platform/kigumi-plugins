@@ -93,8 +93,8 @@ spec:
       expression: facts.docs.brokenLinks == 0
       message: Fix the broken links its docs page shows.
 ---
-# How long a service's software is still supported, as a rank. C is the
-# least: something on it ends within three months.
+# How long a service's software is still supported, as a rank. F: something
+# on it has ended. C: something ends within three months.
 apiVersion: scorecard.kigumi/v1
 kind: RatingScale
 metadata:
@@ -104,8 +104,9 @@ metadata:
   description: How long the software of a service is still supported.
 spec:
   owner: admins
-  unrated: Out of support
+  unrated: Not known
   levels:
+    - {id: f, title: F, color: red}
     - {id: c, title: C, color: orange}
     - {id: b, title: B, color: yellow}
     - {id: a, title: A, color: blue}
@@ -125,6 +126,11 @@ spec:
   match: {kinds: [component], types: [service]}
   scale: {ref: kigumi-system/support-ranks}
   checks:
+    - id: known
+      title: Has a software list
+      level: f
+      expression: facts.endOfLife.softwareKnown || facts.endOfLife.daysLeft < 0
+      message: Have its build make a software list, and link its image in the catalog.
     - id: supported
       title: All its software is supported
       level: c

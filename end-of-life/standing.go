@@ -33,6 +33,7 @@ type standing struct {
 	// known says that the software of everything it runs is.
 	known   bool
 	message string // why not
+	waiting bool   // nobody has looked at it yet
 	state   string // the worst
 	facts   endFacts
 	sum     string // of the facts
@@ -43,6 +44,7 @@ type standingImage struct {
 	entity string // which of its instances runs it
 	lines  []line
 	known  bool
+	kept   *keptImage // nil before anyone looked
 }
 
 // endFacts are the numbers for scorecards. A nil one is "none".
@@ -135,13 +137,15 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 	oldest := now.AddDate(0, 0, -*key.cfg.MaxAgeDays)
 	seen := map[string]bool{}
 	for ref, k := range have.entities {
-		st := &standing{ref: ref, parent: k.parent, environment: k.environment, how: k.how, message: k.message}
+		st := &standing{ref: ref, parent: k.parent, environment: k.environment, how: k.how, message: k.message,
+			waiting: k.looked.IsZero() && k.tries == 0}
 		if k.looked.Before(oldest) { // also never
 			st.how, st.lost = "", k.tries > 0
 		} else {
 			for _, u := range k.uses {
-				si := standingImage{use: u, entity: ref}
-				if i := have.images[u.pinned()]; i != nil && i.known {
+				i := have.images[u.pinned()]
+				si := standingImage{use: u, entity: ref, kept: i}
+				if i != nil && i.known {
 					at := judgedKey{i, u.Image}
 					lines, ok := before[at]
 					if !ok {

@@ -19,7 +19,7 @@ import (
 
 const testToken = "test-token"
 
-var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability).Config("README.md")
+var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability).Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -55,6 +55,7 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	one, isOne := strings.CutPrefix(path, "cap/catalog.v1/entities/")
+	isOne = isOne && one != "query"
 	if path != "cap/catalog.v1/entities" && !isOne {
 		answer := f.others[path]
 		if answer == nil {

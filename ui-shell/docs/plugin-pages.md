@@ -182,6 +182,50 @@ The key names the list and its filters. With it, a reload or Back shows the same
 - **A list you have whole** is paged the same way, with its length as `total`.
 - **Some lists need none:** the latest few with a link to all, a picker's suggestions, a run's logs or a live stream.
 
+## Charts
+
+### `bar.js`
+
+Draws a [`.k-bar`](styles.md#bars-and-hints), with a hint on each part:
+
+```js
+import { shareBar, standOut } from "/_kigumi/ui/bar.js";
+box.append(shareBar([
+  { at: "gold", word: "Gold", count: 3, cls: "k-color-gold", pick: () => show("gold") },
+  { at: "bronze", word: "Bronze", count: 1, cls: "k-color-bronze", pick: () => show("bronze") },
+], { large: true }));
+standOut(page);
+```
+
+- **`pick`** runs when someone clicks the part, which then has the class `.k-pick` and a pointer cursor. A bar can't be used with a keyboard, so put the same choices beside it as links in a `.k-counts`.
+- **`standOut(root)`** fades the others while people point at one. Give the links in the `.k-counts` the same `data-at` as the parts. Call it once for the page. It sets `.k-out` on each group and `.k-on` on what is pointed at.
+
+### `chart.js`
+
+A line for each number that changes from day to day:
+
+```js
+import { lineChart } from "/_kigumi/ui/chart.js";
+
+box.replaceChildren(lineChart({
+  label: "Deployments",
+  points: [
+    { day: "2027-03-01", good: 12, failed: 1 },
+    { day: "2027-03-02", good: 9, failed: 0 },
+  ],
+  series: [
+    { key: "good", name: "Succeeded", cls: "k-tone-ok" },
+    { key: "failed", name: "Failed", cls: "k-tone-danger" },
+  ],
+}));
+```
+
+Give it a point for every day, the oldest first. `cls` is a [tone or a named colour](styles.md#text-and-badges). People can point at a day to read it, use the arrow keys, or open the same numbers as a table.
+
+Use up to four lines. It draws `.k-chart` with its parts: `.k-chart-legend`, `.k-chart-plot`, `.k-chart-tip` and `.k-chart-table`, and in the picture `.k-chart-line`, `.k-chart-dot`, `.k-chart-cross` and `.k-chart-grid`.
+
+To show what makes up a whole, use a [bar](styles.md#bars-and-hints).
+
 ## Times
 
 Show every time in the person's own zone, with `time.js`:
@@ -281,7 +325,7 @@ Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon
 | ![file](icons/file.svg) | `file` | ![layers](icons/layers.svg) | `layers` | ![bell](icons/bell.svg) | `bell` |
 | ![calendar](icons/calendar.svg) | `calendar` | ![link](icons/link.svg) | `link` | ![check](icons/check.svg) | `check` |
 | ![webhook](icons/webhook.svg) | `webhook` | ![wand](icons/wand.svg) | `wand` | ![clipboard-check](icons/clipboard-check.svg) | `clipboard-check` |
-| ![rss](icons/rss.svg) | `rss` | | | | |
+| ![rss](icons/rss.svg) | `rss` | ![clock](icons/clock.svg) | `clock` | | |
 
 Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`:
 
@@ -300,7 +344,6 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | ![terminal](icons/terminal.svg) | `terminal` | A command line or command-line tool |
 | ![monitor](icons/monitor.svg) | `monitor` | A computer or device |
 | ![globe](icons/globe.svg) | `globe` | An address on the network, or the web |
-| ![clock](icons/clock.svg) | `clock` | When, or time left |
 
 The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LICENSE-icons`.
 <!-- /icons -->
