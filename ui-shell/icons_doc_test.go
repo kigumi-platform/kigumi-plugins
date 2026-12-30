@@ -34,7 +34,6 @@ var pageIconUses = map[string]string{
 	"terminal": "A command line or command-line tool",
 	"monitor":  "A computer or device",
 	"globe":    "An address on the network, or the web",
-	"clock":    "When, or time left",
 }
 
 var (

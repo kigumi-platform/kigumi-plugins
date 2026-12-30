@@ -13,11 +13,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi/spec"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
-// Entity extensions: tabs and Overview cards that catalog-entity-ui.v1
+// Entity extensions: tabs, Overview cards and menu items that catalog-entity-ui.v1
 // providers add to entity pages. The providers the user may access are
 // listed through core on each page; each provider's extension list is cached
 // and asked again with If-None-Match once it is extensionTTL old.
@@ -39,7 +41,12 @@ var (
 // included: the catalog lists not in Kigumi-Match.
 type extensionMatch = entitymatch.Match
 
-// extension is one tab or card, with the plugin and mount it comes from and
+// placedInMenu is the placement of an item of the entity's menu.
+const placedInMenu = "menu"
+
+var dialogSizes = []string{"small", "medium", "large", "full"}
+
+// extension is one tab, card or menu item, with the plugin and mount it comes from and
 // the isolation mode it runs in on this page: "native", "kit" or "frame".
 type extension struct {
 	Plugin, Mount, Isolation string
@@ -60,6 +67,13 @@ type extension struct {
 	// Badge is, for a tab, the id of one of the plugin's entity badges
 	// (badge.v1) to show beside its title unless a layout says otherwise.
 	Badge string `json:"badge"`
+	// Icon is, for a menu item, one of the shell's icons, or "".
+	Icon string `json:"icon"`
+	// Dialog is, for a menu item, the dialog it opens.
+	Dialog struct {
+		Size string `json:"size"`
+		Form bool   `json:"form"`
+	} `json:"dialog"`
 	// Unavailable is an extension of a plugin that is down, from the last
 	// list it gave: its place says so rather than vanishing, so a tab a
 	// user knows, or a link to it, does not quietly go.
@@ -108,7 +122,7 @@ func (c *extensionCache) entry(plugin string) *extensionEntry {
 }
 
 // extensionsFor returns the extensions that apply to e for the user whose
-// X-Kigumi-Identity is identity, tabs and cards in provider order. Failures
+// X-Kigumi-Identity is identity, in provider order. Failures
 // only leave extensions out; the entity page always renders.
 func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) []*extension {
 	if s.core == "" {
@@ -255,6 +269,9 @@ func (s *server) fetchExtensions(ctx context.Context, p core.Provider, etag stri
 			slog.WarnContext(ctx, "entity extension ignored", "plugin", p.Name, "index", i, "problem", "duplicate id "+x.ID)
 			continue
 		}
+		if !slices.Contains(spec.Icons, x.Icon) {
+			x.Icon = "" // a newer plugin's, say
+		}
 		items = append(items, x)
 	}
 	return items, ans.Header.Get("ETag"), nil
@@ -268,8 +285,10 @@ func (x *extension) problem() string {
 		return "malformed id"
 	case n < 1 || n > 40:
 		return "title must be 1 to 40 characters"
-	case x.Placement != "tab" && x.Placement != "card":
-		return "placement must be tab or card"
+	case x.Placement != "tab" && x.Placement != "card" && x.Placement != placedInMenu:
+		return "placement must be tab, card or menu"
+	case x.Dialog.Size != "" && !slices.Contains(dialogSizes, x.Dialog.Size):
+		return "dialog.size must be small, medium, large or full"
 	case x.Width != "" && !slices.Contains(cardWidths, x.Width):
 		return "width must be small, medium, large, full or fill"
 	case !elementRE.MatchString(x.Tag) || !strings.HasPrefix(x.Tag, x.Plugin+"-"):

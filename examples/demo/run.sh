@@ -179,7 +179,8 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore && go build -o ../data/bin/forge ./forge)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore && go build -o ../data/bin/forge ./forge && go build -o ../data/bin/eoldates ./eoldates)
+data/bin/eoldates -out data/dates.json # until when software is supported, for end-of-life
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.

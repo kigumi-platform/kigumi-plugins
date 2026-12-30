@@ -1,6 +1,6 @@
 # Entity page extensions
 
-Add a tab or a card to the catalog's entity pages from your own plugin. People see it as soon as the plugin is installed.
+Add a tab, a card or a menu item to the catalog's entity pages from your own plugin. People see it as soon as the plugin is installed.
 
 ## Add one
 
@@ -20,6 +20,7 @@ GET /_kigumi/cap/catalog-entity-ui.v1/extensions
 
 - **`placement: tab`** adds a tab after the catalog's own. It opens a page with the entity's header.
 - **`placement: card`** adds a titled box to the Overview. `width` is how wide it asks to be. A [layout](entity-pages.md#entity-page-layout) can change it.
+- **`placement: menu`** adds an item to the entity's **⋮** menu that opens your element in a dialog. Use it for something people do now and then. `icon` is one of the [shell's icons](../../ui-shell/docs/plugin-pages.md#icons). `dialog` has its `size`, and `form: true` when people enter something in it.
 - **`match`** is an [entity selector](../../../kigumi/docs/catalog-entities/selectors.md) for the entities it is on. `me` and `my-groups` are the person looking. A kind that isn't built in needs its group.
 - **`element`** is a custom element that `module` defines. Its name starts with `<plugin>-`.
 
@@ -37,7 +38,7 @@ The catalog sets a `kigumi` property on the element before adding it to the page
 | `plugin`, `basePath`, `apiBase`, `catalogPath` | Names and paths. |
 | `fetch` | Your plugin's own API, as the person. |
 | `navigate`, `entityPath` | Going to other pages. |
-| `dialog.open` | A dialog over the whole page, with another of your elements. It closes with a result. |
+| `dialog.open` | A dialog over the whole page, with another of your elements. It closes with a result. Set `form: true` when people enter something in it, so a click beside it doesn't close it. |
 | `confirm` | A yes or no question, optionally with one checkbox. |
 | `notify` | A short notice. |
 | `keymap.set` | A keyboard shortcut, such as `mod+k`. In a sandbox it also works while the focus is in your frame. |
@@ -97,7 +98,7 @@ Use it when you bring a document of your own, such as an API explorer.
 
 ## Say when there is nothing to show
 
-Set `presence: true` on an extension that is sometimes empty, and answer:
+Set `presence: true` on an extension that is sometimes empty, or a menu item that not everyone can use, and answer:
 
 ```http
 GET /_kigumi/cap/catalog-entity-ui.v1/presence?entity=component:default/payments

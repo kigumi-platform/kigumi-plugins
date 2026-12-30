@@ -15,8 +15,8 @@ import (
 // as registries have it: /v2/ answers 401 with a Bearer challenge, /token
 // gives a token for the read credential (--registry-read-file) by Basic
 // auth. Images are made up, as manifests and configs without layers'
-// contents: an image, an index of two platforms, Helm charts and a cosign
-// signature.
+// contents: an image, an index of two platforms, Helm charts, a cosign
+// signature and SBOMs.
 
 type ociBlob struct {
 	mediaType string
@@ -70,16 +70,44 @@ func (f *forge) image(os, arch string, when time.Time, size int64) (string, int)
 		}})
 }
 
+// contains tags an SBOM for the image digest, as cosign attach does: Debian,
+// Node.js and a package of acme's own. f.mu is held.
+func (f *forge) contains(repository, digest, debian, node, ledger string) {
+	part := func(kind, name, version, purl string) map[string]any {
+		c := map[string]any{"type": kind, "name": name, "version": version, "bom-ref": name}
+		if purl != "" {
+			c["purl"] = purl
+		}
+		return c
+	}
+	doc, size := f.put("application/vnd.cyclonedx+json", map[string]any{
+		"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+		"metadata": map[string]any{"tools": map[string]any{"components": []any{map[string]any{"type": "application", "name": "forge"}}}},
+		"components": []any{
+			part("operating-system", "debian", debian, ""),
+			part("application", "node", node, "pkg:generic/node@"+node),
+			part("library", "libssl3", "3.0.15-1", "pkg:deb/debian/libssl3@3.0.15-1?distro=debian-"+debian),
+			part("library", "ledger-client", ledger, "pkg:npm/%40acme/ledger-client@"+ledger),
+		}})
+	cfg, cfgSize := f.put("application/vnd.oci.image.config.v1+json", map[string]any{"of": digest})
+	m, _ := f.put("application/vnd.oci.image.manifest.v1+json", map[string]any{
+		"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+		"config": map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cfg, "size": cfgSize},
+		"layers": []any{map[string]any{"mediaType": "application/vnd.cyclonedx+json", "digest": doc, "size": size}}})
+	f.tag(repository, strings.Replace(digest, ":", "-", 1)+".sbom", m)
+}
+
 // pushTag makes an image for a push and tags it; answers its digest.
 func (f *forge) pushTag(repository, tag string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d, _ := f.image("linux", "amd64", time.Now(), 18_400_000)
 	f.tag(repository, tag, d)
+	f.contains(repository, d, "13", "24.4.0", "3.1.0")
 	return d
 }
 
-// seedImages makes acme/receipts' tags and acme/charts/receipts' charts.
+// seedImages makes the images of acme's services and receipts' charts.
 // f.mu is held.
 func (f *forge) seedImages() {
 	now := time.Now()
@@ -87,6 +115,23 @@ func (f *forge) seedImages() {
 	for i, t := range []string{"1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.5.0-rc.1"} {
 		d, _ := f.image("linux", "amd64", now.Add(-time.Duration(30-i*6)*day), int64(17_000_000+i*300_000))
 		f.tag("acme/receipts", t, d)
+		// Production runs 1.4.2, on a Node.js that has ended (eoldates);
+		// 1.5.0-rc.1, in development, has moved.
+		if t == "1.5.0-rc.1" {
+			f.contains("acme/receipts", d, "13", "24.4.0", "3.0.0")
+		} else {
+			f.contains("acme/receipts", d, "12", "20.19.2", "2.8.1")
+		}
+	}
+	// notifications runs a Node.js that ends within three months, and invoices one
+	// with more than a year left (eoldates).
+	for _, s := range []struct {
+		repository, tag, node string
+		days                  int
+	}{{"acme/notifications", "0.7.0", "22.14.0", 9}, {"acme/invoices", "1.9.4", "24.4.0", 40}} {
+		d, _ := f.image("linux", "amd64", now.Add(-time.Duration(s.days)*day), 21_000_000)
+		f.tag(s.repository, s.tag, d)
+		f.contains(s.repository, d, "13", s.node, "3.0.0")
 	}
 	// CI's builds of main, tagged by commit, as many pipelines push them:
 	// more than a page of tags.
@@ -103,6 +148,7 @@ func (f *forge) seedImages() {
 			map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": amd, "size": amdSize, "platform": map[string]string{"os": "linux", "architecture": "amd64"}},
 			map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": arm, "size": armSize, "platform": map[string]string{"os": "linux", "architecture": "arm64"}},
 		}})
+	f.contains("acme/receipts", idx, "13", "24.4.0", "3.0.0")
 	f.tag("acme/receipts", "1.5.0", idx)
 	f.tag("acme/receipts", "latest", idx)
 	sig, _ := f.put("application/vnd.oci.image.manifest.v1+json", map[string]any{

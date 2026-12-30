@@ -72,7 +72,8 @@ function toFix(card, r) {
 function nextTitle(card, r) {
   const l = card.levels.find((x) => x.id === r.next?.level);
   if (!l) return r.state === "rated" ? "At the highest level. Still to fix" : "To fix";
-  return r.next.score != null ? `To reach ${l.title} (score ${r.next.score}), fix` : `To reach ${l.title}, fix`;
+  if (!r.level) return "To be rated"; // the first level can be an F, nothing to reach for
+  return r.next.score != null ? `To reach ${l.title} (score ${r.next.score})` : `To reach ${l.title}`;
 }
 
 function value(v) {
@@ -149,7 +150,7 @@ class Base extends HTMLElement {
   }
 }
 
-// toDo is what to fix next, in a line: "To reach Silver, fix: Has docs".
+// toDo is what to fix next, in a line: "To reach Silver: Has docs".
 function toDo(card, r) {
   const fix = toFix(card, r);
   if (!fix.length) return "";

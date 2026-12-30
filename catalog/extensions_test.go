@@ -193,6 +193,7 @@ func TestExtensionProblems(t *testing.T) {
 		"empty title":     func(x *extension) { x.Title = "" },
 		"long title":      func(x *extension) { x.Title = strings.Repeat("x", 41) },
 		"placement":       func(x *extension) { x.Placement = "side" },
+		"dialog size":     func(x *extension) { x.Dialog.Size = "huge" },
 		"foreign element": func(x *extension) { x.Tag = "docs-x" },
 		"bad element":     func(x *extension) { x.Tag = "argo-x><script" },
 		"no hyphen":       func(x *extension) { x.Tag = "argo" },
@@ -341,7 +342,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 		if rec.Code != 200 || !strings.HasPrefix(h.Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), `src="sandbox.js"`) {
 			t.Fatalf("%d %s", rec.Code, h.Get("Content-Type"))
 		}
-		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "script-src 'self';") {
+		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "script-src 'self';") || !strings.Contains(csp, "form-action 'none'") {
 			t.Errorf("csp %q", csp)
 		}
 	})
@@ -460,6 +461,34 @@ func TestExtensionPresence(t *testing.T) {
 		configure(t, `{"layouts": [{"name": "base", "match": {"kinds": ["api"]}, "empty": "show"}, {"name": "a", "extends": "base"}]}`)
 		shown(t, page, "user-token", true, true, true)
 		configure(t, `{}`)
+	})
+	t.Run("a menu item is there unless it has nothing or is hidden", func(t *testing.T) {
+		list := func(presence string) {
+			c.set(func(c *extCore) {
+				c.answers["runs"] = strings.Replace(runsExtensions, `"items": [`, `"items": [{"id": "send", "title": "Send runs", "placement": "menu", "icon": "upload", "module": "/a.js", "element": "runs-send", "match": {}, "presence": true, "dialog": {"size": "small", "form": true}}, `, 1)
+				c.presence["runs"] = `{"items": {"runs": {"present": false}, "send": {"present": ` + presence + `}}}`
+			})
+			s.presence, s.extensions = presenceCache{}, extensionCache{}
+		}
+		item := func(want bool) {
+			t.Helper()
+			for _, path := range []string{page, page + "/-/runs/always"} {
+				b := get(s, path, "X-Kigumi-Identity", "user-token").Body.String()
+				if got := strings.Contains(b, `data-element="runs-send"`) && strings.Contains(b, `data-size="small" data-form><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-upload"/></svg>Send runs</button>`) && strings.Contains(b, "/assets/extensions.js"); got != want {
+					t.Errorf("%s: item %v, want %v", path, got, want)
+				}
+			}
+		}
+		list("true")
+		item(true)
+		configure(t, `{"layouts": [{"name": "a", "hide": ["runs/send"]}]}`)
+		item(false)
+		configure(t, `{"empty": "show"}`)
+		list("false")
+		item(false)
+		configure(t, `{}`)
+		c.set(func(c *extCore) { c.answers["runs"] = runsExtensions })
+		s.presence, s.extensions = presenceCache{}, extensionCache{}
 	})
 	t.Run("present", func(t *testing.T) {
 		c.set(func(c *extCore) { c.presence["runs"] = `{"items": {"runs": {"present": true}}}` })

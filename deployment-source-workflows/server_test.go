@@ -66,7 +66,7 @@ var entities = map[string]string{
 
 var workflows = []string{
 	`{"apiVersion": "kigumi/v1", "kind": "Workflow", "metadata": {"name": "deploy", "namespace": "default"},
-		"spec": {"engine": "dagu", "targets": [{"kinds": ["component"]}], "deployment": {"version": "VERSION", "revision": "GIT_SHA", "environment": "ENVIRONMENT"}}}`,
+		"spec": {"engine": "dagu", "targets": [{"kinds": ["component"]}], "deployment": {"version": "VERSION", "revision": "GIT_SHA", "image": "IMAGE", "environment": "ENVIRONMENT"}}}`,
 	// Its runs carry the receipts labels but it may not be started for a
 	// component: none of them is a deployment of one.
 	`{"apiVersion": "kigumi/v1", "kind": "Workflow", "metadata": {"name": "spoof", "namespace": "default"},
@@ -93,7 +93,7 @@ func newWorld(t *testing.T) *world {
 	skipped["statusLabel"] = "skipped"
 	other := runAt("r1", "deploy", "succeeded", 1, map[string]string{"VERSION": "0.0.1", "ENVIRONMENT": prod})
 	other["entity"] = "component:default/other" // kigumi says whose: not receipts, whatever its labels
-	sched := runAt("r2", "deploy", "succeeded", 2, map[string]string{"VERSION": "1.4.0", "GIT_SHA": "abc123"})
+	sched := runAt("r2", "deploy", "succeeded", 2, map[string]string{"VERSION": "1.4.0", "GIT_SHA": "abc123", "IMAGE": "acme/receipts:1.4.0"})
 	delete(sched, "startedBy")
 	sched["trigger"] = "schedule"
 	wd := &world{s: newServer(testToken), allowed: map[string]bool{"alice": true, "carol": true}, hidden: map[string]bool{"instance:default/receipts-dev": true},
@@ -276,10 +276,10 @@ func TestDeployments(t *testing.T) {
 	// only; through an instance's component, for those that deploy to an
 	// environment.
 	want := map[string]string{
-		"component:default/receipts|workflow:default/deploy workflow:default/spoof":     "VERSION GIT_SHA ENVIRONMENT",
-		"component:default/receipts|workflow:default/deploy":                            "VERSION GIT_SHA ENVIRONMENT",
-		"instance:default/receipts-prod|workflow:default/deploy workflow:default/spoof": "VERSION GIT_SHA ENVIRONMENT",
-		"component:default/other|workflow:default/deploy workflow:default/spoof":        "VERSION GIT_SHA ENVIRONMENT",
+		"component:default/receipts|workflow:default/deploy workflow:default/spoof":     "VERSION GIT_SHA IMAGE ENVIRONMENT",
+		"component:default/receipts|workflow:default/deploy":                            "VERSION GIT_SHA IMAGE ENVIRONMENT",
+		"instance:default/receipts-prod|workflow:default/deploy workflow:default/spoof": "VERSION GIT_SHA IMAGE ENVIRONMENT",
+		"component:default/other|workflow:default/deploy workflow:default/spoof":        "VERSION GIT_SHA IMAGE ENVIRONMENT",
 	}
 	for _, q := range wd.engineAsks {
 		key := q.Get("entity") + "|" + strings.Join(q["workflow"], " ")

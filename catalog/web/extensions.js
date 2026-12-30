@@ -7,10 +7,15 @@
 // - kit (ext/kit.js): sandboxed, drawn by the page with its UI kit;
 // - frame (ext/frame.js): sandboxed, in a frame of its own.
 //
+// Items they add to the entity's menu open their element in a dialog, in the
+// same mode; kit is as frame there.
+//
 // Each is mounted on its own, so one that fails leaves a note in its place
 // only.
 
 import { timeZone } from "/_kigumi/ui/time.js";
+
+import { notifier } from "./ext/notify.js";
 
 const modes = {
   native: () => import("./ext/native.js"),
@@ -36,10 +41,27 @@ const data = {
   timeZone,
 };
 
+const dataFor = (d) => ({ ...data, plugin: d.plugin, basePath: d.base, apiBase: d.api });
+
 for (const slot of document.querySelectorAll("[data-k-ext]")) {
   const d = slot.dataset;
-  const ctxData = { ...data, plugin: d.plugin, basePath: d.base, apiBase: d.api };
+  const ctxData = dataFor(d);
   (modes[d.isolation] ?? modes.frame)()
     .then((m) => m.mount(slot, d, ctxData))
     .catch((err) => failed(slot, err));
+}
+
+for (const item of document.querySelectorAll("[data-k-menu]")) {
+  const d = item.dataset;
+  item.addEventListener("click", async () => {
+    item.closest("details")?.removeAttribute("open");
+    const options = { element: d.element, title: d.title, size: d.size, form: "form" in d };
+    try {
+      const open = d.isolation === "native" ? (await import("./ext/native.js")).openDirect : (await import("./ext/bridge.js")).openFramedDialog;
+      await open(d, dataFor(d), options);
+    } catch (err) {
+      console.error(`entity extension ${d.plugin}/${d.element}:`, err);
+      notifier()(`Couldn't open ${d.title}. Try again in a moment.`, { tone: "danger" });
+    }
+  });
 }

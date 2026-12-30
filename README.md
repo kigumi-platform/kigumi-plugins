@@ -71,6 +71,8 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 | Back up what plugins keep | [Backup](guides/backup.md) |
 | Connect repositories, and tell CI what a change touches | [Repositories](guides/repositories.md) |
 | Set a standard for services, and see which ones meet it | [Scorecards](guides/scorecards.md) |
+| Find software that is out of support, and move off it in time | [End of life](guides/end-of-life.md) |
+| Know what software is in your images and services | [Turn on SBOMs](guides/sboms.md) |
 | Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
 | Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
 | Let a form field suggest values | [Pickers](guides/pickers.md) |
@@ -106,6 +108,9 @@ Backstage `catalog-info.yaml` files work as they are.
 | [catalog-defaults](catalog-defaults/README.md) | Fills in fields that entities leave out, such as an `env` label |
 | [catalog-validation](catalog-validation/README.md) | Your own rules for catalog entities, shown as problems and checked in CI |
 | [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
+| [end-of-life](end-of-life/README.md) | Tells which services run software that is out of support, or soon will be |
+| [software-source-prometheus](software-source-prometheus/README.md) | Finds the versions of databases and clusters in the metrics of [Prometheus](https://prometheus.io) |
+| [software-source-upload](software-source-upload/README.md) | Takes SBOMs from CI for software that has none in a registry |
 
 ### Workflows and deployments
 
@@ -122,7 +127,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | Plugin | What it does |
 |---|---|
 | [scm](scm/README.md) | Connects git hosts: starts workflows on pushes and pull requests, and shows pull requests and branches |
-| [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, and shows images and tags |
+| [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, shows images and tags, and tells what software images contain |
 | [event-intake](event-intake/README.md) | Takes in events from CI, deploy, test and incident tools |
 
 ### Secrets

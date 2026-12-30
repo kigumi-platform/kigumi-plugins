@@ -236,7 +236,7 @@ func TestExamples(t *testing.T) {
 		if n < min {
 			t.Errorf("%s: %d entities, want %d", name, n, min)
 		}
-		known := map[string]bool{"deployments.lastSucceededAt": true, "vulnerabilities.critical": true}
+		known := map[string]bool{"deployments.lastSucceededAt": true, "vulnerabilities.critical": true, "endOfLife.daysLeft": true, "endOfLife.softwareKnown": true}
 		reg := &registry{facts: exampleFacts}
 		st := newSet(es, reg, &config{GlobalNamespaces: []string{"kigumi-system"}}, testNow)
 		for ref, fs := range st.findings {
@@ -257,6 +257,11 @@ func TestExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("examples/scorecards.yaml", string(b), 4)
+	const support = "../end-of-life/examples/scorecard.yaml"
+	if b, err = os.ReadFile(support); err != nil {
+		t.Fatal(err)
+	}
+	check(support, string(b), 2)
 	var docs [][]byte
 	for _, m := range regexp.MustCompile("(?s)```yaml\n(apiVersion: scorecard.*?)```").FindAllStringSubmatch(readme(t), -1) {
 		docs = append(docs, []byte(m[1]))

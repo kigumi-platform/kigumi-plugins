@@ -66,6 +66,9 @@ func main() {
 	within(alice, bob)
 	validationRules(alice)
 	scorecards(alice, bob)
+	endOfLife(alice)
+	sentSBOM(alice)
+	supportNotices(alice)
 	entityDefaults(alice)
 	defaultsCheck(alice)
 	repositories(alice, bob)
@@ -77,6 +80,7 @@ func main() {
 	entityStatus(alice)
 	deployments(alice, bob)
 	badges(alice, guest)
+	entityReads() // before anything is broken on purpose
 	// These mostly wait: for kigumi to notice a process broken, each its
 	// own (diagram-d2 crashed and hung, Dagu hung), for the CLI's device
 	// login to come round, and for triggers' runs. Run together, they wait
@@ -2869,7 +2873,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 2 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
+			if got.Complete && len(got.Items) == 3 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2888,7 +2892,7 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 2 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
+		if len(got.Items) == 3 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
 			for _, c := range got.Items[1].Checks {
@@ -2958,6 +2962,182 @@ spec:
 	}
 	if b := alice.get("/api/_cap/catalog.v1/problems"); bytes.Contains(b, []byte(`"plugin":"scorecards"`)) || bytes.Contains(b, []byte("validator scorecards")) {
 		fail(alice, http.MethodGet, "/api/_cap/catalog.v1/problems", "a problem with the demo's scorecard")
+	}
+}
+
+// endOfLife checks that the software in receipts' images reaches its
+// scorecard: production runs a Node.js that has ended, which the image's SBOM
+// tells and the dates run.sh made. A change to the company's dates says how
+// many services it would change.
+func endOfLife(alice *user) {
+	lastMonths := func() url.Values {
+		now := time.Now().UTC()
+		return url.Values{"from": {now.AddDate(0, -2, 0).Format(time.RFC3339)}, "to": {now.Format(time.RFC3339)}}
+	}
+	const results, check = "/api/_cap/scorecard.v1/entities/component/default/receipts/results", "/api/_cap/catalog.v1/check"
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var got struct {
+			Items []struct {
+				Scorecard, State, Level string
+				Checks                  []struct {
+					ID, Status string
+					Facts      []struct {
+						Name  string
+						Value any
+					}
+				}
+			}
+		}
+		alice.getJSON(results, &got)
+		ended := false
+		for _, i := range got.Items {
+			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || i.Level != "f" || len(i.Checks) != 5 || i.Checks[1].Status != "fail" {
+				continue
+			}
+			ended = true
+			if fs := i.Checks[1].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
+				fail(alice, http.MethodGet, results, fmt.Sprintf("receipts' software: %+v, want 30 days past its end", fs))
+			}
+		}
+		if ended {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't out of support: %+v", got))
+			return
+		}
+	}
+	// An SBOM someone uploaded while they tried the demo would count.
+	alice.do(http.MethodDelete, "/api/software-source-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
+	// Others end soon, have years left, or have no software list.
+	for name, level := range map[string]string{"notifications": "c", "invoices": "s", "payments": ""} {
+		p := "/api/_cap/scorecard.v1/entities/component/default/" + name + "/results"
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			var got struct {
+				Items []struct{ Scorecard, State, Level string }
+			}
+			alice.getJSON(p, &got)
+			if slices.ContainsFunc(got.Items, func(i struct{ Scorecard, State, Level string }) bool {
+				return i.Scorecard == "scorecard.scorecard.kigumi:kigumi-system/software-support" && i.State == "rated" && i.Level == level
+			}) {
+				break
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, p, fmt.Sprintf("software support of %s isn't %q: %+v", name, level, got))
+				return
+			}
+		}
+	}
+	// A database has no image: its metrics tell its version.
+	const db = "/api/end-of-life/entity?ref=resource:default/receipts-db"
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		b := string(alice.get(db))
+		if strings.Contains(b, `"version":"14.9"`) && strings.Contains(b, `"state":"endingSoon"`) && strings.Contains(b, `"method":"metrics"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, db, "no PostgreSQL 14.9 that ends soon: "+b)
+			return
+		}
+	}
+	// The page, the card, the badge and the calendar tell the same.
+	const page, card = "/api/end-of-life/overview", "/api/end-of-life/entity?ref=component:default/receipts"
+	for path, want := range map[string]string{
+		page:                                  `"software":"nodejs"`,
+		page + "?show=entities&state=ended":   `"ref":"component:default/receipts"`,
+		card:                                  `"canListSoftware":true`,
+		"/api/end-of-life/export?state=ended": "component:default/receipts,",
+		"/api/_cap/badge.v1@end-of-life/badges?entity=component:default/receipts": "Out of support",
+		"/api/calendar/events?" + lastMonths().Encode():                           "Node.js 20: last day of support",
+	} {
+		if b := alice.get(path); !strings.Contains(string(b), want) {
+			fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %s", want, b))
+		}
+	}
+	b := alice.postJSON(check, map[string]any{"files": []map[string]string{{"name": "software-support.yaml", "content": `apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata: {name: nodejs, namespace: kigumi-system}
+spec:
+  owner: admins
+  software: nodejs
+  versions: [{version: "20", supportedUntil: "2040-01-31", reason: We buy support for it.}]
+`}}})
+	if !strings.Contains(string(b), "merged, this would change how 1 component or resource stands: 1 from out of support to supported") {
+		fail(alice, http.MethodPost, check, fmt.Sprintf("a date for Node.js 20 changes nothing: %s", b))
+	}
+}
+
+// sentSBOM plays payments' CI, which sends the SBOM of a service with no
+// image: with its own short-lived token, and only for what its team owns.
+// Afterwards payments is as before.
+func sentSBOM(alice *user) {
+	const sboms, card = "/api/software-source-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
+	b, err := os.ReadFile("../data/ci-request-token")
+	if err != nil {
+		failed("sent SBOM: no request token: " + err.Error())
+		return
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8093/token?audience="+url.QueryEscape(base), nil)
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(b)))
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		failed("sent SBOM: ciissuer: " + err.Error())
+		return
+	}
+	defer r.Body.Close()
+	var id struct{ Value string }
+	json.NewDecoder(r.Body).Decode(&id)
+	var got struct{ Token string }
+	job := newUser("payments' CI job")
+	if b := job.postJSON("/api/_cap/token-exchange.v1/exchange", map[string]any{"subjectToken": id.Value, "serviceAccount": "serviceaccount:default/payments-ci"}); json.Unmarshal(b, &got) != nil || got.Token == "" {
+		failed("sent SBOM: no token for the job")
+		return
+	}
+	ci := newUser("payments-ci")
+	ci.bearer = got.Token
+	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []any{map[string]any{"type": "platform", "name": "node", "version": "22.11.0", "purl": "pkg:generic/node@22.11.0"}}}
+	until := func(want string) {
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			b := string(alice.get(card))
+			if strings.Contains(b, want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, card, "no "+want+": "+b)
+				return
+			}
+		}
+	}
+	ci.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
+	until(`"sentBy":"serviceaccount:default/payments-ci"`)
+	// People upload one from the entity's menu, and see there who sent it.
+	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload SBOM</button>") {
+		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload SBOM in the menu")
+	}
+	if b := string(alice.get(sboms + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
+		fail(alice, http.MethodGet, sboms, "not who sent it: "+b)
+	}
+	alice.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
+	until(`"sentBy":"user:default/alice"`)
+	ci.postJSON(sboms+"?entity=resource:kigumi-system/none", doc, http.StatusNotFound)
+	ci.postJSON(sboms+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), doc, http.StatusForbidden)
+	ci.postJSON(sboms+"?entity=component:default/payments", map[string]any{"not": "an SBOM"}, http.StatusUnprocessableEntity)
+	ci.get("/api/_cap/catalog.v1/entities", http.StatusForbidden) // the token's scopes are for sending only
+	ci.do(http.MethodDelete, sboms+"?entity=component:default/payments", "", nil, http.StatusNoContent)
+	until(`"reported":[]`)
+}
+
+// supportNotices checks that a team was told what it runs without support.
+func supportNotices(alice *user) {
+	const path = "/api/notifications/deliveries?scope=all&limit=200"
+	for deadline := time.Now().Add(100 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		if strings.Contains(string(alice.get(path)), "support-ended") {
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, path, "no team was told that its software is out of support")
+			return
+		}
 	}
 }
 
@@ -3915,7 +4095,7 @@ func tracing(alice *user) {
 	for _, what := range missing() {
 		failed("tracing: trace " + id + " has no " + what)
 	}
-	b, _ := os.ReadFile("../data/logs/access.log")
+	b, _ := readLog("../data/logs/access.log")
 	found := false
 	for line := range strings.Lines(string(b)) {
 		if strings.Contains(line, `"request_id":"`+rid+`"`) {
@@ -4214,6 +4394,20 @@ func otlpExport(rid, id string) {
 	}
 }
 
+// readLog reads a log and the file before it: core starts a new one at 10 MB,
+// which can be a moment ago.
+func readLog(file string) ([]byte, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	old, err := os.ReadFile(file + ".1")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return append(old, b...), nil
+}
+
 // logFiles checks that core writes its log file, with plugins' lines, and
 // the access log apart, with who made each request and its route.
 func logFiles() {
@@ -4221,7 +4415,7 @@ func logFiles() {
 		"../data/logs/kigumi.log": {`"plugin":"workflows"`},
 		"../data/logs/access.log": {`"msg":"access"`, `"user.id":"user:default/alice"`, `"kigumi.plugin":"workflows"`, `"kigumi.route":"GET /workflows/{namespace}/{name}/gate"`, `"request_id":"`},
 	} {
-		b, err := os.ReadFile(file)
+		b, err := readLog(file)
 		if err != nil {
 			failed("log file: " + err.Error())
 			continue
@@ -4251,6 +4445,14 @@ func scrape() string {
 		failed(fmt.Sprintf("metrics: %d", r.StatusCode))
 	}
 	return string(b)
+}
+
+// entityReads checks that permission-rbac could read every entity a check was
+// about. Once the catalog is stopped, some reads rightly fail.
+func entityReads() {
+	if want := regexp.MustCompile(`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`); !want.MatchString(scrape()) {
+		failed("metrics: permission-rbac couldn't read some entities")
+	}
 }
 
 // metrics checks that core's listener keeps no metrics, that plugins name
@@ -4307,7 +4509,6 @@ func metrics(anon *user) {
 		// That docs is refused other kinds, outages checks.
 		`(?m)^permission_rbac_plugin_decisions_total\{caller="workflow-dagu",permission="catalog.entity.read",plugin="permission-rbac",result="allow"\} [1-9]`,
 		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="found"\} [1-9]`,
-		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`,
 		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
 		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
 		`(?m)^catalog_source_git_fetches_total\{plugin="catalog-source-git",result="success"\} [1-9]`,

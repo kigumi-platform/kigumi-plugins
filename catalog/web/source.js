@@ -50,11 +50,6 @@ function show(link) {
   const title = document.getElementById("entity-ref")?.textContent || name;
   openDialog({ title: `Source of ${title}`, size: "large" }, (body, close) => {
     body.classList.add("source-dialog");
-    // Nothing is lost by closing a view, so a click beside it closes it too.
-    const dlg = body.closest("dialog");
-    dlg.addEventListener("click", (e) => {
-      if (e.target === dlg) close();
-    });
     const tabs = el("nav", null, { class: "k-tabs", "aria-label": "Format" });
     const copy = el("button", null, { type: "button", class: "secondary", "data-k-copy": "source-dialog-code" });
     copy.append(icon("copy"), "Copy");

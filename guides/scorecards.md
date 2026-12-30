@@ -90,7 +90,7 @@ A service that can't pass gets a [`ScorecardExemption`](../scorecards/README.md#
 The check above reads `facts.oncall.people`. Any plugin can offer such a fact. This makes one in Go:
 
 ```sh
-kigumi plugins new oncall
+kigumi plugin new oncall
 ```
 
 Name the capability in its `plugin.yml`:

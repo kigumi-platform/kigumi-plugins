@@ -57,17 +57,21 @@ function place(box, d, data, tag, dialog) {
   };
 }
 
+// openDirect opens a dialog of extension d, its element in the page.
+export async function openDirect(d, data, options) {
+  const o = dialogOptions(d, options);
+  await withTimeout(import(d.module), "loading the module");
+  return openDialog(o, async (body, close) => {
+    body.classList.add("ext-dialog-native");
+    await withTimeout(customElements.whenDefined(o.element), "defining the element");
+    return place(body, d, data, o.element, { data: o.data, close });
+  });
+}
+
 export async function mount(slot, d, data) {
   await withTimeout(import(d.module), "loading the module");
   await withTimeout(customElements.whenDefined(d.element), "defining the element");
   place(slot, d, data, d.element, {
-    open: async (options) => {
-      const o = dialogOptions(d, options);
-      return openDialog(o, async (body, close) => {
-        body.classList.add("ext-dialog-native");
-        await withTimeout(customElements.whenDefined(o.element), "defining the element");
-        return place(body, d, data, o.element, { data: o.data, close });
-      });
-    },
+    open: (options) => openDirect(d, data, options),
   });
 }

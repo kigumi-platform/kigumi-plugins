@@ -86,6 +86,10 @@ image: "ghcr.io/acme/{spec.instanceOf|name}-server"
 
 **Older deployments** often show the commit instead. Argo CD keeps which images run now, but for older deployments only what was synced. It then has a version only if the application sets the image with Kustomize or a Helm parameter `image.tag`, or deploys a chart.
 
+## Images
+
+What is live also tells which images it runs, sidecars included. kigumi can then find [the software in them](../registry/docs/software.md). Argo CD keeps an image as the cluster names it, often by its tag.
+
 ## Out of sync
 
 If what is live isn't what is declared, the version is marked `out of sync`:

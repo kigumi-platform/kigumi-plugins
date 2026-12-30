@@ -175,6 +175,8 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 - **Where it shows:** under **Service account tokens**, as exchanged by demo-ci.
 - **Another repository is refused.** Add `&repository_id=111` to the request URL. It is refused even with `&repository=acme/payments`: the rule names the repository by id, so a renamed one can't take its place.
 
+**Upload an SBOM.** As alice, open **payments** in the catalog, and choose **Upload SBOM** in its **⋮** menu. Make a file with `syft scan alpine --output spdx-json=sbom.json`. The page then has an **End of life** card, with who uploaded it. CI sends one the same way, as the service account `payments-ci`.
+
 ### The audit trail
 
 Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:
@@ -243,7 +245,7 @@ All of these start and stop with the demo:
 | hooksink | Chat and pager webhooks | http://127.0.0.1:8092 |
 | ciissuer | A CI platform's ID tokens | http://127.0.0.1:8093 |
 | auditstore | A log service, syslog and S3 | http://127.0.0.1:8094/audit, TCP 127.0.0.1:8095, http://127.0.0.1:8096 |
-| forge | A git host and image registry | https://127.0.0.1:8097, GitHub's API at `/api/v3`, certificate in `data/forge/cert.pem` |
+| forge | A git host and image registry, and the metrics of a database | https://127.0.0.1:8097, GitHub's API at `/api/v3`, certificate in `data/forge/cert.pem` |
 | mailsink | A mail server | SMTP on 127.0.0.1:1025 |
 | tracesink | An OpenTelemetry collector | http://127.0.0.1:4318, and on to `make monitoring`'s at 4320 |
 

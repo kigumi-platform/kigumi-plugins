@@ -152,6 +152,7 @@ type view struct {
 	// as the entity's layout arranges them (see pagelayout.go); Ext is the
 	// extension tab the page shows.
 	Tabs, Cards []item
+	Menu        []*extension // what extensions add to the entity's menu
 	// Layout is the entity's page layout, Tone its tone rule (the zero one
 	// when none applies).
 	Layout pageLayout
@@ -1005,10 +1006,14 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 	l := layoutFor(ls, sel)
 	ask := slices.DeleteFunc(slices.Clone(exts), func(x *extension) bool {
 		ref := x.Plugin + "/" + x.ID
+		if x.Placement == placedInMenu {
+			return x.Unavailable
+		}
 		return ref == v.Tab || x.Placement == "card" && v.Tab != "" || emptyOf(l, empty.global, ref) != "hide"
 	})
 	empty.absent = s.absentExtensions(r.Context(), identity, v.Entity.Ref(), ask)
 	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, sel, exts, empty)
+	v.Menu = menuItems(v.Layout, exts, empty.absent)
 	if v.Entity.is("Component") && v.Tab != "catalog/contains" && !hasParts(v.Entity) {
 		// Most components have no parts: no Contains tab saying so. As the
 		// user sees it, so a part they may not read is not given away.
@@ -1055,7 +1060,7 @@ func (v *view) ShellTone() string {
 // Loader reports whether the page has extensions for web/extensions.js to
 // mount.
 func (v *view) Loader() bool {
-	return v.Ext != nil || slices.ContainsFunc(v.Cards, func(c item) bool { return c.Ext != nil })
+	return v.Ext != nil || len(v.Menu) > 0 || slices.ContainsFunc(v.Cards, func(c item) bool { return c.Ext != nil })
 }
 
 // extensionPage shows an extension tab: segs are kind, namespace, name, "-",

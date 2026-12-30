@@ -1,0 +1,64 @@
+# Until when the company supports software, where that isn't the vendor's date.
+
+# Later than the vendor: PHP 7 has ended, and the company still allows it
+# while its last services move.
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: php
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: php
+  versions:
+    - version: "7"
+      supportedUntil: "2026-12-31"
+      reason: The last services on PHP 7 move to 8.4 this year.
+      link: https://wiki.example.com/php-8
+      replacedBy: "8.4"
+---
+# Earlier than the vendor.
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: mysql
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: mysql
+  versions:
+    - version: "8.4"
+      supportedUntil: "2028-06-30"
+      reason: The database team runs only PostgreSQL after that.
+---
+# The company's own software, found by its package and by its image.
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: ledger-engine
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: ledger-engine
+  title: Ledger engine
+  category: framework
+  match:
+    packages: ["pkg:maven/com.example.ledger/*"]
+    images: [ghcr.io/example/ledger-engine]
+  versions:
+    - version: "3"
+      supportedUntil: "2027-03-31"
+      reason: Version 4 has the new posting rules.
+      replacedBy: "4"
+---
+# Only listed: it never counts for a service.
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: openssl
+  namespace: kigumi-system
+spec:
+  owner: admins
+  software: openssl
+  counts: false
+  reason: It comes with the base image, whose own date counts.

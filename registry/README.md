@@ -1,6 +1,6 @@
 # registry
 
-Connects kigumi to your artifact registries. When an image is pushed, it can start a Workflow. An image's page in the catalog shows its tags.
+Connects kigumi to your artifact registries. When an image is pushed, it can start a Workflow. An image's page in the catalog shows its tags. Other plugins learn what software the image contains.
 
 It works with Harbor, GitHub's container registry, Docker Hub, Quay, Azure Container Registry, Amazon ECR and Artifactory. It also works with any registry that sends the distribution spec's notifications.
 
@@ -9,6 +9,7 @@ It works with Harbor, GitHub's container registry, Docker Hub, Quay, Azure Conta
 | Start a run when an image is pushed | [Quick start](#quick-start) |
 | Set up the webhook in your registry | [Registries](#registries) |
 | Show tags in the catalog | [Tags](docs/tags.md) |
+| Tell which software images contain | [Software in images](docs/software.md) |
 | Pass events on from Argo Events | [Forwarders](#forwarders) |
 | Find out why a push did nothing | [If a push starts nothing](#if-a-push-starts-nothing) |
 
@@ -141,6 +142,8 @@ If it was taken, look at `registry_pushes_dropped_total`. `no_repository` means 
 | `registry.event.create` | A forwarder's service account, and nobody else. |
 | `registry.event.read` | Whoever reads the event log, such as the workflows plugin. |
 | `registry.tag.read` | People who look at tags, on the Repository. Without it, they don't see the tabs. |
+| `registry.image.read` | Plugins that look up the digest of any image's tag. Not for people. |
+| `software-source.image.read` | Plugins that ask what [software](docs/software.md) any image contains. Not for people. |
 
 **The plugin itself** must be able to read Repositories. If your catalog is closed, grant it `catalog.entity.read` with [permission-rbac](../permission-rbac/README.md). Without this, every push is dropped as `no_repository`:
 
@@ -173,7 +176,7 @@ spec:
 | `registries[].host` | the hosted registry | Its host as image names have it, such as `harbor.example.com`. Required, except for `ghcr`, `dockerhub` and `quay`. |
 | `registries[].webhookSecret` | none | The file in `secretsDir` with the [webhook secret](#change-a-secret). Without it, pushes are taken only from a [forwarder](#forwarders). |
 | `registries[].title` | its type's name | The name people see, up to 100 characters. |
-| `registries[].read` | anonymous | The [credential to read tags](docs/tags.md#give-the-plugin-read-access). |
+| `registries[].read` | anonymous | The [credential to read tags and SBOMs](docs/tags.md#give-the-plugin-read-access). |
 | `registries[].read.source` | `none` | `none`, `token` (not for `ecr`) or `aws` (only for `ecr`). |
 | `registries[].read.token` | | Source `token`: a read-only token or password. |
 | `registries[].read.token.file` | | The file in `secretsDir` that has it. |
@@ -190,6 +193,7 @@ In its [database](../../kigumi/docs/configuration/database.md), the plugin keeps
 
 - **Webhooks waiting to become events.** Each is kept before the registry gets its answer, so a restart loses none. A slow registry doesn't hold up the others, and each repository's pushes stay in order.
 - **The last day's events,** and which of them kigumi has. The rest are published when the plugin starts.
+- **[The software in images](docs/software.md)** that someone asked about in the last 90 days.
 
 While the database is down, a registry gets `503` for its webhooks. Not every registry sends them again by itself.
 
@@ -206,6 +210,8 @@ kigumi adds these to `/_kigumi/metrics` with `plugin="registry"`, together with 
 | `registry_events_skipped_total` | counter | `type` | Events core refused, by type. They are kept for `listEvents` but not published; the log has why |
 | `registry_pushes_dropped_total` | counter | `registry`, `reason` | Pushes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
 | `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `read`), `failed` or `unreachable` |
+| `registry_software_reads_total` | counter | `registry`, `result` | Reads of an image's [software](docs/software.md): `ok`, or [why not](docs/software.md#why-software-is-missing) |
+| `registry_image_resolves_total` | counter | `registry`, `result` | Tags whose digest was looked up: `ok`, `not_found`, `refused` or `unavailable` |
 | `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
 | `registry_publish_backlog` | gauge | | Events made and not yet published to core. A backlog that grows means core can't take them |
 | `registry_kept_bytes` | gauge | | About how many bytes the events kept take, of `maxKeptBytes` |
@@ -217,4 +223,4 @@ make build
 make test
 ```
 
-The plugin provides `registry.v1`. The sample webhooks in `testdata` follow each registry's documented payload, with made-up names and digests.
+The plugin provides `registry.v1` and `software-source.v1`. The sample webhooks in `testdata` follow each registry's documented payload, with made-up names and digests.

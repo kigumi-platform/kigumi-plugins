@@ -92,3 +92,62 @@ spec:
       when: facts.docs.count > 0
       expression: facts.docs.brokenLinks == 0
       message: Fix the broken links its docs page shows.
+---
+# How long a service's software is still supported, as a rank. F: something
+# on it has ended. C: something ends within three months.
+apiVersion: scorecard.kigumi/v1
+kind: RatingScale
+metadata:
+  name: support-ranks
+  namespace: kigumi-system
+  title: Support ranks
+  description: How long software is still supported.
+spec:
+  owner: admins
+  unrated: Not known
+  levels:
+    - {id: f, title: F, color: red}
+    - {id: c, title: C, color: orange}
+    - {id: b, title: B, color: yellow}
+    - {id: a, title: A, color: blue}
+    - {id: s, title: S, color: green}
+---
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: software-support
+  namespace: kigumi-system
+  title: Software support
+  description: Whether what a service or database runs still gets fixes, and for how long.
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: admins
+  match: {kinds: [component, resource], types: [service, database]}
+  scale: {ref: kigumi-system/support-ranks}
+  checks:
+    - id: known
+      title: Has a software list
+      level: f
+      expression: facts.endOfLife.softwareKnown || facts.endOfLife.daysLeft < 0
+      message: Have its build make a software list, and link its image in the catalog. For a database, collect its metrics.
+    - id: supported
+      title: All its software is supported
+      level: c
+      expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft >= 0
+      message: Move to a version that still gets fixes.
+    - id: three-months
+      title: For three more months
+      level: b
+      expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 90
+      message: Plan the move now. Support ends within three months.
+    - id: six-months
+      title: For six more months
+      level: a
+      expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 180
+      message: Plan the move for the next months.
+    - id: a-year
+      title: For another year
+      level: s
+      expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 365
+      message: Move to a newer version within the year.

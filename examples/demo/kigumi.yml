@@ -232,13 +232,13 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas, ../../end-of-life/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook; SoftwareSupport
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything
       entityPage:
-        badges: [scorecards/level]       # beside the kind: the level on the platform's scorecard
+        badges: [scorecards/level, end-of-life/support]   # beside the kind: the level on the platform's scorecard, and software out of support
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
             match: { kinds: [api] }
@@ -257,8 +257,9 @@ plugins:
               - docs/docs
             hide: [scorecards/scorecards]   # the card has every check behind its button
             cards:                       # what it is and where to go first, then how it connects, then its runs
-              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]   # grow: Metadata takes the row without a scorecard
-              - { ref: catalog/links, width: full }
+              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row without links
+              - { ref: scorecards/summary, width: full }
+              - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
               - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }
@@ -274,11 +275,16 @@ plugins:
             cards:
               - { ref: catalog/metadata, width: medium }
               - { ref: catalog/related, width: medium }
+              - { ref: end-of-life/summary, width: full }
               - { ref: catalog/repositories, width: full }    # what Argo CD deploys it from
               - { ref: workflows/runs-card, width: full }
           - name: resources
             match: { kinds: [resource] }
-            cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]
+            hide: [scorecards/scorecards]
+            cards:
+              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]
+              - { ref: end-of-life/summary, width: full }
+              - { ref: catalog/related, width: full }
         tones:                           # environments by tier, then lifecycles
           - name: production
             match: { tiers: [production] }
@@ -313,6 +319,33 @@ plugins:
     requires: [catalog.v1]
     config:
       globalNamespaces: [kigumi-system]
+
+  - name: end-of-life            # how long the software in services' images is supported, for the Software support scorecard
+    run: ../../end-of-life/bin/end-of-life
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]
+      dates:                     # made up by tools/eoldates, so the demo needs no internet; leave dates out for the public ones
+        source: file
+        file: {path: data/dates.json}
+
+  - name: software-source-prometheus   # which PostgreSQL the receipts database runs, from its metrics
+    run: ../../software-source-prometheus/bin/software-source-prometheus
+    requires: [catalog.v1]
+    config:
+      servers:
+        - id: forge
+          url: https://127.0.0.1:8097/prometheus   # forge (run.sh) answers as Prometheus would
+          caFile: data/forge/cert.pem
+      entities:
+        - match: {kinds: [instance], names: [receipts-db-*]}
+          software: [postgresql]
+          labels: {service: "{name}"}
+          limits: {namespace: ["{spec.owner|name}"]}   # a team's own databases only
+
+  - name: software-source-upload   # takes SBOMs from CI, as payments-ci's (git-catalog/payments-ci.yaml)
+    run: ../../software-source-upload/bin/software-source-upload
+    requires: [catalog.v1, permission.v1]
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

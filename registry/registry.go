@@ -84,6 +84,7 @@ var (
 	pathRE   = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
 	tagRE    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 	digestRE = regexp.MustCompile(`^[a-z0-9]+:[a-f0-9]{32,128}$`)
+	sha256RE = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 )
 
 // registryConfig is one of the config's registries.

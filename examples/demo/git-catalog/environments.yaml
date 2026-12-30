@@ -129,3 +129,4 @@ spec:
   repositories:                      # the old repository warns: it is deprecated
     - {repository: invoices-legacy}
     - {repository: acme-platform, path: services/invoices}
+    - {repository: invoices-image}

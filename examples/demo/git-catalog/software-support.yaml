@@ -1,0 +1,23 @@
+# Until when acme supports software, where the public dates don't have it
+# (end-of-life). Everything else follows the dates run.sh makes.
+apiVersion: endoflife.kigumi/v1
+kind: SoftwareSupport
+metadata:
+  name: ledger-client
+  namespace: kigumi-system
+  description: Acme's own library to talk to the ledger
+spec:
+  owner: admins
+  software: ledger-client
+  title: Ledger client
+  category: framework
+  match:
+    packages: ["pkg:npm/@acme/ledger-client"]
+  versions:
+    - version: "2"
+      supportedUntil: "2035-06-30"
+      reason: The ledger keeps its old interface for version 2 until then.
+      replacedBy: "3"
+    - version: "3"
+      supportedUntil: "2040-12-31"
+      reason: The current version.

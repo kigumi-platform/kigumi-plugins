@@ -1,0 +1,120 @@
+openapi: 3.1.0
+info:
+  title: software-source-upload
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/software-source-upload`
+    by default): CI or a person sends the SBOM of a service or an image that
+    has none in its registry.
+paths:
+  /sboms:
+    parameters:
+      - { name: entity, in: query, description: "What the SBOM is of: an entity's ref, such as component:default/receipts. Give this or image.", schema: { type: string, maxLength: 512 } }
+      - { name: image, in: query, description: "What the SBOM is of: an image with its digest, such as ghcr.io/acme/receipts@sha256:.... Give this or entity.", schema: { type: string, maxLength: 600 } }
+    get:
+      operationId: getSBOM
+      summary: What was sent for an entity
+      description: >
+        Who sent the SBOM that is kept for the entity, when, and until when it
+        counts. For an entity only. Needs the same permission as sending one.
+      responses:
+        "200":
+          description: What is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject]
+                properties:
+                  subject: { type: string, description: The entity's full ref. }
+                  sent:
+                    type: object
+                    description: Left out when nothing is kept.
+                    required: [sentBy, sentAt, software, truncated, observedAt, countsUntil, counts]
+                    properties:
+                      sentBy: { type: string, description: "The ref of who sent it, such as user:default/alice." }
+                      sentAt: { type: string, format: date-time }
+                      software: { type: integer, description: How many pieces of software it has. }
+                      truncated: { type: boolean, description: "It had more than the 20,000 pieces that are kept." }
+                      observedAt: { type: string, format: date-time, description: When the SBOM was made. }
+                      countsUntil: { type: string, format: date-time }
+                      counts: { type: boolean, description: "It still counts. When it doesn't, the entity's software is not known until a new one is sent." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: sendSBOM
+      summary: Send the SBOM of an entity or image
+      description: >
+        The body is an SPDX 2.2 or 2.3, or CycloneDX 1.4 to 1.7, SBOM in
+        JSON, or an attestation with one, gzipped or not, at most 32 MiB
+        unpacked. It takes the place of the one before.
+
+
+        Needs software-source-upload.sbom.create on the entity. For an image,
+        on every Repository in the catalog that has it, or
+        software-source-upload.image.create. Each call is audited.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object } }
+          application/spdx+json: { schema: { type: object } }
+          application/vnd.cyclonedx+json: { schema: { type: object } }
+          application/gzip: { schema: {} }
+      responses:
+        "201":
+          description: What was found in it is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject, software, observedAt, truncated]
+                properties:
+                  subject: { type: string, description: "The entity's full ref, or the image with its digest." }
+                  software: { type: integer, description: How many pieces of software it has. }
+                  truncated: { type: boolean, description: "It has more than the 20,000 pieces that are kept." }
+                  observedAt: { type: string, format: date-time, description: When the SBOM was made. }
+                  countsUntil: { type: string, format: date-time, description: "For an entity: when it stops counting unless a new one is sent." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeSBOM
+      summary: Remove the SBOM that was sent for an entity or image
+      description: Needs the same permission as sending one. Each call is audited.
+      responses:
+        "204": { description: It is removed. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: >
+        An error. 413 too_large; 422 unreadable, empty or wrong_image for a
+        body that can't be used; 429 rate_limited or full, and 503
+        unavailable or full, with Retry-After.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, bad_entity, forbidden, not_found, too_large, unreadable, empty, wrong_image, rate_limited, full, unavailable] }
+            message: { type: string }

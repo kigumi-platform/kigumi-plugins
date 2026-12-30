@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,7 @@ var manifestAccept = strings.Join([]string{mtOCIManifest, mtOCIIndex, mtDockerMa
 type errRegistry struct {
 	status int
 	err    error
+	after  time.Duration // how long it asks to wait, with 429 or 503
 }
 
 func (e *errRegistry) Error() string {
@@ -140,16 +142,47 @@ func newOCIClient(reg *registry, dir string) (*ociClient, error) {
 	if testTransport != nil {
 		testTransport(tr)
 	}
-	c.hc = &http.Client{Timeout: ociTimeout, Transport: logs.Transport(tr)}
+	c.hc = &http.Client{Timeout: ociTimeout, Transport: logs.Transport(tr), CheckRedirect: noCredentialElsewhere}
 	return c, nil
+}
+
+// noCredentialElsewhere leaves the credential out of a redirect to another
+// host, such as the store a registry keeps its blobs in.
+func noCredentialElsewhere(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	if req.URL.Scheme != "https" && via[0].URL.Scheme == "https" {
+		return errors.New("redirected to a page without TLS")
+	}
+	if req.URL.Host != via[0].URL.Host {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// retryAfter is how long a registry asks to wait, 0 when it doesn't tell.
+func retryAfter(h http.Header) time.Duration {
+	v := h.Get("Retry-After")
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(min(n, 86400)) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return min(max(time.Until(t), 0), 24*time.Hour)
+	}
+	return 0
 }
 
 // get reads path (under /v2/) with accept, authenticating as the registry
 // asks. The body is the caller's to close.
 func (c *ociClient) get(ctx context.Context, name, path, accept string) (*http.Response, error) {
+	return c.do(ctx, http.MethodGet, name, path, accept)
+}
+
+func (c *ociClient) do(ctx context.Context, method, name, path, accept string) (*http.Response, error) {
 	scope := "repository:" + name + ":pull"
 	for try := 0; ; try++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v2/"+path, nil)
+		req, err := http.NewRequestWithContext(ctx, method, c.base+"/v2/"+path, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +211,7 @@ func (c *ociClient) get(ctx context.Context, name, path, accept string) (*http.R
 		if res.StatusCode != http.StatusUnauthorized || try > 0 {
 			if res.StatusCode != http.StatusOK {
 				res.Body.Close()
-				return nil, &errRegistry{status: res.StatusCode}
+				return nil, &errRegistry{status: res.StatusCode, after: retryAfter(res.Header)}
 			}
 			return res, nil
 		}
@@ -240,7 +273,7 @@ func (c *ociClient) authenticate(ctx context.Context, challenge, scope string) e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return &errRegistry{status: res.StatusCode}
+		return &errRegistry{status: res.StatusCode, after: retryAfter(res.Header)}
 	}
 	var t struct {
 		Token       string `json:"token"`
@@ -309,27 +342,48 @@ type manifest struct {
 		Digest    string `json:"digest"`
 		Size      int64  `json:"size"`
 	} `json:"config"`
-	Layers []struct {
-		Size int64 `json:"size"`
-	} `json:"layers"`
-	Manifests []struct {
-		MediaType string `json:"mediaType"`
-		Digest    string `json:"digest"`
-		Platform  *struct {
-			OS           string `json:"os"`
-			Architecture string `json:"architecture"`
-			Variant      string `json:"variant"`
-		} `json:"platform"`
-		Annotations map[string]string `json:"annotations"`
-	} `json:"manifests"`
+	Layers      []descriptor      `json:"layers"`
+	Manifests   []descriptor      `json:"manifests"`
 	Annotations map[string]string `json:"annotations"`
 
 	digest string
 }
 
+// descriptor is what a manifest tells of a layer, and an index of a
+// manifest.
+type descriptor struct {
+	MediaType    string    `json:"mediaType"`
+	ArtifactType string    `json:"artifactType"`
+	Digest       string    `json:"digest"`
+	Size         int64     `json:"size"`
+	Platform     *platform `json:"platform"`
+
+	Annotations map[string]string `json:"annotations"`
+}
+
+type platform struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+	Variant      string `json:"variant"`
+}
+
+func (p *platform) String() string {
+	s := p.OS + "/" + p.Architecture
+	if p.Variant != "" {
+		s += "/" + p.Variant
+	}
+	return s
+}
+
 // manifest reads a manifest by tag or digest.
 func (c *ociClient) manifest(ctx context.Context, name, ref string) (*manifest, error) {
-	res, err := c.get(ctx, name, name+"/manifests/"+url.PathEscape(ref), manifestAccept)
+	return c.readManifest(ctx, name, name+"/manifests/"+url.PathEscape(ref), ref)
+}
+
+// readManifest reads the manifest at path. Asked for by digest, it must
+// have it.
+func (c *ociClient) readManifest(ctx context.Context, name, path, ref string) (*manifest, error) {
+	res, err := c.get(ctx, name, path, manifestAccept)
 	if err != nil {
 		return nil, err
 	}
@@ -345,12 +399,86 @@ func (c *ociClient) manifest(ctx context.Context, name, ref string) (*manifest, 
 	if m.MediaType == "" {
 		m.MediaType = strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0])
 	}
-	m.digest = res.Header.Get("Docker-Content-Digest")
-	if !digestRE.MatchString(m.digest) {
-		sum := sha256.Sum256(b)
-		m.digest = "sha256:" + hex.EncodeToString(sum[:])
+	sum := sha256.Sum256(b)
+	is := "sha256:" + hex.EncodeToString(sum[:])
+	if strings.HasPrefix(ref, "sha256:") && ref != is {
+		return nil, &errRegistry{status: http.StatusServiceUnavailable, err: errors.New("the manifest is not the digest's")}
+	}
+	if m.digest = res.Header.Get("Docker-Content-Digest"); !digestRE.MatchString(m.digest) {
+		m.digest = is
 	}
 	return &m, nil
+}
+
+// resolve is the digest ref, a tag, has now. It asks for no manifest, which
+// some registries count and limit.
+func (c *ociClient) resolve(ctx context.Context, name, ref string) (string, error) {
+	res, err := c.do(ctx, http.MethodHead, name, name+"/manifests/"+url.PathEscape(ref), manifestAccept)
+	if err != nil {
+		return "", err
+	}
+	res.Body.Close()
+	if d := res.Header.Get("Docker-Content-Digest"); sha256RE.MatchString(d) {
+		return d, nil
+	}
+	m, err := c.manifest(ctx, name, ref)
+	if err != nil {
+		return "", err
+	}
+	return m.digest, nil
+}
+
+// referrers are what the registry has that refers to digest, such as its
+// SBOMs and signatures: from its API, or for a registry without it from the
+// tag tools then keep them under.
+func (c *ociClient) referrers(ctx context.Context, name, digest string) ([]descriptor, error) {
+	m, err := c.readManifest(ctx, name, name+"/referrers/"+digest, "")
+	if missing(err) {
+		m, err = c.manifest(ctx, name, strings.Replace(digest, ":", "-", 1))
+	}
+	if missing(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m.Manifests, nil
+}
+
+// missing says whether a registry answered that it doesn't have something,
+// or no such API.
+func missing(err error) bool {
+	var re *errRegistry
+	return errors.As(err, &re) && re.status >= 400 && re.status < 500 && re.status != http.StatusTooManyRequests
+}
+
+// errTooLarge is a blob over the size asked for.
+var errTooLarge = errors.New("the blob is too large")
+
+// content reads a blob of at most limit bytes, and checks it is digest's.
+func (c *ociClient) content(ctx context.Context, name, digest string, limit int64) ([]byte, error) {
+	if !sha256RE.MatchString(digest) {
+		return nil, errors.New("not a sha256 digest")
+	}
+	res, err := c.get(ctx, name, name+"/blobs/"+digest, "")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.ContentLength > limit {
+		return nil, errTooLarge
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return nil, &errRegistry{err: err}
+	}
+	if int64(len(b)) > limit {
+		return nil, errTooLarge
+	}
+	if sum := sha256.Sum256(b); "sha256:"+hex.EncodeToString(sum[:]) != digest {
+		return nil, &errRegistry{status: http.StatusServiceUnavailable, err: errors.New("the blob is not the digest's")}
+	}
+	return b, nil
 }
 
 // blob reads a small blob, an image's config or a chart's, into v.

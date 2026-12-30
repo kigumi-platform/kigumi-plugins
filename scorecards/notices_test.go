@@ -81,8 +81,8 @@ func TestDropNotices(t *testing.T) {
 		w.told("too soon", tl, time.Minute)
 		critical(0, "b")
 		w.told("one each", tl, 2*time.Minute,
-			"level-dropped dev: a dropped to Bronze on ready | a was at Silver and is now at Bronze. To get back up, fix: T safe. | /catalog/component/default/a",
-			"level-dropped ops: c dropped to Bronze on ready | c was at Silver and is now at Bronze. To get back up, fix: T safe. | /catalog/component/default/c")
+			"level-dropped dev: a dropped to Bronze on ready | a was at Silver and is now at Bronze. To get back up: T safe. | /catalog/component/default/a",
+			"level-dropped ops: c dropped to Bronze on ready | c was at Silver and is now at Bronze. To get back up: T safe. | /catalog/component/default/c")
 		w.told("told already", tl, time.Hour)
 
 		critical(0, "a", "c")
@@ -108,7 +108,7 @@ func TestDropNotices(t *testing.T) {
 		w.must(time.Minute)
 		w.told("a changed scorecard", tl, 3*time.Minute,
 			"scorecard-changed dev: ready changed: 2 entities of yours dropped a level | The scorecard, its levels or an exemption changed, not your entities.\n\na: Silver → Not rated. Fix: T live\nb: Silver → Not rated. Fix: T live | "+page+"dev"+card,
-			"scorecard-changed ops: ready changed: 1 entity of yours dropped a level | The scorecard, its levels or an exemption changed, not your entities.\n\nc was at Silver and is now at Not rated. To get back up, fix: T live. | /catalog/component/default/c")
+			"scorecard-changed ops: ready changed: 1 entity of yours dropped a level | The scorecard, its levels or an exemption changed, not your entities.\n\nc was at Silver and is now at Not rated. To get back up: T live. | /catalog/component/default/c")
 
 		// One that tells nobody.
 		quiet := readyCard(readyChecks()...)

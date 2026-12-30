@@ -208,7 +208,7 @@ config:
 
 The file needs at least 32 bytes, such as the output of `openssl rand -hex 32`. Every replica needs the same one. Without `keyFile`, each replica makes its own, and only the first gets to work.
 
-A replica whose key the other running replicas don't know signs nobody in and isn't ready, so its traffic goes to the others. `kigumi plugins status auth-oidc` shows it as `KeyShared`. Give the replica the right file and it goes on. A replica that crashed counts as running for up to 90 seconds.
+A replica whose key the other running replicas don't know signs nobody in and isn't ready, so its traffic goes to the others. `kigumi plugin status auth-oidc` shows it as `KeyShared`. Give the replica the right file and it goes on. A replica that crashed counts as running for up to 90 seconds.
 
 To change the key:
 
@@ -217,7 +217,7 @@ To change the key:
 
 Each refresh token moves to the new key when it is next used. Remove the old key when everyone has signed in again since.
 
-If a key is missing, `kigumi plugins status auth-oidc` shows it as `GrantsReadable`. Those people stay signed in, but kigumi can't follow them at the provider until they next sign in.
+If a key is missing, `kigumi plugin status auth-oidc` shows it as `GrantsReadable`. Those people stay signed in, but kigumi can't follow them at the provider until they next sign in.
 
 ## Configuration
 
@@ -251,7 +251,7 @@ With [catalog-source-signins](../catalog-source-signins/README.md) it becomes `s
 ## Security
 
 - **Protect the plugin's records.** They hold ID tokens, which the plugin needs to sign people out at the provider. The records are in `store.db` in the data directory, or in [PostgreSQL](../../kigumi/docs/configuration/database.md).
-- **To sign everyone out,** run `kigumi plugins exec auth-oidc sign-out`. It works while kigumi runs, within a minute.
+- **To sign everyone out,** run `kigumi plugin exec auth-oidc sign-out`. It works while kigumi runs, within a minute.
 - **ID tokens are fully checked:** signature, issuer, audience, expiry and nonce. `none` and HMAC algorithms are refused.
 - **A sign-in finishes only in the browser that started it,** and only once.
 - **Tokens, codes, cookies and the client secret are never logged.**

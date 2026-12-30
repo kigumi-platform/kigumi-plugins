@@ -306,6 +306,11 @@ form {
   width: 100%;
 }
 
+/* The gap is between them already. */
+.k-form > :is(p, .k-banner, .k-toolbar) {
+  margin: 0;
+}
+
 /* A row of controls in a form, such as Back and Next, keeps each control
    its own width. */
 .k-form .k-toolbar :is(button, select) {
@@ -399,6 +404,19 @@ input[type="search"]::-webkit-search-cancel-button {
 textarea {
   min-height: 6rem;
   resize: vertical;
+}
+
+/* A file field: its button looks like a secondary one. */
+input::file-selector-button {
+  margin: 0 0.75rem 0 0;
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-weight: 500;
+  color: var(--k-fg);
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: calc(var(--k-radius) - 2px);
+  cursor: pointer;
 }
 
 input:disabled,
@@ -554,8 +572,9 @@ a.k-card:hover {
 .k-card > :first-child { margin-top: 0; }
 .k-card > :last-child { margin-bottom: 0; }
 
-/* Cards under one another, outside a grid, which has its own gap. */
-:not(.k-grid) > .k-card + .k-card { margin-top: var(--k-gap); }
+/* Under a card, outside a grid, which has its own gap: another card, a grid
+   of them, or a list with tabs. */
+:not(.k-grid) > .k-card + :is(.k-card, .k-grid, .k-tabs, :has(> .k-tabs:first-child)) { margin-top: var(--k-gap); }
 
 /* A card's footer, such as its owner and when it changed: at the bottom,
    so cards side by side in a grid line their footers up. */
@@ -575,6 +594,9 @@ a.k-card:hover {
   gap: var(--k-gap);
   margin: 0 0 var(--k-gap);
 }
+
+/* Fewer, wider cards: two beside each other on most screens. */
+.k-grid.k-grid-wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
 
 .k-badge {
   display: inline-block;
@@ -733,6 +755,26 @@ span.k-pager-link[aria-disabled="true"] {
   min-width: 0;
 }
 
+/* Fields with their labels above them: the buttons beside the fields, not
+   beside the labels. */
+.k-toolbar.k-fields { align-items: end; }
+
+/* What is being loaded again stays, faded. */
+[aria-busy="true"] { opacity: 0.6; }
+
+/* Something wide, such as a table, scrolls in its own box, not the page. */
+.k-scroll { overflow-x: auto; }
+
+/* Left out on a phone, such as a table's less important columns. */
+@media (max-width: 640px) {
+  .k-wide-only { display: none; }
+}
+
+/* A few short lines under each other, such as in a table's cell. */
+.k-lines { margin: 0; padding: 0; list-style: none; }
+.k-lines > li { margin: 0; }
+.k-lines > li + li { margin-top: 0.35rem; }
+
 /* Tones: what a thing means, coloured for it. A k-tone-* class sets --k-tone
    for the element; .k-badge and .k-banner (and anything using --k-tone) take
    it. */
@@ -785,6 +827,7 @@ span.k-pager-link[aria-disabled="true"] {
 .k-list > li { margin: 0; padding: 0.6rem 0; }
 .k-list > li + li { border-top: 1px solid var(--k-line); }
 .k-list > li:first-child { padding-top: 0; }
+.k-list > li > :last-child { margin-bottom: 0; }
 .k-list > li > .k-title { justify-content: space-between; margin: 0; }
 
 /* A result to see at a glance, as a grade on an exam paper: the mark, and
@@ -799,10 +842,10 @@ span.k-pager-link[aria-disabled="true"] {
 .k-result > :not(.k-mark) { flex: 1 1 12rem; min-width: 0; }
 .k-result :is(h2, h3, p) { margin: 0; }
 .k-result .k-progress + p { margin-top: 0.4rem; }
-/* Several in a list: smaller marks of one width, so what is beside them
-   lines up and none outweighs the page. */
+/* Several in a list: smaller marks of one width, long names on two lines, so
+   what is beside them lines up and none outweighs the page. */
 .k-list > li > .k-result { align-items: flex-start; margin: 0.25rem 0; }
-.k-list > li > .k-result > .k-mark { min-width: 5rem; min-height: 3.75rem; padding: 0.25rem 0.6rem; font-size: 1rem; }
+.k-list > li > .k-result > .k-mark { flex: none; width: 6rem; min-height: 3.75rem; padding: 0.25rem 0.4rem; font-size: 0.95rem; text-align: center; }
 .k-mark {
   display: inline-flex;
   align-items: center;
@@ -838,6 +881,69 @@ span.k-pager-link[aria-disabled="true"] {
 .k-progress::-webkit-progress-value { background: var(--k-fill, var(--k-tone, var(--k-primary))); border-radius: 999px; }
 .k-progress::-moz-progress-bar { background: var(--k-fill, var(--k-tone, var(--k-primary))); border-radius: 999px; }
 
+/* Counts to pick from, such as how many are at each level:
+   <ul class="k-counts"><li><a class="k-tone-ok"><strong>3</strong>Fine</a>.
+   aria-current marks the one picked. */
+.k-counts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.k-counts a {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.35rem 0.75rem;
+  color: inherit;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  transition: opacity 0.12s;
+}
+.k-counts a:hover { text-decoration: none; border-color: var(--k-tone, var(--k-muted)); }
+.k-counts a[aria-current] { border-color: var(--k-tone, var(--k-fg)); box-shadow: inset 0 0 0 1px var(--k-tone, var(--k-fg)); }
+.k-counts a::before {
+  content: "";
+  align-self: center;
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--k-fill, var(--k-tone, var(--k-muted)));
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) { .k-counts a { transition: none; } }
+
+/* The line chart chart.js draws. */
+.k-chart { margin: 0; }
+.k-chart-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0 0 0.5rem; padding: 0; list-style: none; }
+.k-chart-legend li { margin: 0; }
+.k-chart-legend li::before,
+.k-chart-tip div::before {
+  content: "";
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.2rem;
+  margin-inline-end: 0.45rem;
+  vertical-align: middle;
+  background: var(--k-tone, var(--k-primary));
+  border-radius: 999px;
+}
+.k-chart-plot { position: relative; min-height: 180px; }
+.k-chart-plot svg { display: block; border-radius: var(--k-radius); }
+.k-chart-plot text { fill: var(--k-muted); font-size: 0.75rem; }
+.k-chart-grid { stroke: var(--k-line); }
+.k-chart-cross { stroke: var(--k-muted); }
+.k-chart-line { fill: none; stroke: var(--k-tone, var(--k-primary)); stroke-width: 2; stroke-linejoin: round; }
+.k-chart-dot { fill: var(--k-tone, var(--k-primary)); stroke: var(--k-bg); stroke-width: 2; }
+.k-chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 5;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--k-bg);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  transform: translateX(-50%);
+}
+.k-chart-table { max-height: 20rem; overflow-y: auto; }
+
 /* What makes up a whole: <div class="k-bar"> with a <span> for each part, its
    share as style="flex: 4 0 0" and its colour a tone or a named colour. */
 .k-bar {
@@ -853,6 +959,9 @@ span.k-pager-link[aria-disabled="true"] {
 .k-bar > span:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
 .k-bar > span:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
 @media (prefers-reduced-motion: reduce) { .k-bar > span { transition: none; } }
+.k-bar > .k-pick { cursor: pointer; }
+/* Pointed at (bar.js): the others fade. */
+.k-out [data-at]:not(.k-on) { opacity: 0.3; }
 
 /* A hint in a bubble above what is pointed at: class="k-tip" data-tip="…".
    In the page's colours the other way round, to stand out on anything. */

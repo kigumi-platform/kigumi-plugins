@@ -58,7 +58,7 @@ fmt:
 # without a go.work: a workspace hides missing sums, which then break
 # building a plugin on its own (make demo, images).
 mod:
-	@fail=0; for m in $$(git ls-files '*go.mod' | xargs -n1 dirname); do \
+	@fail=0; for m in $$(git ls-files -co --exclude-standard '*go.mod' | xargs -n1 dirname); do \
 		out=$$(cd $$m && GOWORK=off go mod tidy -diff 2>&1) || { echo "go mod tidy needed in $$m:"; echo "$$out" | head -20; fail=1; }; \
 	done; exit $$fail
 

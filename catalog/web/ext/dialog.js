@@ -25,7 +25,7 @@ function plain(v, what) {
 }
 
 // dialogOptions checks what extension d asks to open:
-// {element, title, size, data}. The title is the extension's by default.
+// {element, title, size, form, data}. The title is the extension's by default.
 export function dialogOptions(d, o) {
   const plugin = d.plugin;
   const element = String(o?.element ?? "");
@@ -35,7 +35,7 @@ export function dialogOptions(d, o) {
   const size = o?.size ?? "medium";
   if (!SIZES.has(size)) throw new TypeError("dialog size must be small, medium, large or full");
   const title = String(o?.title || d.title || "").slice(0, MAX_TITLE);
-  return { element, title, size, data: plain(o?.data, "data") ?? null };
+  return { element, title, size, form: o?.form === true, data: plain(o?.data, "data") ?? null };
 }
 
 // openDialog shows the dialog o and resolves with the result it closes with,
@@ -46,6 +46,14 @@ export function openDialog(o, mountBody) {
   return new Promise((resolve, reject) => {
     const dlg = document.createElement("dialog");
     dlg.className = `ext-dialog ext-dialog-${o.size}`;
+    // As tall as its content, up to its size. Once it has grown it stays so,
+    // or it would jump about while someone filters a list in it.
+    let tallest = 0;
+    const grown = new ResizeObserver(() => {
+      if (dlg.offsetHeight <= tallest) return;
+      tallest = dlg.offsetHeight;
+      dlg.style.setProperty("--grown", `${tallest}px`);
+    });
     const bar = document.createElement("header");
     bar.className = "ext-dialog-bar";
     const title = document.createElement("h2");
@@ -67,6 +75,7 @@ export function openDialog(o, mountBody) {
     const finish = () => {
       done = true;
       current = null;
+      grown.disconnect();
       try {
         undo?.();
       } finally {
@@ -94,8 +103,16 @@ export function openDialog(o, mountBody) {
       e.preventDefault();
       close();
     });
+    // So does a click beside it, unless what someone entered would be lost.
+    // One that began inside, to select text, is no such click.
+    let beside = false;
+    dlg.addEventListener("pointerdown", (e) => (beside = e.target === dlg));
+    dlg.addEventListener("click", (e) => {
+      if (beside && e.target === dlg && !o.form) close();
+    });
     document.body.append(dlg);
     dlg.showModal();
+    grown.observe(dlg);
     Promise.resolve(mountBody(body, close)).then(
       (f) => (done ? f?.() : (undo = f)),
       (err) => {

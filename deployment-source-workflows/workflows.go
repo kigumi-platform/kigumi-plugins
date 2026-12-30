@@ -24,6 +24,7 @@ type deployWorkflow struct {
 	Engine   string // the workflow.v1 provider that runs it
 	Version  string // the field holding the version
 	Revision string // the field holding the revision, "" for none
+	Image    string // the field holding the image, "" for none
 	EnvField string // the entity field holding the Environment, "" for none
 	// Targets are the entities it may be started for; only their runs
 	// count (README, "Whose deployment").
@@ -33,7 +34,7 @@ type deployWorkflow struct {
 // params are the fields of its runs the plugin reads.
 func (w *deployWorkflow) params() []string {
 	out := []string{w.Version}
-	for _, p := range []string{w.Revision, w.EnvField} {
+	for _, p := range []string{w.Revision, w.Image, w.EnvField} {
 		if p != "" {
 			out = append(out, p)
 		}
@@ -58,6 +59,7 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]deployWorkflow, bool, er
 				Deployment *struct {
 					Version     string `json:"version"`
 					Revision    string `json:"revision"`
+					Image       string `json:"image"`
 					Environment string `json:"environment"`
 				} `json:"deployment"`
 			} `json:"spec"`
@@ -69,7 +71,7 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]deployWorkflow, bool, er
 		ref := "workflow:" + cmp.Or(e.Metadata.Namespace, "default") + "/" + e.Metadata.Name
 		switch {
 		case !engineRE.MatchString(e.Spec.Engine), !paramRE.MatchString(d.Version),
-			d.Revision != "" && !paramRE.MatchString(d.Revision), d.Environment != "" && !paramRE.MatchString(d.Environment):
+			d.Revision != "" && !paramRE.MatchString(d.Revision), d.Image != "" && !paramRE.MatchString(d.Image), d.Environment != "" && !paramRE.MatchString(d.Environment):
 			slog.Warn("ignoring a deploy workflow whose spec.engine or spec.deployment cannot be read", "workflow", ref)
 			return
 		}
@@ -79,7 +81,7 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]deployWorkflow, bool, er
 				targets = append(targets, e.Spec.Targets[i])
 			}
 		}
-		out = append(out, deployWorkflow{Ref: ref, Engine: e.Spec.Engine, Version: d.Version, Revision: d.Revision, EnvField: d.Environment, Targets: targets})
+		out = append(out, deployWorkflow{Ref: ref, Engine: e.Spec.Engine, Version: d.Version, Revision: d.Revision, Image: d.Image, EnvField: d.Environment, Targets: targets})
 	})
 	return out, complete, err
 }

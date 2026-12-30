@@ -26,7 +26,7 @@ It isn't highly available itself: everything is on one machine, and there is one
 3. Add an admin. You choose the password at the prompt:
 
    ```sh
-   docker compose exec kigumi-0 kigumi plugins exec -c /etc/kigumi/kigumi.yml auth-basic \
+   docker compose exec kigumi-0 kigumi plugin exec -c /etc/kigumi/kigumi.yml auth-basic \
      users add admin --groups admins
    ```
 

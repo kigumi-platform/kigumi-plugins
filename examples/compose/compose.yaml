@@ -20,7 +20,7 @@ services:
     environment:
       KIGUMI_BASE_URL: http://127.0.0.1:${KIGUMI_PORT:-8080} # server.baseUrl in kigumi.yml
     # The images have these checks too, but Podman loses them when it pulls.
-    healthcheck: {test: [CMD, kigumi, plugins, health], interval: 10s, timeout: 5s, start_period: 60s}
+    healthcheck: {test: [CMD, kigumi, plugin, health], interval: 10s, timeout: 5s, start_period: 60s}
     volumes:
       - ./kigumi.yml:/etc/kigumi/kigumi.yml:ro
       - kigumi-data:/data

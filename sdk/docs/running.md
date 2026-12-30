@@ -119,7 +119,7 @@ If the work reports entity status, call the reporter's `Reset` at its end. Other
 
 - **`Keys`** keeps a key all replicas share, such as the one you sign cookies with. It makes the key on first use, and `Replace` makes another. A key that protects records in the same database belongs in a file instead.
 - **`EnsureKeyFile`** reads such a key from a file, and makes the file when there is none. **`KeyFile`** only reads it, for a key an administrator gives you. Both refuse a key shorter than 32 bytes.
-- **`Use`** opens the store for a command of your plugin, such as one that adds a user. It works while the plugin runs. People run it with `kigumi plugins exec <plugin> <command>`.
+- **`Use`** opens the store for a command of your plugin, such as one that adds a user. It works while the plugin runs. People run it with `kigumi plugin exec <plugin> <command>`.
 
 ### SQL for both
 

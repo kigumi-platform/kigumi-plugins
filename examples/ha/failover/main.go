@@ -336,7 +336,7 @@ func (t *test) run(only string) error {
 		return err
 	}
 	if _, err := t.engine("kigumi-0", password+"\n"+password+"\n", func(id string) []string {
-		return []string{"exec", "-i", id, "/usr/local/bin/kigumi", "plugins", "exec", "-c", "/etc/kigumi/kigumi.yml", "auth-basic", "users", "add", "admin", "--groups", "admins"}
+		return []string{"exec", "-i", id, "/usr/local/bin/kigumi", "plugin", "exec", "-c", "/etc/kigumi/kigumi.yml", "auth-basic", "users", "add", "admin", "--groups", "admins"}
 	}); err != nil {
 		return err
 	}

@@ -16,7 +16,11 @@ import { notifier } from "./notify.js";
 import { handlePicker } from "./pickers.js";
 import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
 
-const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
+const MAX_DIALOG = 10000; // pixels; the dialog's size limits it further
+
+// allow-forms lets an extension hear its forms submitted. They send nothing
+// themselves: the frame's Content-Security-Policy has form-action 'none'.
+const SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads";
 
 // openSandbox puts frame (an iframe not yet in the page) in place, starts
 // the extension d in it with the given layout and resolves with the port
@@ -178,7 +182,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
 // openFramedDialog opens the dialog a sandboxed extension d asks for, its
 // element sandboxed in a frame that fills the dialog's box, and resolves
 // with its result.
-function openFramedDialog(d, data, options) {
+export function openFramedDialog(d, data, options) {
   let o;
   try {
     o = dialogOptions(d, options);
@@ -199,7 +203,10 @@ function openFramedDialog(d, data, options) {
         dialog: { data: o.data },
         signal: stop.signal,
         place: (f) => body.replaceChildren(f),
-        onMessage: (m) => m?.type === "dialog-close" && close(m.result),
+        onMessage: (m) => {
+          if (m?.type === "dialog-close") close(m.result);
+          else if (m?.type === "resize") frame.style.height = `${Math.min(Math.max(0, Math.ceil(Number(m.height) || 0)), MAX_DIALOG)}px`;
+        },
       });
     } catch (err) {
       stop.abort();

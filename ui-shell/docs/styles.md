@@ -13,6 +13,7 @@ Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
 | `.k-card` | A box. |
 | `.k-card-foot` | A card's last line, such as its owner. It lines up across cards in a row. |
 | `.k-grid` | Cards side by side. |
+| `.k-grid.k-grid-wide` | Fewer and wider ones, two beside each other on most screens. |
 | `.k-split` | A side column beside the main one: `<div class="k-split"><nav>…</nav><div>…</div></div>`. It stays in view. A third child is a column on the right, hidden below 1100 px. |
 | `.k-toolbar` | Controls in a row. |
 | `.k-list` | A `ul` of short things under each other, with lines between them and no bullets. |
@@ -57,6 +58,19 @@ For a level or a category, where a tone would say good or bad, use a named colou
 </div>
 ```
 
+`.k-counts` is a list of links with a count each, to pick one of them. Mark the picked one with `aria-current="true"`:
+
+```html
+<ul class="k-counts">
+  <li><a class="k-color-bronze" href="?level=bronze"><strong>3</strong>Bronze</a></li>
+  <li><a class="k-color-gold" href="?level=gold"><strong>1</strong>Gold</a></li>
+</ul>
+```
+
+[`bar.js`](plugin-pages.md#barjs) draws the bar for you, and makes its parts clickable. For numbers that change over time, use [`chart.js`](plugin-pages.md#chartjs).
+
+While you load something again, set `aria-busy="true"` on it. It stays, faded, until you remove the attribute.
+
 `.k-tip` shows its `data-tip` in a small bubble when people point at it, or reach it with the keyboard. Keep it to a few words. Phones have no pointer, and screen readers can miss it, so say anything people need somewhere else too, such as in `aria-label`.
 
 ## Forms and buttons
@@ -64,7 +78,9 @@ For a level or a category, where a tone would say good or bad, use a named colou
 | Class | Use it for |
 |---|---|
 | `.k-form` | Fields under each other, full width. Without it, fields don't stack. |
+| `.k-toolbar.k-fields` | Filters with their labels above them. The buttons line up with the fields. |
 | `.k-toolbar` in a `.k-form` | Buttons that keep their own width, such as Back and Next. |
+| `input type="file"` | A file. It needs no class: its button looks like a secondary one. |
 | `button.secondary` | A less important action. |
 | `button.danger` | An action that destroys something or can't be undone. |
 | `.k-small` | Small controls. Put it on one, or on what holds them, such as filters. |
@@ -80,6 +96,9 @@ For a level or a category, where a tone would say good or bad, use a named colou
 | `.k-actions` | The last `th` and `td`: a row's actions, only as wide as they need. |
 | `.k-num` | A number, such as the `th` and `td` of a column of them. Digits line up at the row's end. |
 | `.k-middle` | On a `table` of one-line rows: centres the cells vertically. |
+| `.k-wide-only` | A less important column, on its `th` and `td`. Phones leave it out. |
+| `.k-lines` | A list of a few short lines in one cell. |
+| `.k-scroll` | A box around a wide table, so that it scrolls and the page doesn't. |
 
 For long lists, use [`pager.js`](plugin-pages.md#pagerjs). It draws `.k-pager` with its parts: `.k-pager-range`, `.k-pager-pages`, `.k-pager-gap` and, for pages that are links, `.k-pager-link`. The current page has `aria-current="page"`. Arrows that lead nowhere are disabled, not hidden.
 

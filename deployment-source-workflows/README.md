@@ -28,6 +28,7 @@ spec:
   deployment:
     version: VERSION         # the form field with the version
     revision: GIT_SHA        # optional: the commit
+    image: IMAGE             # optional: the image, such as ghcr.io/acme/receipts:1.4.2
     environment: ENVIRONMENT # optional: the field with the Environment
 ```
 

@@ -174,4 +174,4 @@ These log lines have `audit=true`, for your log pipeline or SIEM:
 
 Inboxes, people's choices, silences, the delivery record and what platform health has told are in `store.db` in the plugin's data directory, or in [PostgreSQL](../../../kigumi/docs/configuration/database.md).
 
-When the database is away, `kigumi plugins status notifications` shows `StoreReady` as false. A plugin that sends a notification then gets `503`, and should try again.
+When the database is away, `kigumi plugin status notifications` shows `StoreReady` as false. A plugin that sends a notification then gets `503`, and should try again.

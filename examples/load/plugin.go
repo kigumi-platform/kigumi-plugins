@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -26,8 +25,8 @@ const (
 )
 
 const manifest = `{
-  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test, and has made-up deployments",
-  "provides": ["deployment-source.v1"],
+  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test, and has made-up deployments and software",
+  "provides": ["deployment-source.v1", "software-source.v1"],
   "configSchema": {"type": "object", "additionalProperties": false, "required": ["control"], "properties": {"control": {"type": "string", "description": "The socket it takes orders on"}}},
   "events": {"publishes": [{"type": "load-events.tick.v1", "description": "Nothing happened", "visibility": "browser"}]}
 }`
@@ -88,6 +87,9 @@ func servePlugin() error {
 			time.Sleep(toolTakes)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(deployments(r.URL.Query().Get("entity"), time.Now()))
+		case "POST /_kigumi/cap/software-source.v1/software/query":
+			time.Sleep(toolTakes)
+			softwareQuery(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -102,10 +104,10 @@ const toolTakes = 5 * time.Millisecond
 func deployments(ref string, now time.Time) map[string]any {
 	ans := map[string]any{"source": map[string]any{"title": "Load test"}, "items": []any{}}
 	if strings.HasPrefix(ref, "instance:") {
-		h := fnv.New32a()
-		_, _ = io.WriteString(h, ref)
-		at := now.AddDate(0, 0, -int(h.Sum32()%100)).UTC().Format(time.RFC3339)
-		d := map[string]any{"id": ref, "version": "1.0.0", "status": "succeeded", "startedAt": at, "finishedAt": at}
+		at := now.AddDate(0, 0, -hashed(ref)%100).UTC().Format(time.RFC3339)
+		image, digest := imageOf(ref)
+		d := map[string]any{"id": ref, "version": "1.0.0", "status": "succeeded", "startedAt": at, "finishedAt": at,
+			"images": []any{map[string]any{"image": image + ":1.0.0", "digest": digest}}}
 		ans["current"], ans["items"] = d, []any{d}
 	}
 	return ans

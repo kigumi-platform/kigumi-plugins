@@ -75,6 +75,9 @@ The plugins in this repository take it from the folder next to them instead, wit
 |---|---|
 | [`picker`](docs/providing.md#picker) | Suggests values for form fields. |
 | [`facts`](docs/providing.md#facts) | Offers facts about entities, such as for scorecards. |
+| [`software`](docs/providing.md#software) | Tells what software images and services contain. |
+| [`sbom`](docs/providing.md#sbom) | Reads SBOMs. |
+| [`imageref`](docs/providing.md#imageref) | Reads the names of images. |
 | [`workflowsecrets`](docs/providing.md#workflowsecrets) | Finds where the secrets a Workflow names are kept, for its runs. |
 | [`workflowfields`](docs/providing.md#workflowfields) | Reads and checks a Workflow's entity and picker fields. |
 | [`workflowruns`](docs/providing.md#workflowruns) | Holds what every workflow engine does alike. |

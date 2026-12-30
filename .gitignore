@@ -11,6 +11,9 @@ bin/
 /*/registry
 /*/scm
 /*/scorecards
+/*/end-of-life
+/*/software-source-prometheus
+/*/software-source-upload
 /*/secrets
 /*/secret-store-vault
 /*/catalog-api-docs

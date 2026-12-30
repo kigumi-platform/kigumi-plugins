@@ -228,7 +228,7 @@ var knownIcons = spec.Icons
 var pageIcons = []string{
 	"more", "edit", "copy", "download", "external", "folder", // actions
 	"x", "alert", "star", // states
-	"braces", "terminal", "monitor", "globe", "clock", // things
+	"braces", "terminal", "monitor", "globe", // things
 }
 
 func TestSessionsPage(t *testing.T) {
