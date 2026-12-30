@@ -1,7 +1,7 @@
 {{define "entityhead"}}
 {{with .Entity}}
 {{if not $.Tone.Bar}}{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
-{{end}}{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge" title="Lifecycle">{{.}}</span>{{end}}{{with $.Tone.Badge}} <span class="k-badge k-tone-{{$.Tone.Tone}}">{{.}}</span>{{end}}</p>
+{{end}}{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge" title="Lifecycle">{{.}}</span>{{end}}{{with $.Tone.Badge}} <span class="k-badge k-tone-{{$.Tone.Tone}}">{{.}}</span>{{end}}{{range $.HeadBadges}} <span data-badge="{{.}}"></span>{{end}}</p>
 <div class="k-title">
 <h1{{if $.Face}} class="person"{{end}}>{{with $.Face}}{{template "avatar" .}}{{end}}<span>{{template "label" .}}{{template "aka" .}}</span></h1>
 {{with $.Star}}<button type="button" class="secondary entity-star" data-k-star="{{.API}}" aria-pressed="{{.Starred}}" title="{{if .Starred}}Starred: click to unstar{{else}}Star: list it first in pickers and under Starred{{end}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-star"/></svg><span>{{if .Starred}}Starred{{else}}Star{{end}}</span></button>
@@ -34,7 +34,7 @@
 {{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity" data-entity="{{$.Entity.Ref}}">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
 {{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}{{with .Badge}} data-badge="{{.}}"{{end}}>{{.Title}}</a>
-{{end}}</nav>{{if $.TabBadges}}
+{{end}}</nav>{{if $.HasBadges}}
 <script type="module" src="{{$.Prefix}}/assets/badges.js"></script>{{end}}
 {{end}}
 {{end}}

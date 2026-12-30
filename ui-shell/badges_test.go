@@ -58,6 +58,8 @@ const shown = (a) => a.querySelectorAll("[data-k-badge]").map((b) => b.children[
 
 const el = element({ count: 2, tone: "danger", label: "2 failed" });
 assert.equal(el.className, "k-badge k-tone-danger");
+assert.equal(element({ text: "Gold", tone: "ok", color: "gold", label: "x" }).className, "k-badge k-color-gold");
+assert.equal(element({ text: "Gold", tone: "ok", color: "url(x)", label: "x" }).className, "k-badge k-tone-ok");
 assert.equal(el.title, "2 failed");
 assert.equal(el.children[0].attrs["aria-hidden"], "true");
 assert.equal(el.children[1].textContent, ", 2 failed");

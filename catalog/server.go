@@ -52,7 +52,8 @@ type config struct {
 	Styles    *kindStyles // how the kinds are drawn (config kindStyles)
 	Layouts   []pageLayout
 	Tones     []toneRule
-	PageEmpty string // entityPage.empty
+	PageEmpty string   // entityPage.empty
+	Badges    []string // entityPage.badges, of the header
 	// ListDefaults are the entity list's filters when the query does not
 	// name them (config entityList.defaults), by filter name.
 	ListDefaults map[string]string
@@ -87,6 +88,7 @@ type server struct {
 	idx          atomic.Pointer[index]             // nil until configured and the first poll done
 	layouts      atomic.Pointer[[]pageLayout]      // entity page layouts (config entityPage)
 	tones        atomic.Pointer[[]toneRule]        // entity page tones (config entityPage)
+	headBadges   atomic.Pointer[[]string]          // entityPage.badges
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
@@ -168,6 +170,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/entities/query", s.handleQuery)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/ancestors", s.handleAncestors)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/outline", s.handleOutline)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/repositories/lookup", s.handleRepositoryLookup)
@@ -270,6 +273,7 @@ func parseConfig(raw []byte) (*config, error) {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
 			Empty   string       `json:"empty"`
+			Badges  []string     `json:"badges"`
 		} `json:"entityPage"`
 		EntityList *struct {
 			Defaults map[string]string `json:"defaults"`
@@ -341,7 +345,10 @@ func parseConfig(raw []byte) (*config, error) {
 		if e := in.EntityPage.Empty; e != "" && !slices.Contains(empties, e) {
 			return nil, fmt.Errorf("invalid entityPage.empty: must be hide or show, got %q", e)
 		}
-		c.Layouts, c.Tones, c.PageEmpty = in.EntityPage.Layouts, in.EntityPage.Tones, in.EntityPage.Empty
+		if err := checkHeadBadges("entityPage", in.EntityPage.Badges); err != nil {
+			return nil, fmt.Errorf("invalid %w", err)
+		}
+		c.Layouts, c.Tones, c.PageEmpty, c.Badges = in.EntityPage.Layouts, in.EntityPage.Tones, in.EntityPage.Empty, in.EntityPage.Badges
 	}
 	if in.EntityList != nil && in.EntityList.Defaults != nil {
 		if err := checkListDefaults(in.EntityList.Defaults); err != nil {
@@ -367,6 +374,7 @@ func (s *server) applyConfig(raw []byte) error {
 	s.createHref.Store(&c.PickerCreateHref)
 	s.tones.Store(&c.Tones)
 	s.pageEmpty.Store(&c.PageEmpty)
+	s.headBadges.Store(&c.Badges)
 	s.styles.Store(c.Styles)
 	if len(c.Styles.clashes) > 0 {
 		s.health.Set("KindStyles", false, "Clashes", strings.Join(c.Styles.clashes, "; "))

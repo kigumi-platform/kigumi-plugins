@@ -279,7 +279,7 @@ func (p *preview) stand(st *set, c *card, w *world) (out map[string]standing, do
 		for i, e := range es {
 			refs[i] = e.ref()
 		}
-		known, ferr := p.s.factsOf(p.ctx, st.facts, refs, names, false)
+		known, _, ferr := p.s.factsOf(p.ctx, st.facts, refs, names, false)
 		if ferr != nil {
 			slog.WarnContext(p.ctx, "trying a change without the facts kept", "err", ferr)
 		}

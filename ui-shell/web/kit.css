@@ -266,6 +266,14 @@ table.k-middle :is(th, td) {
   vertical-align: middle;
 }
 
+/* A number, such as a column of them on its th and td: at the row's end, with
+   digits that line up. */
+.k-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A row's actions, such as its .k-menu: the last column, as narrow as its
    content and at the row's end. <th class="k-actions"> and <td class="k-actions"> */
 th.k-actions,
@@ -744,11 +752,139 @@ span.k-pager-link[aria-disabled="true"] {
   --k-tone: var(--k-danger);
 }
 
-.k-badge:is(.k-tone-info, .k-tone-ok, .k-tone-warning, .k-tone-danger) {
+/* Named colours, for levels and the like, where a tone would say good or bad:
+   each a shade that reads well in its theme. Always show the name too. */
+/* Some are dark in light mode, to be read as text: --k-fill is the colour
+   itself, for what has no text of that colour on it. */
+.k-color-gray { --k-tone: light-dark(#5f6b7a, #a3adba); }
+.k-color-red { --k-tone: light-dark(#c62828, #ff7b72); }
+.k-color-orange { --k-tone: light-dark(#c2500a, #ff9d5c); }
+.k-color-yellow { --k-tone: light-dark(#8f6a00, #eac54f); --k-fill: light-dark(#e3b71c, #eac54f); }
+.k-color-lime { --k-tone: light-dark(#5a7a00, #b5d334); --k-fill: light-dark(#8db600, #b5d334); }
+.k-color-green { --k-tone: light-dark(#1a7f4b, #4cc38a); }
+.k-color-teal { --k-tone: light-dark(#0b7a75, #3fc9c0); }
+.k-color-blue { --k-tone: light-dark(#0b6bcb, #6cb6ff); }
+.k-color-purple { --k-tone: light-dark(#7a3fc4, #c297ff); }
+.k-color-pink { --k-tone: light-dark(#bf2c78, #ff8cc2); }
+.k-color-bronze { --k-tone: light-dark(#96501f, #e09c6c); --k-fill: light-dark(#a35a2a, #b86f3c); }
+.k-color-silver { --k-tone: light-dark(#5d6673, #c3cad4); --k-fill: light-dark(#9aa6b4, #c3cad4); }
+.k-color-gold { --k-tone: light-dark(#8a6400, #f2c744); --k-fill: light-dark(#e0a90f, #f2c744); }
+
+.k-badge:is(.k-tone-info, .k-tone-ok, .k-tone-warning, .k-tone-danger, [class*="k-color-"]) {
   color: color-mix(in oklab, var(--k-tone) 78%, var(--k-fg));
-  background: color-mix(in oklab, var(--k-tone) 12%, var(--k-surface));
-  border-color: color-mix(in oklab, var(--k-tone) 40%, var(--k-line));
+  background: color-mix(in oklab, var(--k-fill, var(--k-tone)) 12%, var(--k-surface));
+  border-color: color-mix(in oklab, var(--k-fill, var(--k-tone)) 40%, var(--k-line));
 }
+
+/* A list of short things under each other, without bullets. */
+.k-list {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.k-list > li { margin: 0; padding: 0.6rem 0; }
+.k-list > li + li { border-top: 1px solid var(--k-line); }
+.k-list > li:first-child { padding-top: 0; }
+.k-list > li > .k-title { justify-content: space-between; margin: 0; }
+
+/* A result to see at a glance, as a grade on an exam paper: the mark, and
+   beside it what it is for. The mark grows with its text. */
+.k-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin: 0.25rem 0 1rem;
+}
+.k-result > :not(.k-mark) { flex: 1 1 12rem; min-width: 0; }
+.k-result :is(h2, h3, p) { margin: 0; }
+.k-result .k-progress + p { margin-top: 0.4rem; }
+/* Several in a list: smaller marks of one width, so what is beside them
+   lines up and none outweighs the page. */
+.k-list > li > .k-result { align-items: flex-start; margin: 0.25rem 0; }
+.k-list > li > .k-result > .k-mark { min-width: 5rem; min-height: 3.75rem; padding: 0.25rem 0.6rem; font-size: 1rem; }
+.k-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 3.5rem;
+  min-height: 3.5rem;
+  max-width: 100%;
+  padding: 0.4rem 0.9rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  color: color-mix(in oklab, var(--k-tone, var(--k-muted)) 78%, var(--k-fg));
+  background: color-mix(in oklab, var(--k-fill, var(--k-tone, var(--k-muted))) 16%, var(--k-surface));
+  border: 1px solid color-mix(in oklab, var(--k-fill, var(--k-tone, var(--k-muted))) 45%, var(--k-line));
+  border-radius: var(--k-radius);
+}
+
+/* How far something is: a <progress> in its tone or colour. */
+.k-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.4rem;
+  margin: 0.45rem 0 0;
+  overflow: hidden;
+  background: var(--k-line);
+  border: 0;
+  border-radius: 999px;
+}
+.k-progress::-webkit-progress-bar { background: var(--k-line); }
+.k-progress::-webkit-progress-value { background: var(--k-fill, var(--k-tone, var(--k-primary))); border-radius: 999px; }
+.k-progress::-moz-progress-bar { background: var(--k-fill, var(--k-tone, var(--k-primary))); border-radius: 999px; }
+
+/* What makes up a whole: <div class="k-bar"> with a <span> for each part, its
+   share as style="flex: 4 0 0" and its colour a tone or a named colour. */
+.k-bar {
+  display: flex;
+  gap: 2px;
+  height: 0.6rem;
+  min-width: 6rem;
+  border-radius: 999px;
+  background: var(--k-line);
+}
+.k-bar-large { height: 1.1rem; }
+.k-bar > span { min-width: 3px; background: var(--k-fill, var(--k-tone, var(--k-muted))); transition: opacity 0.12s; }
+.k-bar > span:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
+.k-bar > span:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .k-bar > span { transition: none; } }
+
+/* A hint in a bubble above what is pointed at: class="k-tip" data-tip="…".
+   In the page's colours the other way round, to stand out on anything. */
+.k-tip { position: relative; }
+.k-tip:is(:hover, :focus-visible)::before,
+.k-tip:is(:hover, :focus-visible)::after {
+  position: absolute;
+  left: 50%;
+  z-index: 5;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.k-tip:is(:hover, :focus-visible)::after {
+  content: attr(data-tip);
+  bottom: calc(100% + 0.4rem);
+  padding: 0.25rem 0.55rem;
+  color: var(--k-bg);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: var(--k-fg);
+  border-radius: var(--k-radius);
+}
+.k-tip:is(:hover, :focus-visible)::before {
+  content: "";
+  bottom: calc(100% + 0.1rem);
+  border: 0.32rem solid transparent;
+  border-block: 0.32rem solid var(--k-fg);
+  border-block-end-width: 0;
+}
+
 /* k-pulse: something waits for a person, such as a run waiting for
    approval: a slow glow in its tone, still for who asks for less motion. */
 .k-pulse { animation: k-pulse 1.6s ease-in-out infinite; }
@@ -1386,6 +1522,13 @@ kigumi-shell[tone="danger"] {
 }
 
 .k-title > :is(h1, h2, h3) { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.k-title > .k-toolbar { margin: 0; }
+
+/* On a phone, a page's actions go below its title when both don't fit. */
+@media (max-width: 640px) {
+  .k-title:has(> h1) { flex-wrap: wrap; }
+  .k-title > h1 { flex-basis: auto; }
+}
 
 /* A side column beside the main one, such as a list of pages:
    <div class="k-split"><nav>…</nav><div>…</div></div>. The side stays in view

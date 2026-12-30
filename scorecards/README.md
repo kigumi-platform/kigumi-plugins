@@ -4,8 +4,6 @@ Measures your services against the standards you write as code, such as what a s
 
 A standard is a `Scorecard` entity: which entities it is for, its checks, and the levels they lead to. It lives in git and is reviewed like any other change. It measures and blocks nothing.
 
-> **In progress.** This version measures entities and answers their results in the API. Results on the entities' pages come next.
-
 ## Quick start
 
 Add the plugin, and tell the catalog about its kinds:
@@ -199,7 +197,29 @@ metadata:
     - {role: everyone, permissions: [catalog.entity.read]}
 ```
 
-## Results
+## Where people see results
+
+**On an entity's page,** the Scorecards card on the Overview shows its level on each scorecard, how many checks pass and what to fix for the next level. The one with `badge: true` comes first. "See all checks" opens every check with the facts behind it, and the history. A tab shows the same as the dialog.
+
+A scorecard with `badge: true` can show its level beside the entity's kind. [Put `scorecards/level` in the catalog's `entityPage.badges`](../catalog/docs/entity-pages.md) for that.
+
+**On the Scorecards page,** in the menu, you see one scorecard for the whole catalog:
+
+- How many entities are at each level. Point at a level to see it in every bar, or at a part of a bar for its numbers.
+- The goals, with how many entities are there already.
+- The checks that most entities still have to fix.
+- The levels in each system, domain or team, the ones with most to do first. An entity counts in every system and domain it is inside.
+- The entities, with what each one fixes next.
+
+Filter by team, by the system or domain they are part of, or by name. Click a level, a part of a bar or a check to list only its entities. The address holds what you chose, so you can share it. "Download CSV" has the entities you listed, on all pages.
+
+Everyone sees only what they can read in the catalog, and the numbers count only that. So two people can see different numbers.
+
+### Check again
+
+Every scorecard is applied to the whole catalog each hour, and to an entity seconds after it changes. "Check again" does it for a scorecard right away, at most once a minute. It needs the permission `scorecards.check.start` on the Scorecard. The [audit trail](../audit/README.md) records it as `scorecards.check.start`.
+
+## Results in the API
 
 The plugin keeps how each entity does on each scorecard that is for it:
 
@@ -211,11 +231,12 @@ curl -H "Authorization: Bearer $TOKEN" https://kigumi.example.com/api/_cap/score
 {"complete": true, "items": [{
   "scorecard": "scorecard.scorecard.kigumi:kigumi-system/production-ready",
   "state": "rated", "level": "silver", "score": 66, "since": "2027-03-02T09:14:00Z",
+  "next": {"level": "gold", "checks": ["no-critical-vulnerabilities"]},
   "checks": [{"id": "no-critical-vulnerabilities", "status": "fail", "facts": [{"name": "vulnerabilities.critical", "value": 2, "observedAt": "2027-03-02T09:14:00Z"}]}]
 }]}
 ```
 
-You see results of entities you can read, on scorecards you can read. The value of a sensitive fact is never shown.
+`next` is the level above, and the checks to fix for it. You see results of entities you can read, on scorecards you can read. The value of a sensitive fact is never shown.
 
 ### When results change
 
@@ -224,6 +245,7 @@ You see results of entities you can read, on scorecards you can read. The value 
 | An entity changes, or a plugin tells that its facts did | In a few seconds |
 | Hundreds of entities change at once | In a minute or two |
 | A scorecard, its scale or an exemption changes, or an exemption or a `startsOn` date comes due | In a few seconds, and longer for a large catalog |
+| A plugin that offers facts was down or still starting, and is back | In a minute or two, and up to an hour after a long time away |
 | Something no event told of, such as a fact that got too old | Within an hour |
 
 **When a plugin that offers facts is down,** its last facts count until they are too old, also after a restart. Then the check is unknown. While the catalog is still loading, no result changes.

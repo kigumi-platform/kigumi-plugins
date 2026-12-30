@@ -2,11 +2,16 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -208,6 +213,120 @@ func (x *index) onHierarchy() []*Entity {
 		}
 	}
 	return out
+}
+
+// maxOutlineKinds is how many kinds one listOutline may ask for.
+const maxOutlineKinds = 50
+
+// outlineItem is an entity of the listOutline answer.
+type outlineItem struct {
+	Ref       string   `json:"ref"`
+	Title     string   `json:"title,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Ancestors []string `json:"ancestors,omitempty"`
+}
+
+// handleOutline answers listOutline: every entity of some kinds in short,
+// as the caller may read them.
+func (s *server) handleOutline(w http.ResponseWriter, r *http.Request) {
+	x := s.ready(w)
+	if x == nil {
+		return
+	}
+	asked := r.URL.Query()["kind"]
+	if len(asked) == 0 || len(asked) > maxOutlineKinds {
+		badRequest(w, "kind: 1 to "+strconv.Itoa(maxOutlineKinds)+" kinds")
+		return
+	}
+	kinds := map[string]bool{}
+	for _, k := range asked {
+		kinds[x.filterKind(k)] = true
+	}
+	rs := &readSet{}
+	if token := callerIdentity(r); token != "" {
+		// About the whole catalog, as the list page asks: what is kept for
+		// the person answers it, and nothing has to gather what the entities
+		// refer to.
+		var err error
+		if rs, err = s.readable(r.Context(), token, x, x.entities, ""); err != nil {
+			permissionUnavailable(w)
+			return
+		}
+	}
+	body, tag := x.outlines.answer(x, kinds, rs)
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
+// outlines keeps an index's last big listOutline answers, which are the same
+// for everyone who may read the same.
+type outlines struct {
+	mu   sync.Mutex
+	kept []outline // the last used first
+}
+
+type outline struct {
+	about [sha256.Size]byte // the kinds, and what may be read
+	body  []byte
+	tag   string
+}
+
+const (
+	outlinesKept = 3
+	bigOutline   = 1000 // entities; a smaller answer is quicker made than looked up
+)
+
+func (o *outlines) answer(x *index, kinds map[string]bool, rs *readSet) ([]byte, string) {
+	h := sha256.New()
+	fmt.Fprintf(h, "%q %t ", slices.Sorted(maps.Keys(kinds)), rs.enforced)
+	binary.Write(h, binary.LittleEndian, []uint64(rs.read))
+	about := [sha256.Size]byte(h.Sum(nil))
+	o.mu.Lock()
+	if i := slices.IndexFunc(o.kept, func(k outline) bool { return k.about == about }); i >= 0 {
+		k := o.kept[i]
+		o.kept = slices.Insert(slices.Delete(o.kept, i, i+1), 0, k)
+		o.mu.Unlock()
+		return k.body, k.tag
+	}
+	o.mu.Unlock()
+	body, tag, n := outlineAnswer(x, kinds, rs)
+	if n >= bigOutline {
+		o.mu.Lock()
+		o.kept = slices.Insert(o.kept, 0, outline{about, body, tag})
+		o.kept = slices.Delete(o.kept, min(outlinesKept, len(o.kept)), len(o.kept))
+		o.mu.Unlock()
+	}
+	return body, tag
+}
+
+// outlineAnswer is the listOutline answer of the entities of kinds as rs may
+// read them, its ETag, and how many they are.
+func outlineAnswer(x *index, kinds map[string]bool, rs *readSet) ([]byte, string, int) {
+	items := []outlineItem{}
+	for i, e := range x.entities {
+		if !rs.canAt(int32(i)) || !kinds[e.KindRef()] {
+			continue
+		}
+		it := outlineItem{Ref: strings.ToLower(e.Ref()), Title: e.Metadata.Title, Ancestors: readableAncestors(x, rs, e)}
+		for _, rel := range e.Relations {
+			if rel.Type != "ownedBy" {
+				continue
+			}
+			if t := x.get(rel.TargetRef); t == nil || rs.can(t) {
+				it.Owner = strings.ToLower(rel.TargetRef)
+			}
+			break
+		}
+		items = append(items, it)
+	}
+	b, _ := json.Marshal(map[string]any{"items": items, "complete": x.complete})
+	sum := sha256.Sum256(b)
+	return b, `"` + hex.EncodeToString(sum[:16]) + `"`, len(items)
 }
 
 // ancestorsAnswer is the listAncestors answer of entities as rs may read

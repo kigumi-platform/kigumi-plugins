@@ -238,6 +238,7 @@ plugins:
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything
       entityPage:
+        badges: [scorecards/level]       # beside the kind: the level on the platform's scorecard
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
             match: { kinds: [api] }
@@ -254,8 +255,10 @@ plugins:
               - { ref: workflows/workflows, empty: show }   # workflows come and go: keep the tab where people look for it
               - workflows/runs
               - docs/docs
+            hide: [scorecards/scorecards]   # the card has every check behind its button
             cards:                       # what it is and where to go first, then how it connects, then its runs
-              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row on an entity without links
+              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]   # grow: Metadata takes the row without a scorecard
+              - { ref: catalog/links, width: full }
               - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }

@@ -156,10 +156,12 @@ type view struct {
 	// when none applies).
 	Layout pageLayout
 	Tone   toneRule
-	Ext    *extension
-	Graph  *graphView
-	styles *kindStyles // how kinds are drawn
-	Depth  int
+	// HeadBadges are the badge.v1 badges beside its kind, plugin/id.
+	HeadBadges []string
+	Ext        *extension
+	Graph      *graphView
+	styles     *kindStyles // how kinds are drawn
+	Depth      int
 	// Deps are the sections of the dependencies or contains tab, DepsName
 	// that tab's name and DepsNone what it says with no sections.
 	Deps               []depSection
@@ -1020,6 +1022,11 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 		// What runs in one environment, or none, has no instances.
 		v.Tabs = slices.DeleteFunc(v.Tabs, func(t item) bool { return t.Ref == "catalog/instances" })
 	}
+	if v.HeadBadges = v.Layout.Badges; v.HeadBadges == nil {
+		if p := s.headBadges.Load(); p != nil {
+			v.HeadBadges = *p
+		}
+	}
 	if p := s.tones.Load(); p != nil {
 		if t := toneFor(*p, sel); t != nil {
 			v.Tone = *t
@@ -1065,10 +1072,10 @@ func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index,
 	render(w, http.StatusOK, "extension", v)
 }
 
-// TabBadges reports whether a tab shows a badge.v1 badge, so the page loads
-// what asks for them.
-func (v *view) TabBadges() bool {
-	return slices.ContainsFunc(v.Tabs, func(t item) bool { return t.Badge != "" })
+// HasBadges reports whether the header or a tab shows a badge.v1 badge, so
+// the page loads what asks for them.
+func (v *view) HasBadges() bool {
+	return len(v.HeadBadges) > 0 || slices.ContainsFunc(v.Tabs, func(t item) bool { return t.Badge != "" })
 }
 
 // TabHref is the link to tab t of e.

@@ -37,7 +37,49 @@ type resultJSON struct {
 	Scorecard string `json:"scorecard"`
 	standingJSON
 	Since  time.Time         `json:"since"`
+	Next   *nextJSON         `json:"next,omitempty"`
 	Checks []checkResultJSON `json:"checks"`
+}
+
+// nextJSON is what it takes to reach the level above.
+type nextJSON struct {
+	Level  string   `json:"level"`
+	Score  *int     `json:"score,omitempty"`
+	Checks []string `json:"checks"`
+}
+
+// next is what it takes from p to the level above on c, nil at the highest
+// and where there is no level.
+func (c *card) next(p place, checks []keptCheck) *nextJSON {
+	at := c.scale.index(p.level) + 1 // the first, below it
+	if p.state != rated || at >= len(c.scale.levels) {
+		return nil
+	}
+	l := c.scale.levels[at]
+	out := &nextJSON{Level: l.ID, Checks: []string{}}
+	if c.method == byScore && l.MinScore != nil && p.score < *l.MinScore {
+		out.Score = l.MinScore
+	}
+	open := map[string]bool{}
+	for _, k := range checks {
+		open[k.ID] = k.Status == failed || k.Status == notKnown
+	}
+	var needed, more []*check
+	for _, k := range c.checks {
+		switch {
+		case !open[k.id]:
+		case k.level >= 0 && k.level <= at:
+			needed = append(needed, k)
+		case out.Score != nil:
+			more = append(more, k)
+		}
+	}
+	slices.SortStableFunc(needed, func(a, b *check) int { return a.level - b.level })
+	slices.SortStableFunc(more, func(a, b *check) int { return b.weight - a.weight })
+	for _, k := range append(needed, more...) {
+		out.Checks = append(out.Checks, k.id)
+	}
+	return out
 }
 
 type checkResultJSON struct {
@@ -86,25 +128,32 @@ func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (s *server) handleResults(w http.ResponseWriter, r *http.Request) {
+	if items, complete, _, ok := s.resultsOf(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "complete": complete})
+	}
+}
+
+// resultsOf are the results of the entity r names on the scorecards the
+// person can read, by title, or it writes why there are none.
+func (s *server) resultsOf(w http.ResponseWriter, r *http.Request) (items []resultJSON, complete bool, st *set, ok bool) {
 	ref, can, ok := s.reader(w, r)
 	if !ok {
-		return
+		return nil, false, nil, false
 	}
-	st, ok := s.loadSet(w, r)
-	if !ok {
-		return
+	if st, ok = s.loadSet(w, r); !ok {
+		return nil, false, nil, false
 	}
 	all, err := s.rec.of(r.Context(), ref)
 	if err != nil {
 		s.storeError(w, r, err)
-		return
+		return nil, false, nil, false
 	}
 	swept, err := s.rec.sweeps(r.Context())
 	if err != nil {
 		s.storeError(w, r, err)
-		return
+		return nil, false, nil, false
 	}
-	complete := true
+	complete = true
 	names := map[string]bool{}
 	for card, c := range st.cards {
 		if can[card] {
@@ -118,9 +167,9 @@ func (s *server) handleResults(w http.ResponseWriter, r *http.Request) {
 	known, err := s.rec.facts(r.Context(), []string{ref}, slices.Sorted(maps.Keys(names)))
 	if err != nil {
 		s.storeError(w, r, err)
-		return
+		return nil, false, nil, false
 	}
-	items := []resultJSON{}
+	items = []resultJSON{}
 	for _, k := range all {
 		// One with a problem is not applied, so it is not shown.
 		c := st.cards[k.card]
@@ -135,13 +184,14 @@ func (s *server) handleResults(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(a.Scorecard, b.Scorecard)
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "complete": complete})
+	return items, complete, st, true
 }
 
 func (s *server) resultJSON(reg *registry, c *card, ref string, k kept, known map[factKey]heard) resultJSON {
 	out := resultJSON{Scorecard: k.card, standingJSON: k.place.json(), Since: k.since.UTC(), Checks: []checkResultJSON{}}
 	var checks []keptCheck
 	json.Unmarshal([]byte(k.checks), &checks)
+	out.Next = c.next(k.place, checks)
 	for _, kc := range checks {
 		cr := checkResultJSON{keptCheck: kc}
 		if i := slices.IndexFunc(c.checks, func(x *check) bool { return x.id == kc.ID }); i >= 0 && kc.Status != notApplicable {

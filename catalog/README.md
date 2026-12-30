@@ -287,6 +287,7 @@ The `state` of `catalog_picker_lookup_values_total`:
 | `globalNamespaces` | `[]` | Namespaces whose rules apply to the whole catalog, such as `[kigumi-system]`. At most 50. [Who can write there matters](#global-namespaces). |
 | `hierarchy.warnDepth` | `32` | How many levels deep an entity can be nested before it gets a [warning](docs/reference.md#problems), from 1 to 10000 |
 | `entityList.defaults` | `{}` | The entity list's [filters when it opens](#list-filters), such as `{kind: Component}` |
+| `entityPage.badges` | `[]` | Badges beside an entity's kind, such as `scorecards/level`. See [Header badges](docs/entity-pages.md#header-badges). |
 | `entityPage.empty` | `hide` | Whether a plugin's tab or card shows when it has nothing for the entity: `hide` or `show`. See [Empty tabs and cards](docs/entity-pages.md#empty-tabs-and-cards). |
 | `entityPage.layouts` | `[]` | How entity pages arrange tabs and cards. See [Entity page layout](docs/entity-pages.md#entity-page-layout). |
 | `entityPage.tones` | `[]` | How entity pages are coloured. See [Entity tones](docs/entity-pages.md#entity-tones). |

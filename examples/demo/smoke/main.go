@@ -316,6 +316,32 @@ func sessions(alice, bob, guest *user) {
 	}
 }
 
+// revokeOld revokes the tokens called name that earlier runs of this test
+// left with u, or with the service account: the demo keeps its data, and
+// nobody may have more than 20.
+func revokeOld(u *user, name, account string) {
+	const tokens = "/api/tokens/tokens"
+	var old struct {
+		Items []struct {
+			ID    string    `json:"id"`
+			Name  string    `json:"name"`
+			Ended *struct{} `json:"ended"`
+		} `json:"items"`
+	}
+	query := ""
+	if account != "" {
+		query = "?account=" + q(account)
+	}
+	if !u.getJSON(tokens+query, &old) {
+		return
+	}
+	for _, t := range old.Items {
+		if t.Name == name && t.Ended == nil {
+			u.do(http.MethodDelete, tokens+"/"+t.ID, "", nil, http.StatusNoContent)
+		}
+	}
+}
+
 // logout signs u out at core, which keeps its session.
 // apiTokens checks auth-token: Settings links its pages; bob makes a
 // token and a tool uses it as bob, with bob's permissions; a token cannot
@@ -834,6 +860,7 @@ func runGate(alice, bob *user) {
 	var made struct {
 		Token string `json:"token"`
 	}
+	revokeOld(bob, "dagu gate", "serviceaccount:default/workflow-gate")
 	b := bob.postJSON(tokens, map[string]any{"name": "dagu gate", "expiresInDays": 1, "account": "serviceaccount:default/workflow-gate",
 		"scopes": []string{"workflows:read"}, "permissions": []string{"catalog.entity.read", "workflows.gate.use", "workflow.run.read", "workflow.run.start"}}, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &made) != nil || !strings.HasPrefix(made.Token, "kgm_") {
@@ -1642,6 +1669,7 @@ func auditStore(alice, bob *user) {
 	var made struct {
 		Token string `json:"token"`
 	}
+	revokeOld(alice, "smoke audit", "")
 	b := alice.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke audit", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &made) != nil || made.Token == "" {
 		fail(alice, http.MethodPost, "/api/tokens/tokens", "no token made")
@@ -2824,11 +2852,12 @@ func entityDefaults(u *user) {
 	}
 }
 
-// scorecards checks that people see the platform's scorecard, and that a
-// change to it says how the levels of the catalog's services would change,
+// scorecards checks that people see the platform's scorecards, their page
+// and a service's level, and that a change to one says how the levels of the catalog's services would change,
 // with a fact the catalog offers. Nothing may be wrong with the demo's own.
 func scorecards(alice, bob *user) {
 	const list, check = "/api/_cap/scorecard.v1/scorecards", "/api/_cap/catalog.v1/check"
+	const ready = "scorecard.scorecard.kigumi:kigumi-system/production-ready"
 	for _, u := range []*user{alice, bob} {
 		var got struct {
 			Items []struct {
@@ -2840,11 +2869,11 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 1 && got.Items[0].Ref == "scorecard.scorecard.kigumi:kigumi-system/production-ready" && len(got.Items[0].Levels) == 3 && len(got.Items[0].Checks) == 7 {
+			if got.Complete && len(got.Items) == 2 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
-				fail(u, http.MethodGet, list, fmt.Sprintf("not the demo's scorecard: %+v", got))
+				fail(u, http.MethodGet, list, fmt.Sprintf("not the demo's scorecards: %+v", got))
 				return
 			}
 		}
@@ -2854,15 +2883,15 @@ func scorecards(alice, bob *user) {
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 		var got struct {
 			Items []struct {
-				State  string
-				Checks []struct{ ID, Status string }
+				Scorecard, State string
+				Checks           []struct{ ID, Status string }
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 1 && got.Items[0].State == "rated" && len(got.Items[0].Checks) == 7 {
+		if len(got.Items) == 2 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
-			for _, c := range got.Items[0].Checks {
+			for _, c := range got.Items[1].Checks {
 				status[c.ID] = c.Status
 				unknown = unknown || c.Status == "unknown"
 			}
@@ -2874,6 +2903,34 @@ func scorecards(alice, bob *user) {
 			fail(alice, http.MethodGet, results, fmt.Sprintf("not the result of receipts: %+v", got))
 			return
 		}
+	}
+	// The page counts only what each of them can read, and only an admin can
+	// have it checked again.
+	for u, admin := range map[*user]bool{alice: true, bob: false} {
+		const page = "/api/scorecards/overview"
+		var got struct {
+			Scorecard struct{ Ref string }
+			Entities  int
+			CanCheck  bool
+			Goals     []struct{ ID string }
+			Standings []struct{ Entities int }
+			List      struct{ Total int }
+		}
+		u.getJSON(page, &got)
+		sum := 0
+		for _, s := range got.Standings {
+			sum += s.Entities
+		}
+		if got.Scorecard.Ref != ready || got.Entities == 0 || sum != got.Entities || got.List.Total != sum || len(got.Goals) != 2 || got.CanCheck != admin {
+			fail(u, http.MethodGet, page, fmt.Sprintf("not the Scorecards page of the demo: %+v", got))
+		}
+	}
+	if b := alice.get("/api/scorecards/export"); !bytes.HasPrefix(b, []byte("scorecard,entity,")) || !bytes.Contains(b, []byte("component:default/receipts")) {
+		fail(alice, http.MethodGet, "/api/scorecards/export", "receipts is not in the CSV")
+	}
+	const badges = "/api/_cap/badge.v1@scorecards/badges?entity=component:default/receipts"
+	if b := alice.get(badges); !bytes.Contains(b, []byte(`"label":"Production ready: `)) {
+		fail(alice, http.MethodGet, badges, "no level beside receipts")
 	}
 	card := func(expression string) string {
 		return `apiVersion: scorecard.kigumi/v1
@@ -2965,6 +3022,7 @@ func repositories(alice, bob *user) {
 	var made struct {
 		Token string `json:"token"`
 	}
+	revokeOld(bob, "smoke affected", "")
 	b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke affected", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &made) != nil || made.Token == "" {
 		fail(bob, http.MethodPost, "/api/tokens/tokens", "no token made")

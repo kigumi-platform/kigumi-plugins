@@ -736,3 +736,38 @@ func TestTabBadges(t *testing.T) {
 		t.Errorf("valid badges: %v", err)
 	}
 }
+
+// The header shows entityPage's badges, or the layout's in their place.
+func TestHeaderBadges(t *testing.T) {
+	s, _ := extServer(t)
+	page := func(cfg string) string {
+		t.Helper()
+		c, err := parseConfig([]byte(`{"entityPage": {` + cfg + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.layouts.Store(&c.Layouts)
+		s.headBadges.Store(&c.Badges)
+		return get(s, "/catalog/component/default/payments", "X-Kigumi-Identity", "user-token").Body.String()
+	}
+	const level, risk, script = `<span data-badge="scorecards/level"></span>`, `<span data-badge="risk/tier"></span>`, "/assets/badges.js"
+	if b := page(`"badges": ["scorecards/level"]`); !strings.Contains(b, level) || !strings.Contains(b, script) {
+		t.Error("the badge is not in the header")
+	}
+	if b := page(`"badges": ["scorecards/level"], "layouts": [{"name": "a", "badges": ["risk/tier"]}]`); strings.Contains(b, level) || !strings.Contains(b, risk) {
+		t.Error("the layout's badges are not in their place")
+	}
+	if b := page(`"badges": ["scorecards/level"], "layouts": [{"name": "a", "extends": "b", "match": {"kinds": ["component"]}}, {"name": "b", "badges": []}]`); strings.Contains(b, level) {
+		t.Error("an empty list, extended, does not leave the header without")
+	}
+	for cfg, want := range map[string]string{
+		`"badges": ["level"]`:                            `entityPage.badges: want plugin/id, got "level"`,
+		`"badges": ["a/b", "a/b"]`:                       "a/b is there twice",
+		`"badges": ["a/a", "a/b", "a/c", "a/d", "a/e"]`:  "at most 4",
+		`"layouts": [{"name": "x", "badges": ["none"]}]`: `layout x.badges: want plugin/id`,
+	} {
+		if _, err := parseConfig([]byte(`{"entityPage": {` + cfg + `}}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", cfg, err)
+		}
+	}
+}

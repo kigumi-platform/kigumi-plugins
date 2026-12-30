@@ -94,6 +94,7 @@ const (
 	maxLayoutItems = 64
 	maxHeading     = 80
 	maxTitle       = 40
+	maxHeadBadges  = 4
 )
 
 var (
@@ -116,6 +117,7 @@ type pageLayout struct {
 	CardWidth  string            `json:"cardWidth"`  // the width of cards it does not give one
 	CardHeight string            `json:"cardHeight"` // "row" (default) or "content"
 	Empty      string            `json:"empty"`      // the empty of its entries that set none
+	Badges     []string          `json:"badges"`     // the header's badges, in place of entityPage's
 }
 
 // toneRule colours the pages of the entities its Match selects, whatever
@@ -225,7 +227,9 @@ func checkLayouts(ls []pageLayout, kinds *catalogspec.KindSet) error {
 		if l.Empty != "" && !slices.Contains(empties, l.Empty) {
 			return fmt.Errorf("%s.empty: must be hide or show, got %q", where, l.Empty)
 		}
-
+		if err := checkHeadBadges(where, l.Badges); err != nil {
+			return err
+		}
 		if err := checkItems(where+".tabs", l.Tabs, builtinTabs, false); err != nil {
 			return err
 		}
@@ -236,6 +240,23 @@ func checkLayouts(ls []pageLayout, kinds *catalogspec.KindSet) error {
 			if err := checkRef(where+".hide", ref, append(slices.Clone(builtinTabs), builtinCards...)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// checkHeadBadges says what is wrong with the badges of an entity's header,
+// or nil.
+func checkHeadBadges(where string, refs []string) error {
+	if len(refs) > maxHeadBadges {
+		return fmt.Errorf("%s.badges: at most %d", where, maxHeadBadges)
+	}
+	for i, r := range refs {
+		if !badgeRef.MatchString(r) {
+			return fmt.Errorf("%s.badges: want plugin/id, got %q", where, r)
+		}
+		if slices.Contains(refs[:i], r) {
+			return fmt.Errorf("%s.badges: %s is there twice", where, r)
 		}
 	}
 	return nil
@@ -339,6 +360,9 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		}
 		if l.Hide == nil {
 			l.Hide = p.Hide
+		}
+		if l.Badges == nil {
+			l.Badges = p.Badges
 		}
 		if l.Others == "" {
 			l.Others = p.Others
@@ -879,6 +903,10 @@ var entityPageSchema = func() map[string]any {
 	list := func(items map[string]any, desc string) map[string]any {
 		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items, "description": desc}
 	}
+	badges := func(desc string) map[string]any {
+		return map[string]any{"type": "array", "maxItems": maxHeadBadges, "uniqueItems": true, "description": desc,
+			"items": str(badgeRef.String(), "An entity badge (badge.v1), <plugin>/<id>")}
+	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -886,6 +914,7 @@ var entityPageSchema = func() map[string]any {
 		"properties": map[string]any{
 			"empty": map[string]any{"enum": empties, "default": "hide",
 				"description": "Whether a tab or card that has nothing for the entity (its plugin says so) shows; a layout's or an entry's empty overrides it"},
+			"badges": badges("Badges beside the entity's kind and lifecycle, such as scorecards/level; one with nothing to show is left out"),
 			"layouts": map[string]any{
 				"type": "array", "maxItems": maxLayouts, "default": []any{},
 				"description": "The first layout whose match selects an entity arranges its page",
@@ -897,6 +926,7 @@ var entityPageSchema = func() map[string]any {
 						"match":      match("The entities this layout arranges; unset, every entity, so it goes last"),
 						"cardWidth":  map[string]any{"enum": cardWidths, "description": "The width of the cards given none, in place of their own"},
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row", "description": "row makes the cards in a row as tall as the tallest, content each as tall as its own content"},
+						"badges":     badges("The badges of these entities' headers, in place of entityPage.badges; an empty list for none"),
 						"empty":      map[string]any{"enum": empties, "description": "Whether this layout's tabs and cards with nothing for the entity show; overrides entityPage.empty"},
 						"tabs":       list(entry(false), "Tabs after Overview, in order: a ref, or {ref, title, empty}"),
 						"cards": list(map[string]any{"anyOf": []any{entry(true),

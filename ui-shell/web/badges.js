@@ -12,6 +12,7 @@ export const SOON = 1000;
 export const POLL = 60000;
 export const POLL_LIVE = 300000;
 export const TONES = ["neutral", "info", "ok", "warning", "danger"];
+export const COLORS = ["gray", "red", "orange", "yellow", "lime", "green", "teal", "blue", "purple", "pink", "bronze", "silver", "gold"];
 const MAX_TEXT = 16;
 const MAX_LABEL = 200;
 
@@ -28,10 +29,13 @@ export function view(b) {
   if (Number.isInteger(b.count) && b.count > 0) shown = b.count > 99 ? "99+" : String(b.count);
   else if (typeof b.text === "string" && b.text && [...b.text].length <= MAX_TEXT && !/[\x00-\x1f<>]/.test(b.text)) shown = b.text;
   else return null;
-  return { shown, tone: TONES.includes(b.tone) ? b.tone : "neutral", label: b.label.slice(0, MAX_LABEL) };
+  const v = { shown, tone: TONES.includes(b.tone) ? b.tone : "neutral", label: b.label.slice(0, MAX_LABEL) };
+  if (COLORS.includes(b.color)) v.color = b.color;
+  return v;
 }
 
 // element draws a badge in doc: a span of classes "k-badge k-tone-<tone>",
+// or "k-badge k-color-<color>" when it has a color,
 // the label its tooltip and, after the shown text, read out
 // to screen readers.
 export function element(b, doc = document) {
@@ -43,7 +47,7 @@ export function element(b, doc = document) {
     el.textContent = text;
     return el;
   };
-  const el = span(`k-badge k-tone-${v.tone}`, "");
+  const el = span(v.color ? `k-badge k-color-${v.color}` : `k-badge k-tone-${v.tone}`, "");
   el.title = v.label;
   el.dataset.kBadge = "";
   const shown = span("", v.shown);

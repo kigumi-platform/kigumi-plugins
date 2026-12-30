@@ -182,7 +182,7 @@ type visit struct {
 const shell = "<kigumi-shell"
 
 var visits = []visit{
-	{"list", "catalog list", 20, func(v *visitor, r *rand.Rand) string {
+	{"list", "catalog list", 15, func(v *visitor, r *rand.Rand) string {
 		return "/catalog/?kind=" + []string{"component", "api", "system", "resource", "group"}[r.IntN(5)]
 	}, shell},
 	{"search", "catalog search", 20, func(v *visitor, r *rand.Rand) string {
@@ -201,6 +201,9 @@ var visits = []visit{
 	{"docsSearch", "docs search", 5, func(v *visitor, r *rand.Rand) string {
 		return "/docs/kigumi-system/handbook/-/search?q=" + words[r.IntN(len(words))]
 	}, ""},
+	{"scorecards", "Scorecards page", 5, func(v *visitor, r *rand.Rand) string {
+		return "/api/scorecards/overview?by=" + []string{"system", "domain", "owner"}[r.IntN(3)]
+	}, `"checkedAt"`},
 	{"inbox", "notifications", 5, func(*visitor, *rand.Rand) string { return "/notifications/" }, shell},
 }
 

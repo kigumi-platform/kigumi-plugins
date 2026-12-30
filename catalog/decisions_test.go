@@ -123,6 +123,41 @@ func TestDecisionsKept(t *testing.T) {
 }
 
 // What is sent of an entity is what its JSON has at the same place.
+// A plugin that calls for a person and took less than all of the catalog's
+// permissions gets what is kept for them, but never of a permission it did
+// not take.
+func TestDecisionsWithheld(t *testing.T) {
+	const n = 1200
+	s, _ := newTestServer(t)
+	f := newFakeCore(t)
+	s.core = f.srv.URL
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", decisionsDoc(n, nil))
+	configure(t, s, root, "")
+	f.about = map[string]any{"revision": "r1", "reads": []string{"spec.owner"}}
+	asked, denies := 0, false
+	f.seen = func(map[string]any) { asked++ }
+	f.deny = func(map[string]any) bool { return denies } // as core does for what is withheld
+	list := func(total, atMost int, withheld ...string) {
+		t.Helper()
+		asked = 0
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?limit=1", "", testToken, userHdr, f.token("user:default/ann", false, withheld...))
+		var l listResp
+		json.Unmarshal(rec.Body.Bytes(), &l)
+		if rec.Code != 200 || l.Total != total || asked == 0 || asked > atMost {
+			t.Errorf("withheld %v: %d, total %d, asked %d; want total %d, asked 1 to %d", withheld, rec.Code, l.Total, asked, total, atMost)
+		}
+	}
+	list(n, n+1)
+	list(n, 1, permEntityDiscover, "catalog.entity.delete")
+	denies = true
+	list(0, n+1, permEntityRead)
+	denies = false
+	list(n, 1)
+	denies = true
+	list(0, 1, permEntityRead)
+}
+
 func TestPart(t *testing.T) {
 	e := &Entity{APIVersion: "kigumi/v1", Kind: "Component",
 		Metadata: Metadata{Name: "a", Namespace: "default", Title: "A", Description: "d", Labels: map[string]string{"team": "x"}, Annotations: map[string]string{"k": "v"},

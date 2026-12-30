@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
@@ -63,7 +65,11 @@ type server struct {
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	catalog    *catalog.Client
 	rec        *records
-	pending    pending // see engine.go
+	pending    pending                         // see engine.go
+	boards     boards                          // see overview.go
+	outline    atomic.Pointer[catalog.Outline] // the last big one, to ask whether it changed
+	authz      *authz.Client
+	audit      *audit.Recorder
 	api        *http.ServeMux
 	now        func() time.Time // in kigumi's time zone, whose days dates mean
 	sets       *catalog.Cache[*set]
@@ -86,6 +92,8 @@ func newServer(token string, db *store.DB) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: &config{}, rec: &records{db},
 		now:     func() time.Time { return time.Now().In(zone) },
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
+	s.authz = &authz.Client{Token: token, HTTP: s.catalog.HTTP}
+	s.audit = audit.New("", token, audit.WithHTTP(s.catalog.HTTP))
 	now := func() time.Time { return s.now() }
 	s.sets = &catalog.Cache[*set]{What: "scorecards", TTL: catalogTTL, Now: now, Fetch: s.fetchSet}
 	s.registry = &catalog.Cache[*registry]{What: "the facts plugins offer", TTL: factsTTL, Now: now, Fetch: s.fetchRegistry}
@@ -102,14 +110,22 @@ func newServer(token string, db *store.DB) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/scorecard.v1/entities/{kind}/{namespace}/{name}/changes", s.handleChanges)
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
+	s.api.HandleFunc("/", s.serveUI)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	return s
 }
 
 // setCore points the plugin at core.
-func (s *server) setCore(url string) { s.catalog.Core = url }
+func (s *server) setCore(url string) {
+	s.catalog.Core = url
+	s.authz.Core = url
+	s.audit = audit.New(url, s.catalog.Token, audit.WithHTTP(s.catalog.HTTP))
+}
 
 // ServeHTTP checks the bearer token on every request before routing.
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +134,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	route.Named(s.api).ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -240,11 +256,21 @@ func (s *server) manifest() map[string]any {
 		"version":     buildinfo.Version(),
 		"description": "Measures services against the company's standards, written as Scorecard entities",
 		"title":       "Scorecards",
-		"provides":    []string{capability, validatorCapability},
+		"provides":    []string{capability, validatorCapability, uiCapability, badgeCapability},
+		"badges":      []map[string]string{{"id": levelBadgeID, "scope": "entity", "title": "Level on the platform's scorecard"}},
+		"mount":       defaultPrefix,
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Scorecards", "icon": "chart", "order": 40}},
+		"public":      []string{"/assets/"}, // the card's module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"requires":    []string{"catalog.v1"},
 		"database":    true,
-		"optional":    []string{facts.Capability},
-		"whenDown":    map[string]string{"catalog.v1": "refuse", facts.Capability: "stale"},
+		"optional":    []string{facts.Capability, "permission.v1"},
+		"whenDown":    map[string]string{"catalog.v1": "refuse", facts.Capability: "stale", "permission.v1": "refuse"},
+		"permissions": []map[string]string{{"name": s.permCheck(), "resource": "catalog-entity",
+			"description": "Have a Scorecard applied to every entity again right away, with Check again on the Scorecards page"}},
+		"audit": map[string]any{"types": []map[string]any{{"type": s.typeCheck(), "class": "api_activity", "severity": "low", "activity": "execute", "resource": "entity",
+			"schema":      map[string]any{"type": "object", "additionalProperties": false},
+			"description": "Someone had a Scorecard applied to every entity again."}}},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
@@ -434,8 +460,7 @@ func (s *server) handleScorecards(w http.ResponseWriter, r *http.Request) {
 	}
 	can, err := s.readable(r.Context(), identity, cardKind)
 	if err != nil {
-		slog.WarnContext(r.Context(), "cannot tell which scorecards the person can read", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog can't be read right now")
+		s.catalogError(w, r, err)
 		return
 	}
 	st, complete := s.sets.Load(r.Context())

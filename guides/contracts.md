@@ -38,13 +38,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     p_catalog("<b>catalog</b>"):::plugin
-    p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>event-intake<br/>notify-webhook<br/>registry<br/>scm<br/>secrets<br/>workflows"):::plugin
+    p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_scorecards_secrets_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>event-intake<br/>notify-webhook<br/>registry<br/>scm<br/>scorecards<br/>secrets<br/>workflows"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
     p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins("catalog-source-fs<br/>catalog-source-git<br/>catalog-source-ical<br/>catalog-source-signins"):::plugin
     p_catalog_defaults("<b>catalog-defaults</b>"):::plugin
 
-    p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
-    p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_secrets_workflows
+    p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_scorecards_secrets_workflows
+    p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_event_intake_notify_webhook_registry_scm_scorecards_secrets_workflows
     p_catalog -- "catalog-source.v1" --> p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins
     p_catalog -- "entity-defaults.v1" --> p_catalog_defaults
 
@@ -71,7 +71,7 @@ flowchart TB
 
 | Contract | Provided by | Used by |
 |---|---|---|
-| `catalog-entity-ui.v1` | [audit](../audit/README.md), [auth-token](../auth-token/README.md), [calendar](../calendar/README.md), [catalog-api-docs](../catalog-api-docs/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [event-intake](../event-intake/README.md), [notify-webhook](../notify-webhook/README.md), [registry](../registry/README.md), [scm](../scm/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md), [workflow-dagu](../workflow-dagu/README.md) |
+| `catalog-entity-ui.v1` | [audit](../audit/README.md), [auth-token](../auth-token/README.md), [calendar](../calendar/README.md), [catalog-api-docs](../catalog-api-docs/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [event-intake](../event-intake/README.md), [notify-webhook](../notify-webhook/README.md), [registry](../registry/README.md), [scm](../scm/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md), [workflow-dagu](../workflow-dagu/README.md) |
 | `catalog-source.v1` | [catalog-source-fs](../catalog-source-fs/README.md), [catalog-source-git](../catalog-source-git/README.md), [catalog-source-ical](../catalog-source-ical/README.md), [catalog-source-signins](../catalog-source-signins/README.md) | [catalog](../catalog/README.md) |
 | `catalog.v1` | [catalog](../catalog/README.md) | Core and most plugins |
 | `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
@@ -179,14 +179,14 @@ flowchart TB
 ```mermaid
 flowchart TB
     browser("<b>Browser,<br/>API clients</b>"):::user
-    p_deployments_notifications_workflows("deployments<br/>notifications<br/>workflows"):::plugin
+    p_deployments_notifications_scorecards_workflows("deployments<br/>notifications<br/>scorecards<br/>workflows"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
     p_audit_catalog_picker_static_secrets_workflows("audit<br/>catalog<br/>picker-static<br/>secrets<br/>workflows"):::plugin
     p_workflows("<b>workflows</b>"):::plugin
     core("<b>kigumi core</b>"):::core
     p_ui_shell("<b>ui-shell</b>"):::plugin
 
-    browser -- "badge.v1" --> p_deployments_notifications_workflows
+    browser -- "badge.v1" --> p_deployments_notifications_scorecards_workflows
     p_workflow_dagu -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
     p_workflows -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
     core -- "ui.v1" --> p_ui_shell
@@ -198,7 +198,7 @@ flowchart TB
 
 | Contract | Provided by | Used by |
 |---|---|---|
-| `badge.v1` | [deployments](../deployments/README.md), [notifications](../notifications/README.md), [workflows](../workflows/README.md) | Pages and API clients |
+| `badge.v1` | [deployments](../deployments/README.md), [notifications](../notifications/README.md), [scorecards](../scorecards/README.md), [workflows](../workflows/README.md) | Pages and API clients |
 | `picker.v1` | [audit](../audit/README.md), [catalog](../catalog/README.md), [picker-static](../picker-static/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md), pages and API clients |
 | `ui.v1` | [ui-shell](../ui-shell/README.md) | Core |
 

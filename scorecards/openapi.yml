@@ -1,0 +1,250 @@
+openapi: 3.1.0
+info:
+  title: scorecards
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/scorecards` by
+    default), which its page, and its card and tab on entity pages, call as
+    the signed-in user. Other plugins read results through scorecard.v1.
+paths:
+  /overview:
+    get:
+      operationId: getScorecardOverview
+      summary: How everything does on a scorecard
+      description: >
+        The Scorecards page: how many entities are at each level, the goals
+        with their progress, the checks most of them fail, the same by
+        system, domain or owner, and the entities themselves, most to do
+        first. Counted from the entities the user may read, and only those.
+        `owner`, `within` and `q` narrow all of it; `level`, `state` and
+        `check` narrow the list.
+      parameters:
+        - { name: scorecard, in: query, description: "The Scorecard's full ref; the platform's own when left out, else the first by title.", schema: { type: string } }
+        - { name: owner, in: query, description: "Only entities this one owns, a full ref.", schema: { type: string } }
+        - { name: within, in: query, description: "Only entities inside this one at any depth, a full ref.", schema: { type: string } }
+        - { name: q, in: query, description: Only entities whose ref or title has this text., schema: { type: string, maxLength: 200 } }
+        - { name: level, in: query, description: List only those at this level., schema: { type: string } }
+        - { name: state, in: query, description: "List only those below the first level, or without enough data.", schema: { type: string, enum: [unrated, notEnoughData] } }
+        - { name: check, in: query, description: "List only those that fail this check, or where it is unknown.", schema: { type: string } }
+        - { name: by, in: query, description: What groups counts by. An entity counts in every system or domain it is inside., schema: { type: string, enum: [system, domain, owner], default: system } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+      responses:
+        "200":
+          description: The overview. Without a scorecard the user may read, only scorecards and complete.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scorecards, complete]
+                properties:
+                  scorecards:
+                    type: array
+                    description: "Every Scorecard the user may read: the platform's own first, then by title."
+                    items:
+                      type: object
+                      required: [ref, title]
+                      properties:
+                        ref: { type: string }
+                        title: { type: string }
+                  complete: { type: boolean, description: False while results may be missing. }
+                  scorecard: { type: object, description: "The one shown, as listScorecards of scorecard.v1 has it." }
+                  checkedAt: { type: string, format: date-time, description: When it was last applied to every entity. }
+                  checking: { type: boolean, description: Whether someone asked for that again and it isn't done yet. }
+                  canCheck: { type: boolean, description: Whether the user may ask for that. }
+                  entities: { type: integer, description: How many it measures. }
+                  standings:
+                    type: array
+                    description: "How many are where, the lowest first: without enough data, below the first level, then each level."
+                    items: { $ref: "#/components/schemas/Standing" }
+                  goals:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, level, by, percent, entities, needed, reached, state]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        level: { type: string, description: The id of the level to reach. }
+                        by: { type: string, format: date, description: The last day. }
+                        percent: { type: integer, description: How many of its entities must reach it. }
+                        entities: { type: integer, description: How many it is for. }
+                        needed: { type: integer, description: How many of them must reach it. }
+                        reached: { type: integer, description: How many have. }
+                        state: { type: string, enum: [reached, open, missed] }
+                  checks:
+                    type: array
+                    description: The one most entities fail first.
+                    items:
+                      type: object
+                      required: [id, failing, unknown, counted]
+                      properties:
+                        id: { type: string }
+                        failing: { type: integer }
+                        unknown: { type: integer }
+                        counted: { type: integer, description: How many entities it counts for. }
+                  groups:
+                    type: object
+                    required: [by, items, total]
+                    properties:
+                      by: { type: string }
+                      total: { type: integer, description: "How many there are; items has at most 200." }
+                      items:
+                        type: array
+                        description: The one with the most at the lowest level first.
+                        items:
+                          type: object
+                          required: [entities, counts]
+                          properties:
+                            ref: { type: string, description: Left out for the entities without one. }
+                            title: { type: string }
+                            entities: { type: integer }
+                            counts: { type: array, items: { type: integer }, description: As standings has them. }
+                  list:
+                    type: object
+                    required: [items, total]
+                    properties:
+                      total: { type: integer }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [ref, state, since, passing, counted]
+                          properties:
+                            ref: { type: string }
+                            title: { type: string }
+                            owner: { type: string }
+                            ownerTitle: { type: string }
+                            state: { type: string, enum: [rated, notEnoughData] }
+                            level: { type: string, description: Left out below the first. }
+                            score: { type: integer }
+                            since: { type: string, format: date-time }
+                            passing: { type: integer, description: How many checks pass. }
+                            counted: { type: integer, description: Of how many that count. }
+                            next: { type: object, description: "What it takes to reach the level above, as a Result of scorecard.v1 has it." }
+                  titles: { type: object, additionalProperties: { type: string }, description: "The titles of owner and within, by ref." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /export:
+    get:
+      operationId: exportScorecardResults
+      summary: Download the entities of a scorecard as CSV
+      description: Every entity the overview lists for the same filters, not only a page of them.
+      parameters:
+        - { name: scorecard, in: query, description: "The Scorecard's full ref; the platform's own when left out, else the first by title.", schema: { type: string } }
+        - { name: owner, in: query, description: "Only entities this one owns, a full ref.", schema: { type: string } }
+        - { name: within, in: query, description: "Only entities inside this one at any depth, a full ref.", schema: { type: string } }
+        - { name: q, in: query, description: Only entities whose ref or title has this text., schema: { type: string, maxLength: 200 } }
+        - { name: level, in: query, description: List only those at this level., schema: { type: string } }
+        - { name: state, in: query, description: "List only those below the first level, or without enough data.", schema: { type: string, enum: [unrated, notEnoughData] } }
+        - { name: check, in: query, description: "List only those that fail this check, or where it is unknown.", schema: { type: string } }
+      responses:
+        "200":
+          description: The entities, with a line of column names first.
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /check:
+    post:
+      operationId: checkScorecardAgain
+      summary: Apply a scorecard to every entity again
+      description: >
+        Has it done right away, rather than within the hour. Needs the
+        plugin's permission scorecards.check.start on the Scorecard, and
+        is recorded in the audit trail. Answers before it is done: the
+        overview's `checking` is true until then.
+      parameters:
+        - { name: scorecard, in: query, required: true, description: The Scorecard's full ref., schema: { type: string } }
+      responses:
+        "202": { description: "Started, or someone else had it started already." }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /results:
+    get:
+      operationId: listEntityScorecards
+      summary: How an entity does on each scorecard
+      description: >
+        Each Scorecard the user may read that is for the entity, the one
+        whose level is the badge first and then by title,
+        as scorecard.v1 answers it, with the entity's result on it.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The entity, `kind:namespace/name`.", schema: { type: string, examples: ["component:default/receipts"] } }
+      responses:
+        "200":
+          description: The scorecards and results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, complete]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [scorecard, result]
+                      properties:
+                        scorecard: { type: object, description: The Scorecard, as listScorecards of scorecard.v1 has it. }
+                        result: { type: object, description: The Result, as getEntityResults of scorecard.v1 has it. }
+                  complete: { type: boolean, description: False while results may be missing. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /changes:
+    get:
+      operationId: listEntityScorecardChanges
+      summary: See how an entity's results changed
+      description: As listEntityChanges of scorecard.v1, latest first.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The entity, `kind:namespace/name`.", schema: { type: string } }
+        - { name: scorecard, in: query, required: true, description: The Scorecard's full ref., schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { type: object, description: "A Change, as scorecard.v1 has it." } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Standing:
+      type: object
+      required: [state, entities]
+      properties:
+        state: { type: string, enum: [notEnoughData, unrated, rated] }
+        level: { type: string, description: The level's id; left out for the other states. }
+        entities: { type: integer }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, not_found, unavailable] }
+            message: { type: string }

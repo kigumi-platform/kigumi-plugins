@@ -126,12 +126,12 @@ func TestFactSources(t *testing.T) {
 	a, b, c := "component:default/a", "component:default/b", "component:default/c"
 	first.values = map[string]obj{a: {"v.critical": 1.0}, b: {"v.critical": nil}, c: {"v.critical": nil}}
 	other.values = map[string]obj{a: {"v.critical": 2.0}, b: {"v.critical": 2.0}, c: {"v.critical": nil}}
-	got, _ := h.s.factsOf(t.Context(), reg, []string{a, b, c, "component:default/d"}, []string{"v.critical", "gone.fact"}, false)
+	got, _, _ := h.s.factsOf(t.Context(), reg, []string{a, b, c, "component:default/d"}, []string{"v.critical", "gone.fact"}, false)
 	if got[a]["v.critical"].value != 1.0 || got[b]["v.critical"].value != 2.0 || got[c]["v.critical"].value != nil || len(got[c]) != 1 || len(got["component:default/d"]) != 0 {
 		t.Errorf("%v", got)
 	}
 	first.at = testNow.Add(-49 * time.Hour)
-	if got, _ := h.s.factsOf(t.Context(), reg, []string{a}, []string{"v.critical"}, false); got[a]["v.critical"].value != 2.0 {
+	if got, _, _ := h.s.factsOf(t.Context(), reg, []string{a}, []string{"v.critical"}, false); got[a]["v.critical"].value != 2.0 {
 		t.Errorf("an old value: %v", got)
 	}
 	// It keeps offering what it last did.

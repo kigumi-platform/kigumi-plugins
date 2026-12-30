@@ -72,6 +72,7 @@ type index struct {
 	hierarchyOnce sync.Once
 	hierarchy     []byte
 	hierarchyTag  string
+	outlines      outlines
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

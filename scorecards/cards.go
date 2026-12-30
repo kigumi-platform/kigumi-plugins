@@ -71,8 +71,21 @@ type card struct {
 	scaleRef           string // the RatingScale's ref; "" for another scale
 	minKnown           int
 	checks             []*check
+	goals              []*goal
 	badge              bool
 }
+
+// goal is what a scorecard wants to reach.
+type goal struct {
+	id, title string
+	level     int       // the index of the level to reach
+	by        time.Time // the last day, in UTC
+	percent   int       // of the entities it is for
+	match     entitymatch.Match
+}
+
+// all reports whether g is for every entity of its scorecard.
+func (g *goal) all() bool { return g.match.SelectsAll() }
 
 type check struct {
 	id, title, message, url string
@@ -361,7 +374,8 @@ func (s *set) readCard(e *entity) (*card, []finding) {
 			}
 		}
 	}
-	fs = append(fs, checkGoals(sp.Goals, sc)...)
+	gs, gfs := readGoals(sp.Goals, sc)
+	c.goals, fs = gs, append(fs, gfs...)
 	if c.badge && !s.conf.global(c.namespace) {
 		add(finding{field: "spec.badge", warning: true, msg: "only a scorecard in one of the scorecards plugin's globalNamespaces is shown as the badge"})
 	}
@@ -432,7 +446,7 @@ func (s *set) readCheck(k checkSpec, at string, sc *scale) (*check, []finding) {
 	return c, fs
 }
 
-func checkGoals(gs []goalSpec, sc *scale) (fs []finding) {
+func readGoals(gs []goalSpec, sc *scale) (out []*goal, fs []finding) {
 	if len(gs) > maxGoals {
 		fs = append(fs, stop("spec.goals", "at most %d", maxGoals))
 	}
@@ -449,20 +463,25 @@ func checkGoals(gs []goalSpec, sc *scale) (fs []finding) {
 		if t := strings.TrimSpace(g.Title); t == "" || len([]rune(t)) > maxTitle {
 			fs = append(fs, stop(at+".title", "1 to %d characters", maxTitle))
 		}
-		if sc.index(g.Level) < 0 {
+		x := &goal{id: g.ID, title: strings.TrimSpace(g.Title), level: sc.index(g.Level), percent: 100, match: g.Match}
+		out = append(out, x)
+		if x.level < 0 {
 			fs = append(fs, stop(at+".level", "%q is not a level of its scale: %s", g.Level, sc.ids()))
 		}
-		if _, err := parseDay(g.By); err != nil {
+		var err error
+		if x.by, err = parseDay(g.By); err != nil {
 			fs = append(fs, stop(at+".by", "%v", err))
 		}
-		if g.Percent != nil && (*g.Percent < 1 || *g.Percent > 100) {
-			fs = append(fs, stop(at+".percent", "1 to 100"))
+		if g.Percent != nil {
+			if x.percent = *g.Percent; x.percent < 1 || x.percent > 100 {
+				fs = append(fs, stop(at+".percent", "1 to 100"))
+			}
 		}
 		if err := checkMatch(&g.Match, false); err != nil {
 			fs = append(fs, stop(at+".match", "%v", err))
 		}
 	}
-	return fs
+	return out, fs
 }
 
 // readExemption reads a ScorecardExemption entity. It is nil when a finding

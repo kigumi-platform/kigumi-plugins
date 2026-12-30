@@ -216,18 +216,32 @@ func newDecisions() *decisions {
 // of is what is kept for the person of an identity token; nil for a token
 // that is none. The token is only read, not verified: the provider verifies
 // it with the question every request asks.
-func (ds *decisions) of(token string, now time.Time) *decided {
+//
+// withheld are the permissions the plugin that calls for the person did not
+// take. Core denies those whatever the provider answers, and they change no
+// other answer, so what is kept is the same person's (keptAs).
+func (ds *decisions) of(token string, now time.Time) (d *decided, withheld []string) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil
+		return nil, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var claims map[string]any
 	if json.Unmarshal(raw, &claims) != nil {
-		return nil
+		return nil, nil
+	}
+	if list, ok := claims["withheld"].([]any); ok {
+		for _, v := range list {
+			p, ok := v.(string)
+			if !ok {
+				return nil, nil
+			}
+			withheld = append(withheld, p)
+		}
+		delete(claims, "withheld")
 	}
 	// Core makes a token for each request: these say when, not who.
 	for _, k := range []string{"iat", "exp", "nbf", "jti"} {
@@ -237,7 +251,7 @@ func (ds *decisions) of(token string, now time.Time) *decided {
 	key := sha256.Sum256(b)
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
-	d := ds.people[key]
+	d = ds.people[key]
 	if d == nil {
 		if len(ds.people) >= decisionPeople {
 			var oldest [sha256.Size]byte
@@ -253,7 +267,16 @@ func (ds *decisions) of(token string, now time.Time) *decided {
 		ds.people[key] = d
 	}
 	d.used = now // under ds.mu, as it is read
-	return d
+	return d, withheld
+}
+
+// keptAs is what a permission's answers are kept under: apart for a caller
+// it is withheld from.
+func keptAs(permission string, withheld []string) string {
+	if slices.Contains(withheld, permission) {
+		return permission + " withheld"
+	}
+	return permission
 }
 
 func (ds *decisions) reset() {
@@ -304,14 +327,15 @@ type answers struct {
 // decide asks whether the person of token has permission on the entities of x
 // at want, and about extra.
 func (s *server) decide(ctx context.Context, token string, x *index, permission string, want []int32, extra []authz.Check) (answers, error) {
-	d := s.decisions.of(token, s.now())
+	d, withheld := s.decisions.of(token, s.now())
+	as := keptAs(permission, withheld)
 	var known verdicts
 	var revision string
 	look := func() (missing []int32) {
 		if d == nil {
 			return want
 		}
-		if known, revision = d.at(x, permission, s.now()); known.known == nil {
+		if known, revision = d.at(x, as, s.now()); known.known == nil {
 			return want
 		}
 		for _, at := range want {
@@ -368,7 +392,7 @@ func (s *server) decide(ctx context.Context, token string, x *index, permission 
 		out.allow.set(at, a.Allow[i])
 	}
 	if a.Revision != "" && d != nil {
-		d.keep(x, permission, a.Revision, missing, a.Allow, s.now())
+		d.keep(x, as, a.Revision, missing, a.Allow, s.now())
 		heard.put(d, a.Revision)
 	}
 	return out, nil

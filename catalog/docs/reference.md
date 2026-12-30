@@ -57,12 +57,15 @@ The [contract](../../../kigumi/spec/capabilities/catalog.v1/openapi.yml) has eve
 | [`POST entities/query`](#query-entities) | Entities, by selector and search text |
 | [`GET entities/{kind}/{namespace}/{name}`](#get-one-entity) | One entity |
 | `GET ancestors` | What each entity is inside, at any depth, nearest first |
+| `GET outline` | Every entity of the kinds you name, in short: title, owner and what it is inside |
 | `GET problems` | [Problems](#problems) |
 | `POST repositories/lookup` | The entities kept in a repository, and [which ones a change touches](../../guides/repositories.md#what-a-change-touches-in-ci) |
 | `POST check` | What files would load as, and [what is wrong with them](defaults-and-checks.md#check-files) |
 | `GET kinds`, `GET schema` | [The kinds it loads](#kinds-and-schema) |
 
 `ancestors` follows the hierarchy as a selector's `within` does, so plugins that read it agree with the catalog. permission-rbac's `within` uses it. It has an `ETag`, and answers `304` while nothing changed.
+
+`outline` is for pages that count and group entities, such as the levels of each team on the Scorecards page. It has an `ETag` too.
 
 Errors look like `{"error": {"code": "...", "message": "..."}}`.
 

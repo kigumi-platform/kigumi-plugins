@@ -601,7 +601,63 @@ func (c *Client) Hierarchy(ctx context.Context, last *Hierarchy) (*Hierarchy, er
 	return h, nil
 }
 
-// maxHierarchy bounds a listAncestors answer: a catalog of a few hundred
+// Outline is every entity of some kinds in short, as listOutline answers
+// it: what it takes to name, count and group them.
+type Outline struct {
+	Items []OutlineItem `json:"items"`
+	// Complete says the catalog had read every source, so none is missing.
+	Complete bool `json:"complete"`
+	// ETag names the answer, for the next Outline.
+	ETag string `json:"-"`
+}
+
+// OutlineItem is an entity of an Outline. Refs are full, in lower case.
+type OutlineItem struct {
+	Ref       string   `json:"ref"`
+	Title     string   `json:"title"`
+	Owner     string   `json:"owner"`
+	Ancestors []string `json:"ancestors"` // nearest first
+}
+
+// Outline lists every entity of kinds in short, as the plugin or, with
+// identity (an X-Kigumi-Identity token, sent on unchanged), as that person:
+// only what they may read, without the owners and ancestors they may not.
+// Given an earlier answer, it asks with its ETag and answers last again when
+// this one is the same. last may be another person's: the catalog says so
+// only when this person's own answer is no different.
+func (c *Client) Outline(ctx context.Context, identity string, last *Outline, kinds ...string) (*Outline, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	hdr := http.Header{}
+	if last != nil && last.ETag != "" {
+		hdr.Set("If-None-Match", last.ETag)
+	}
+	resp, err := c.calls().Do(ctx, core.Request{Path: outlinePath + "?" + url.Values{"kind": kinds}.Encode(), Identity: identity, Header: hdr, MaxAnswer: maxHierarchy})
+	if err != nil {
+		return nil, err
+	}
+	switch resp.Status {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		if hdr.Get("If-None-Match") != "" {
+			return last, nil
+		}
+		return nil, errors.New("catalog.v1: listOutline said unchanged, but nothing was asked")
+	default:
+		return nil, asError(resp.Err())
+	}
+	out := &Outline{ETag: resp.Header.Get("ETag")}
+	if err := resp.Decode(out); err != nil {
+		return nil, fmt.Errorf("catalog.v1: listOutline: %w", err)
+	}
+	return out, nil
+}
+
+// outlinePath is listOutline.
+const outlinePath = "/_kigumi/cap/catalog.v1/outline"
+
+// maxHierarchy bounds a listAncestors or listOutline answer: a catalog of a few hundred
 // thousand entities, each some levels deep.
 const maxHierarchy = 256 << 20
 

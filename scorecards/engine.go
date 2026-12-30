@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,10 @@ const (
 	manyGap   = time.Minute
 	missedGap = 10 * time.Minute
 	retryGap  = 30 * time.Second // after a sweep that failed
+	// lateGap is when a scorecard is applied again after a fact source
+	// couldn't tell, such as one that still starts. It doubles while that
+	// lasts, up to sweepEvery.
+	lateGap = time.Minute
 	// maxPending is how many entities are looked at one by one.
 	maxPending = 500
 	purgeEvery = 24 * time.Hour
@@ -151,7 +156,31 @@ type engine struct {
 	s      *server
 	swept  map[string]sweep // nil until read
 	retry  map[string]time.Time
+	late   map[string]late // the scorecards measured without all facts
 	purged time.Time
+}
+
+// late is when a scorecard is applied again for facts that were missing.
+type late struct {
+	at   time.Time
+	wait time.Duration
+}
+
+// missed notes whether c was measured without what a source should have
+// told. all is for a sweep, which settles what was missing before.
+func (e *engine) missed(c *card, was, all bool, now time.Time) {
+	l, had := e.late[c.ref]
+	switch {
+	case !was && all:
+		delete(e.late, c.ref)
+	case was && (all || !had):
+		l.wait = min(max(2*l.wait, lateGap), sweepEvery)
+		l.at = now.Add(l.wait)
+		if e.late == nil {
+			e.late = map[string]late{}
+		}
+		e.late[c.ref] = l
+	}
 }
 
 // step looks once at what changed, and applies the scorecards that are due
@@ -194,6 +223,7 @@ func (e *engine) work(ctx context.Context) error {
 				return err
 			}
 			delete(e.swept, ref)
+			delete(e.late, ref)
 			s.metrics.forget(ref)
 		}
 	}
@@ -202,6 +232,10 @@ func (e *engine) work(ctx context.Context) error {
 			return err
 		}
 		e.purged = now
+	}
+	asked, err := s.rec.asks(ctx)
+	if err != nil {
+		return err
 	}
 	refs, many, related, missed := s.pending.take()
 	var errs []error
@@ -218,12 +252,13 @@ func (e *engine) work(ctx context.Context) error {
 		last, had := e.swept[c.ref]
 		gap := now.Sub(last.at)
 		wantsRelated := related && c.depends()
+		l, isLate := e.late[c.ref]
 		switch {
 		case now.Before(e.retry[c.ref]):
 			manyLeft, relatedLeft = manyLeft || many || len(refs) > 0, relatedLeft || wantsRelated
 			errs = append(errs, errors.New(c.title+" waits to be tried again"))
 			continue
-		case !had, last.rule != rule, gap >= sweepEvery, missed && gap >= missedGap, (many || wantsRelated) && gap >= manyGap:
+		case !had, last.rule != rule, asked[c.ref] != 0, isLate && !now.Before(l.at), gap >= sweepEvery, missed && gap >= missedGap, (many || wantsRelated) && gap >= manyGap:
 			start := time.Now()
 			err := e.sweep(ctx, set, c, rule, now)
 			s.metrics.swept(ctx, start, err)
@@ -233,6 +268,11 @@ func (e *engine) work(ctx context.Context) error {
 				errs = append(errs, err)
 			} else {
 				delete(e.retry, c.ref)
+				if at := asked[c.ref]; at != 0 {
+					if err := s.rec.answered(ctx, c.ref, at); err != nil {
+						errs = append(errs, err)
+					}
+				}
 			}
 			continue
 		}
@@ -251,7 +291,7 @@ func (e *engine) work(ctx context.Context) error {
 // depends reports whether c reads what an entity's own JSON doesn't say.
 func (c *card) depends() bool {
 	tier, within := c.uses()
-	return tier || within || c.match.Asks() != ""
+	return tier || within || c.match.Asks() != "" || slices.ContainsFunc(c.goals, func(g *goal) bool { return g.match.Asks() != "" })
 }
 
 // exemptionsOf are the exemptions from c that count now, in the order of
@@ -313,18 +353,24 @@ func (e *engine) sweep(ctx context.Context, set *set, c *card, rule string, now 
 	if err != nil {
 		return err
 	}
+	aims, err := s.aims(ctx, set, c)
+	if err != nil {
+		return err
+	}
 	gone, err := s.rec.entities(ctx, c.ref)
 	if err != nil {
 		return err
 	}
-	w := s.worldFor(ctx, c)
+	w, missing := s.worldFor(ctx, c), false
 	done, err := s.each(ctx, set.conf, c.namespace, c.match, 0, func(es []*entity) {
 		for _, x := range es {
 			delete(gone, x.ref())
 		}
-		if err := s.measure(ctx, set, c, rule, w, es, excused, now); err != nil {
+		was, err := s.measure(ctx, set, c, rule, w, es, excused, aims, now)
+		if err != nil {
 			cancel(err)
 		}
+		missing = missing || was
 	})
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
@@ -346,6 +392,7 @@ func (e *engine) sweep(ctx context.Context, set *set, c *card, rule string, now 
 		return err
 	}
 	e.swept[c.ref] = sw
+	e.missed(c, missing, true, now)
 	s.metrics.stands(c.ref, totals, now)
 	return nil
 }
@@ -355,7 +402,7 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 	s := e.s
 	var es []*entity
 	var not []string
-	excused := map[string][]string{}
+	excused, aims := map[string][]string{}, map[string][]string{}
 	for _, ref := range refs {
 		b, err := s.catalog.ReadAsPlugin(ctx, ref)
 		if errors.Is(err, catalog.ErrNotFound) {
@@ -386,11 +433,15 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 			continue
 		}
 		es = append(es, x)
-		for _, ex := range set.exemptionsOf(c, now) {
-			m, ok := scope(set.conf, c.namespace, ex.match)
-			if ok {
-				ok, err = s.catalog.Selects(ctx, m, about)
+		selects := func(m entitymatch.Match) (bool, error) {
+			m, ok := scope(set.conf, c.namespace, m)
+			if !ok {
+				return false, nil
 			}
+			return s.catalog.Selects(ctx, m, about)
+		}
+		for _, ex := range set.exemptionsOf(c, now) {
+			ok, err := selects(ex.match)
 			if err != nil {
 				return err
 			}
@@ -398,12 +449,26 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 				excused[ref] = append(excused[ref], ex.checks...)
 			}
 		}
+		for _, g := range c.goals {
+			if g.all() {
+				continue
+			}
+			ok, err := selects(g.match)
+			if err != nil {
+				return err
+			}
+			if ok {
+				aims[ref] = append(aims[ref], g.id)
+			}
+		}
 	}
 	w := s.worldFor(ctx, c)
 	for page := range slices.Chunk(es, pageSize) {
-		if err := s.measure(ctx, set, c, rule, w, page, excused, now); err != nil {
+		was, err := s.measure(ctx, set, c, rule, w, page, excused, aims, now)
+		if err != nil {
 			return err
 		}
+		e.missed(c, was, false, now)
 	}
 	for page := range slices.Chunk(not, pageSize) {
 		if err := s.rec.drop(ctx, c.ref, page); err != nil {
@@ -413,29 +478,30 @@ func (e *engine) some(ctx context.Context, set *set, c *card, rule string, refs 
 	return nil
 }
 
-// measure works out how es do on c, and keeps what is new.
-func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w *world, es []*entity, excused map[string][]string, now time.Time) error {
+// measure works out how es do on c, and keeps what is new. late says that
+// a fact source couldn't tell all it should.
+func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w *world, es []*entity, excused, aims map[string][]string, now time.Time) (late bool, _ error) {
 	refs := make([]string, len(es))
 	for i, e := range es {
 		refs[i] = e.ref()
 	}
-	known, err := s.factsOf(ctx, set.facts, refs, c.facts(), true)
+	known, late, err := s.factsOf(ctx, set.facts, refs, c.facts(), true)
 	if err != nil {
-		return err
+		return late, err
 	}
 	was, err := s.rec.rows(ctx, c.ref, refs)
 	if err != nil {
-		return err
+		return late, err
 	}
 	var cs []change
 	for i, e := range es {
 		r := c.evaluate(e.raw, known[refs[i]], excused[refs[i]], w)
-		n := change{row: row{entity: refs[i], place: c.place(r), checks: r.keep(), rule: rule, hash: hash(e.raw), since: now}, was: was[refs[i]]}
+		n := change{row: row{entity: refs[i], place: c.place(r), checks: r.keep(), rule: rule, hash: hash(e.raw), goals: strings.Join(aims[refs[i]], " "), since: now}, was: was[refs[i]]}
 		if o := n.was; o != nil {
 			if o.state == n.state && o.level == n.level {
 				n.since = o.since
 			}
-			if o.place == n.place && o.checks == n.checks && o.rule == n.rule && o.hash == n.hash {
+			if o.place == n.place && o.checks == n.checks && o.rule == n.rule && o.hash == n.hash && o.goals == n.goals {
 				continue
 			}
 			switch {
@@ -450,10 +516,10 @@ func (s *server) measure(ctx context.Context, set *set, c *card, rule string, w 
 		cs = append(cs, n)
 	}
 	if err := s.rec.save(ctx, c.ref, cs, now); err != nil {
-		return err
+		return late, err
 	}
 	s.metrics.measured(len(es), cs)
-	return nil
+	return late, nil
 }
 
 func (c *card) place(r *result) place {
@@ -491,6 +557,33 @@ func (s *server) excuses(ctx context.Context, st *set, c *card, now time.Time, m
 			return nil, err
 		}
 		if !done && most == 0 {
+			return nil, errors.New("the catalog has not listed every entity yet")
+		}
+	}
+	return out, nil
+}
+
+// aims are the ids of the goals of c with a match of their own that count
+// each entity, by ref.
+func (s *server) aims(ctx context.Context, st *set, c *card) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, g := range c.goals {
+		if g.all() {
+			continue
+		}
+		m := g.match
+		if len(m.Kinds) == 0 { // not the whole catalog, for a scorecard of some kinds
+			m.Kinds = c.match.Kinds
+		}
+		done, err := s.each(ctx, st.conf, c.namespace, m, 0, func(es []*entity) {
+			for _, e := range es {
+				out[e.ref()] = append(out[e.ref()], g.id)
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !done {
 			return nil, errors.New("the catalog has not listed every entity yet")
 		}
 	}

@@ -361,3 +361,33 @@ func TestWhoSeesResults(t *testing.T) {
 		t.Errorf("without the records: %d", code)
 	}
 }
+
+// A fact source that can't tell yet, as while it starts, is asked again
+// after a minute, and less often the longer it stays away.
+func TestLateFacts(t *testing.T) {
+	src := scan()
+	w := newWorker(newHarness(t, src))
+	w.core.set(readyCard(readyChecks()...), comp("default", "a", obj{"lifecycle": "production"}))
+	w.s.registry.Load(t.Context()) // it says what it offers, and then nothing
+	src.failing = true
+	w.must(0)
+	w.is("starting", "a", "rated bronze 50 live=pass safe=unknown top=fail")
+	w.must(30 * time.Second)
+	n := src.queries
+	w.must(31 * time.Second) // asked again: still nothing, so two minutes now
+	if src.queries != n+1 {
+		t.Errorf("asked %d times after a minute", src.queries-n)
+	}
+	w.must(90 * time.Second)
+	if src.queries != n+1 {
+		t.Error("asked again too soon")
+	}
+	src.failing = false
+	w.must(31 * time.Second)
+	w.is("there", "a", "rated silver 66 live=pass safe=pass top=fail")
+	n = src.queries
+	w.must(30 * time.Minute)
+	if src.queries != n {
+		t.Error("asked again with nothing missing")
+	}
+}

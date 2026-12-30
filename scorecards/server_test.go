@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,7 +28,8 @@ const testToken = "test-token"
 
 // contracts checks every answer the tests get, and every call the plugin
 // makes, against the contracts.
-var contracts = plugintest.New(testToken).Provides(capability, validatorCapability).Config("README.md")
+var contracts = plugintest.New(testToken).Provides(capability, validatorCapability, uiCapability, badgeCapability).
+	API(defaultPrefix, openapiDoc, "/openapi.yml").Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -44,6 +46,9 @@ type source struct {
 	at     time.Time
 	down   bool
 	asked  []string // the facts of each query
+	// failing has every query fail, though it says what it offers.
+	failing bool
+	queries int
 }
 
 // fakeCore is core with a catalog and fact sources.
@@ -52,7 +57,9 @@ type fakeCore struct {
 	entities   []obj
 	incomplete bool
 	down       bool
-	hidden     map[string]bool // refs a person can't read
+	hidden     map[string]bool     // refs a person can't read
+	inside     map[string][]string // the ancestors of a ref
+	denied     bool                // every permission
 	sources    []*source
 }
 
@@ -88,10 +95,39 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeError(w, http.StatusServiceUnavailable, "provider_unavailable", "down")
+	case path == "/_kigumi/cap/permission.v1/authorize":
+		var in struct{ Checks []any }
+		json.NewDecoder(r.Body).Decode(&in)
+		results := []obj{}
+		for range in.Checks {
+			results = append(results, obj{"allow": !f.denied})
+		}
+		writeJSON(w, http.StatusOK, obj{"results": results})
 	case f.down:
 		writeError(w, http.StatusServiceUnavailable, "provider_unavailable", "down")
 	case path == "/_kigumi/cap/catalog.v1/entities/query":
 		f.query(w, r)
+	case path == "/_kigumi/cap/catalog.v1/outline":
+		items := []obj{}
+		for _, e := range f.entities {
+			ref := refOf(e)
+			kind, _, _ := strings.Cut(ref, ":")
+			if f.hidden[ref] || !slices.Contains(r.URL.Query()["kind"], kind) {
+				continue
+			}
+			it := obj{"ref": ref}
+			if t, ok := e["metadata"].(obj)["title"]; ok {
+				it["title"] = t
+			}
+			if o, ok := e["spec"].(obj)["owner"]; ok {
+				it["owner"] = o
+			}
+			if a := f.inside[ref]; a != nil {
+				it["ancestors"] = a
+			}
+			items = append(items, it)
+		}
+		writeJSON(w, http.StatusOK, obj{"items": items, "complete": !f.incomplete})
 	case path == "/_kigumi/cap/catalog.v1/ancestors":
 		writeJSON(w, http.StatusOK, obj{"items": []any{}, "complete": !f.incomplete})
 	case strings.HasPrefix(path, "/_kigumi/cap/catalog.v1/entities/"):
@@ -144,6 +180,10 @@ func (f *fakeCore) query(w http.ResponseWriter, r *http.Request) {
 
 func (s *source) serve(w http.ResponseWriter, r *http.Request) {
 	src := &facts.Source{Facts: func() []facts.Fact { return s.facts }, Read: func(_ context.Context, q facts.Query) (*facts.Answer, error) {
+		s.queries++
+		if s.failing {
+			return nil, errors.New("starting")
+		}
 		s.asked = append(s.asked, strings.Join(q.Facts, " "))
 		ans := &facts.Answer{}
 		for _, e := range q.Entities {
@@ -376,8 +416,11 @@ func TestListScorecards(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	h.core.down = true
-	if rec := h.call("GET", "/_kigumi/cap/scorecard.v1/scorecards", "", "bob"); rec.Code != 503 {
-		t.Errorf("without the catalog: %d %s", rec.Code, rec.Body)
+	for _, path := range []string{"scorecard.v1/scorecards",
+		"catalog-entity-ui.v1/presence?entity=component:default/payments", "badge.v1/badges?entity=component:default/payments"} {
+		if rec := h.call("GET", "/_kigumi/cap/"+path, "", "bob"); rec.Code != 503 {
+			t.Errorf("%s without the catalog: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -388,6 +431,10 @@ func TestWaitsForTheCatalog(t *testing.T) {
 	b, _ := json.Marshal(obj{"mode": "load", "entities": []any{scorecard("team-a", "c", nil, chk("a", "gold", "true"))}})
 	if rec := h.call("POST", "/_kigumi/cap/entity-validator.v1/validate", string(b), ""); rec.Code != 503 || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	// Which kinds have the card and the tab isn't known either.
+	if rec := h.call("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", ""); rec.Code != 503 {
+		t.Errorf("extensions: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -402,7 +449,12 @@ func TestOutages(t *testing.T) {
 		return r
 	}
 	coretest.Outages(t, contracts, h.s, faults, map[string]plugintest.Outage{
-		"catalog.v1":     {Request: list, Before: h.s.sets.Invalidate},
+		"catalog.v1": {Request: list, Before: h.s.sets.Invalidate},
+		"permission.v1": {Request: func() *http.Request {
+			r := httptest.NewRequest("POST", "/api/scorecards/check?scorecard="+cardKind+":kigumi-system/c", nil)
+			r.Header.Set("X-Kigumi-Identity", "bob")
+			return r
+		}, Before: h.s.authz.Reset},
 		facts.Capability: {Request: list, Before: func() { h.s.registry.Invalidate(); h.s.sets.Invalidate() }},
 	})
 }

@@ -29,7 +29,7 @@ It exits with 1 when a goal was missed, and with 2 when it couldn't finish.
 | Phase | What happens |
 |---|---|
 | Start | kigumi starts, reads the whole catalog, and works out how each entity does on a scorecard. Always measured |
-| `people` | 50, 200, then 500 people open lists, search, read entity pages and docs. Each reads for 1 to 3 seconds between two pages. The first page of each is measured apart: kigumi then works out what they can see |
+| `people` | 50, 200, then 500 people open lists, search, and read entity pages, docs and scorecards. Each reads for 1 to 3 seconds between two pages. The first page of each is measured apart: kigumi then works out what they can see |
 | `change` | One entity changes, then up to 1,000 at once, while 200 people work |
 | `live` | 1,000 open pages wait for live updates, and hear of 20 |
 | `events` | A plugin publishes 100, 500 and 900 events a second, then 5,000 at once |

@@ -7,7 +7,8 @@ import (
 	"testing"
 )
 
-// BenchmarkList is the list page with 50,000 entities and permissions on:
+// BenchmarkList is the pages that ask about the whole catalog, with 50,000
+// entities and permissions on:
 // for someone whose answers are kept, and for someone new.
 func BenchmarkList(b *testing.B) {
 	t := &testing.T{}
@@ -32,7 +33,8 @@ func BenchmarkList(b *testing.B) {
 			b.Fatal(rec.Code, rec.Body)
 		}
 	}
-	for name, path := range map[string]string{"list": "/catalog/?kind=component", "find": "/_kigumi/cap/picker.v1/pickers/entity?q=c1"} {
+	for name, path := range map[string]string{"list": "/catalog/?kind=component", "find": "/_kigumi/cap/picker.v1/pickers/entity?q=c1",
+		"outline": "/_kigumi/cap/catalog.v1/outline?kind=component"} {
 		b.Run(name+"/kept", func(b *testing.B) {
 			get(b, "user:default/ann", path)
 			for b.Loop() {

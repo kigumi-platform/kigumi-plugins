@@ -742,6 +742,91 @@ metadata: {name: outside}
 	}
 }
 
+// TestOutlineAPI: listOutline answers every entity of the kinds asked for
+// in short, for a user without an owner or an ancestor they may not read.
+func TestOutlineAPI(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: team}
+spec: {type: team}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: secret}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: svc, title: The service}
+spec: {system: billing, owner: team}
+`, "")
+	const path = "/_kigumi/cap/catalog.v1/outline"
+	get := func(query string, hdr ...string) (string, string, int) {
+		t.Helper()
+		rec := call(s, "GET", path+query, "", testToken, hdr...)
+		return strings.TrimSpace(rec.Body.String()), rec.Header().Get("ETag"), rec.Code
+	}
+	all, tag, code := get("?kind=component&kind=System")
+	want := `{"complete":true,"items":[{"ref":"component:default/secret"},{"ref":"component:default/svc","title":"The service","owner":"group:default/team","ancestors":["system:default/billing"]},{"ref":"system:default/billing"}]}`
+	if code != 200 || all != want || tag == "" {
+		t.Errorf("as the plugin: %d %s %q", code, all, tag)
+	}
+	if _, _, code := get("?kind=component&kind=System", "If-None-Match", tag); code != 304 {
+		t.Errorf("unchanged: %d", code)
+	}
+	f.deny = denyRefs("component:default/secret", "group:default/team", "system:default/billing")
+	got, _, _ := get("?kind=component&kind=system", userHdr, "a.b.c")
+	if want = `{"complete":true,"items":[{"ref":"component:default/svc","title":"The service"}]}`; got != want {
+		t.Errorf("as the user: %s", got)
+	}
+	if got, _, _ := get("?kind=nothing"); got != `{"complete":true,"items":[]}` {
+		t.Errorf("a kind that isn't loaded: %s", got)
+	}
+	for _, q := range []string{"", "?" + strings.Repeat("kind=component&", 51)} {
+		if _, _, code := get(q); code != 400 {
+			t.Errorf("%q: %d", q, code)
+		}
+	}
+}
+
+// A big outline is kept for those who may read the same, and only for them,
+// until the catalog changes.
+func TestOutlineKept(t *testing.T) {
+	const n = 1500
+	s, ticks := newTestServer(t)
+	f := newFakeCore(t)
+	s.core = f.srv.URL
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", decisionsDoc(n, nil))
+	configure(t, s, root, "")
+	hides := "none"
+	f.about = map[string]any{"revision": "r1", "reads": []string{"spec.owner"}}
+	f.deny = func(c map[string]any) bool { return strings.Contains(fmt.Sprint(c["resource"]), hides) }
+	get := func(who, kind, tag string, code, items, kept int) string {
+		t.Helper()
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/outline?kind="+kind, "", testToken, userHdr, f.token("user:default/"+who, false), "If-None-Match", tag)
+		if rec.Code != code || strings.Count(rec.Body.String(), `"ref"`) != items || len(s.index().outlines.kept) != kept {
+			t.Errorf("%s, %s: %d with %d, %d kept; want %d with %d, %d kept", who, kind, rec.Code, strings.Count(rec.Body.String(), `"ref"`), len(s.index().outlines.kept), code, items, kept)
+		}
+		return rec.Header().Get("ETag")
+	}
+	tag := get("ann", "component", "", 200, n, 1)
+	get("bob", "component", tag, 304, 0, 1)
+	get("bob", "system", tag, 200, 0, 1) // small: not kept
+	hides = "team-1"
+	less := get("cat", "component", tag, 200, n*4/5, 2) // ann's is not theirs
+	if less == tag {
+		t.Error("the same tag for another answer")
+	}
+	hides = "none"
+	writeFile(t, root, "all.yaml", decisionsDoc(n+1, nil))
+	ticks.tick()
+	get("ann", "component", tag, 200, n+1, 1)
+}
+
 // TestFilterWithin: a filter's within reads the hierarchy as the user sees
 // it, of the entity and of what it relates to, so a boundary rule can be
 // asked: the components whose dependencies are all in their domain.

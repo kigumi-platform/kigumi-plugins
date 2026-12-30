@@ -14,6 +14,9 @@ spec:
   owner: admins
   match: {kinds: [component], types: [service]}
   badge: true
+  goals:
+    - {id: all-silver, title: Every service is Silver, level: silver, by: 2027-12-31}
+    - {id: production-gold, title: Most production services are Gold, level: gold, by: 2027-12-31, percent: 80, match: {lifecycles: [production]}}
   checks:
     - id: described
       title: Has a description
@@ -50,3 +53,42 @@ spec:
       level: gold
       expression: facts.runs.lastFailed == null || !facts.runs.lastFailed
       message: Open its Runs tab, and fix what failed.
+---
+# A second one, with levels of its own: one line below the first on a
+# service's page, and its own numbers on the Scorecards page.
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: documentation
+  namespace: kigumi-system
+  title: Documentation
+  description: Whether someone new to a service can find their way.
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  method: score                    # the share of the weight that passes
+  scale: {preset: letters}
+  checks:
+    - id: described
+      title: Has a description
+      weight: 1
+      expression: entity.metadata.?description.orValue("") != ""
+      message: Add metadata.description, so others know what it is for.
+    - id: has-docs
+      title: Has docs
+      weight: 3
+      expression: facts.docs.count > 0
+      message: Write a runbook and add a Documentation entity for it.
+    - id: more-than-one-page
+      title: Docs have more than one page
+      weight: 2
+      expression: facts.docs.pages > 1
+      message: Add a page on how to run it and one on what to do when it fails.
+    - id: links-work
+      title: Links in its docs work
+      weight: 2
+      when: facts.docs.count > 0
+      expression: facts.docs.brokenLinks == 0
+      message: Fix the broken links its docs page shows.

@@ -67,8 +67,11 @@ type fakeCore struct {
 }
 
 // token is the identity core would send for sub, signed for the catalog.
-func (f *fakeCore) token(sub string, guest bool) string {
+func (f *fakeCore) token(sub string, guest bool, withheld ...string) string {
 	claims := golangjwt.MapClaims{"iss": "kigumi", "aud": "catalog", "sub": sub, "guest": guest, "exp": time.Now().Add(2 * time.Minute).Unix()}
+	if len(withheld) > 0 {
+		claims["withheld"] = withheld
+	}
 	tok := golangjwt.NewWithClaims(golangjwt.SigningMethodEdDSA, claims)
 	tok.Header["kid"] = "k1"
 	out, err := tok.SignedString(f.key)

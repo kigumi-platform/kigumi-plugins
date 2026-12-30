@@ -15,6 +15,10 @@ Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
 | `.k-grid` | Cards side by side. |
 | `.k-split` | A side column beside the main one: `<div class="k-split"><nav>…</nav><div>…</div></div>`. It stays in view. A third child is a column on the right, hidden below 1100 px. |
 | `.k-toolbar` | Controls in a row. |
+| `.k-list` | A `ul` of short things under each other, with lines between them and no bullets. |
+| `.k-result` | A result to see at a glance: a `.k-mark`, then what it is for. |
+| `.k-mark` | A grade or level, large, in a tone or a named colour. Use one for the result people come for, and a `.k-badge` for the rest. |
+| `.k-progress` | On a `<progress>`: how far something is, in a tone or a named colour. |
 
 ## Text and badges
 
@@ -36,6 +40,25 @@ Colour a badge or a banner by what it means, with `.k-tone-info`, `.k-tone-ok`, 
 
 The tone sets `--k-tone`, which your own styles can use too.
 
+For a level or a category, where a tone would say good or bad, use a named colour: `.k-color-gray`, `.k-color-red`, `.k-color-orange`, `.k-color-yellow`, `.k-color-lime`, `.k-color-green`, `.k-color-teal`, `.k-color-blue`, `.k-color-purple`, `.k-color-pink`, `.k-color-bronze`, `.k-color-silver` or `.k-color-gold`. Each has a readable shade for light and for dark. Always show the name too, never the colour alone:
+
+```html
+<span class="k-badge k-color-gold">Gold</span>
+```
+
+## Bars and hints
+
+`.k-bar` shows what makes up a whole, such as how many services are at each level. Give each part its share and a colour. `.k-bar-large` is a taller one, for the top of a page:
+
+```html
+<div class="k-bar" role="img" aria-label="Bronze: 3, Gold: 1">
+  <span class="k-tip k-color-bronze" data-tip="Bronze: 3 of 4" style="flex: 3 0 0"></span>
+  <span class="k-tip k-color-gold" data-tip="Gold: 1 of 4" style="flex: 1 0 0"></span>
+</div>
+```
+
+`.k-tip` shows its `data-tip` in a small bubble when people point at it, or reach it with the keyboard. Keep it to a few words. Phones have no pointer, and screen readers can miss it, so say anything people need somewhere else too, such as in `aria-label`.
+
 ## Forms and buttons
 
 | Class | Use it for |
@@ -55,6 +78,7 @@ The tone sets `--k-tone`, which your own styles can use too.
 | Class | Use it for |
 |---|---|
 | `.k-actions` | The last `th` and `td`: a row's actions, only as wide as they need. |
+| `.k-num` | A number, such as the `th` and `td` of a column of them. Digits line up at the row's end. |
 | `.k-middle` | On a `table` of one-line rows: centres the cells vertically. |
 
 For long lists, use [`pager.js`](plugin-pages.md#pagerjs). It draws `.k-pager` with its parts: `.k-pager-range`, `.k-pager-pages`, `.k-pager-gap` and, for pages that are links, `.k-pager-link`. The current page has `aria-current="page"`. Arrows that lead nowhere are disabled, not hidden.

@@ -51,6 +51,7 @@ A malformed layout is refused with a message naming the layout and entry, and th
 | `tabs`, `cards` | What to show, in order. |
 | `others` | What to do with tabs and cards you don't list: `append` (the default) or `hide`. |
 | `hide` | Tabs and cards never to show. A hidden tab's page is not found. |
+| `badges` | The [header's badges](#header-badges), in place of `entityPage.badges`. |
 | `cardWidth` | The width of cards you give none, in place of their own. |
 | `cardHeight` | `row` (the default) makes cards in a row equally tall. `content` makes each as tall as its content. |
 | `empty` | What to do with [empty tabs and cards](#empty-tabs-and-cards). |
@@ -218,6 +219,24 @@ tabs:
 - A badge no plugin serves shows nothing. Look at a page after you change a layout.
 
 The page asks for badges after it is drawn, and again a second after a live event about the entity. A plugin that fails or takes over a second shows no badge, so badges never hold up the page.
+
+## Header badges
+
+Show badges beside an entity's kind and lifecycle, on every tab. For example its [scorecard](../../scorecards/README.md) level:
+
+```yaml
+config:
+  entityPage:
+    badges: [scorecards/level]
+    layouts:
+      - name: instances
+        match: {kinds: [instance]}
+        badges: []                 # none on these
+```
+
+- An entry is `<plugin>/<id>` of an entity badge, as for [tabs](#tab-badges). You can have up to 4.
+- A layout's `badges` replaces the list. `extends` passes it on.
+- A badge with nothing to show for the entity is left out.
 
 ## Entity tones
 

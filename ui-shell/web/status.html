@@ -9,8 +9,7 @@
 <style>
   .lede { margin-top: -0.25rem; }
   [hidden] { display: none !important; }
-  #replicas time, td.num { white-space: nowrap; }
-  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #replicas time { white-space: nowrap; }
   .conds { display: flex; flex-wrap: wrap; gap: 0.375rem; }
   .why { margin: 0.375rem 0 0; padding: 0; list-style: none; }
   td .k-meta { display: block; margin-top: 0.25rem; }
@@ -48,7 +47,7 @@
     </section>
     <h2>Plugins</h2>
     <table id="plugins" class="k-middle">
-      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
+      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="k-num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
     <p class="k-muted k-meta">A plugin whose health check returns anything but 200 is unhealthy: core stops sending it traffic until it's ready, without restarting it. A plugin that doesn't respond to three checks in a row is restarted, counted as unresponsive. The circuit breaker opens after five failed calls in a row; core then fails calls to the plugin right away until a trial call succeeds.</p>
@@ -236,7 +235,7 @@
         let row = rows.get(p.name);
         if (!row) {
           const cells = Array.from({ length: 8 }, () => el("td"));
-          cells[4].className = "num";
+          cells[4].className = "k-num";
           const status = el("span");
           const each = el("details", { class: "each", hidden: "" }, el("summary"), el("ul"));
           cells[1].append(status, each);

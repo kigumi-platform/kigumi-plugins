@@ -36,6 +36,7 @@ type row struct {
 	place
 	checks     string // JSON of []keptCheck
 	rule, hash string
+	goals      string // the ids, with a space between
 	since      time.Time
 }
 
@@ -69,10 +70,10 @@ func (r *records) rows(ctx context.Context, card string, refs []string) (map[str
 	if len(refs) == 0 {
 		return out, nil
 	}
-	err := r.db.Each(ctx, `SELECT entity, state, level_id, score, checks, rule, entity_hash, since FROM results WHERE scorecard = ? AND entity IN (`+marks(len(refs))+`)`,
+	err := r.db.Each(ctx, `SELECT entity, state, level_id, score, checks, rule, entity_hash, goals, since FROM results WHERE scorecard = ? AND entity IN (`+marks(len(refs))+`)`,
 		args([]any{card}, refs), func(scan func(...any) error) error {
 			w, since := &row{}, int64(0)
-			err := scan(&w.entity, &w.state, &w.level, &w.score, &w.checks, &w.rule, &w.hash, &since)
+			err := scan(&w.entity, &w.state, &w.level, &w.score, &w.checks, &w.rule, &w.hash, &w.goals, &since)
 			w.since = store.Time(since)
 			out[w.entity] = w
 			return err
@@ -87,10 +88,10 @@ func (r *records) save(ctx context.Context, card string, cs []change, now time.T
 	}
 	return r.db.Tx(ctx, func(tx *store.Tx) error {
 		for _, c := range cs {
-			if _, err := tx.Exec(`INSERT INTO results (scorecard, entity, state, level_id, score, checks, rule, entity_hash, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			if _, err := tx.Exec(`INSERT INTO results (scorecard, entity, state, level_id, score, checks, rule, entity_hash, goals, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (scorecard, entity) DO UPDATE SET state = excluded.state, level_id = excluded.level_id, score = excluded.score,
-				checks = excluded.checks, rule = excluded.rule, entity_hash = excluded.entity_hash, since = excluded.since`,
-				card, c.entity, string(c.state), c.level, c.score, c.checks, c.rule, c.hash, store.Nanos(c.since)); err != nil {
+				checks = excluded.checks, rule = excluded.rule, entity_hash = excluded.entity_hash, goals = excluded.goals, since = excluded.since`,
+				card, c.entity, string(c.state), c.level, c.score, c.checks, c.rule, c.hash, c.goals, store.Nanos(c.since)); err != nil {
 				return err
 			}
 			if c.was == nil || c.was.place == c.place {
@@ -133,7 +134,7 @@ func (r *records) drop(ctx context.Context, card string, refs []string) error {
 // taken away by mistake, looks the same.
 func (r *records) forget(ctx context.Context, card string) error {
 	return r.db.Tx(ctx, func(tx *store.Tx) error {
-		for _, table := range []string{"results", "sweeps"} {
+		for _, table := range []string{"results", "sweeps", "asks"} {
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE scorecard = ?`, card); err != nil {
 				return err
 			}
@@ -160,6 +161,45 @@ func (r *records) sweeps(ctx context.Context) (map[string]sweep, error) {
 		return err
 	})
 	return out, err
+}
+
+// asks are the scorecards to apply again, and when that was asked.
+func (r *records) asks(ctx context.Context) (map[string]int64, error) {
+	out := map[string]int64{}
+	err := r.db.Each(ctx, `SELECT scorecard, at FROM asks`, nil, func(scan func(...any) error) error {
+		var ref string
+		var at int64
+		err := scan(&ref, &at)
+		out[ref] = at
+		return err
+	})
+	return out, err
+}
+
+// ask has card applied again, by whichever replica does the work.
+func (r *records) ask(ctx context.Context, card string, now time.Time) error {
+	_, err := r.db.Exec(ctx, `INSERT INTO asks (scorecard, at) VALUES (?, ?) ON CONFLICT (scorecard) DO NOTHING`, card, store.Nanos(now))
+	return err
+}
+
+// answered drops what was asked at at.
+func (r *records) answered(ctx context.Context, card string, at int64) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM asks WHERE scorecard = ? AND at = ?`, card, at)
+	return err
+}
+
+// stands goes through every result on card.
+func (r *records) stands(ctx context.Context, card string, one func(row)) error {
+	return r.db.Each(ctx, `SELECT entity, state, level_id, score, checks, goals, since FROM results WHERE scorecard = ?`, []any{card}, func(scan func(...any) error) error {
+		var w row
+		var since int64
+		err := scan(&w.entity, &w.state, &w.level, &w.score, &w.checks, &w.goals, &since)
+		w.since = store.Time(since)
+		if err == nil {
+			one(w)
+		}
+		return err
+	})
 }
 
 // total is how many entities are in a place.

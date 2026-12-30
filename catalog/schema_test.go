@@ -30,10 +30,15 @@ func TestFilesFitSchema(t *testing.T) {
 	check := func(where string, src []byte) {
 		dec := yaml.NewDecoder(bytes.NewReader(src))
 		for i := 0; ; i++ {
-			var doc any
-			err := dec.Decode(&doc)
+			var node yaml.Node
+			err := dec.Decode(&node)
 			if errors.Is(err, io.EOF) {
 				return
+			}
+			var doc any
+			if err == nil {
+				catalogspec.KeepTimestamps(&node) // as the catalog reads them
+				err = node.Decode(&doc)
 			}
 			if err != nil {
 				t.Errorf("%s: %v", where, err)

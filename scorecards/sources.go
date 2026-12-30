@@ -167,10 +167,11 @@ type told struct {
 // now, what it last said counts, until that is too old. keep has what they
 // say kept for that.
 //
+// late says that a source couldn't tell, so it is worth asking again soon.
 // The error is that of the records, with what is known without them.
-func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []string, keep bool) (map[string]map[string]factValue, error) {
+func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []string, keep bool) (_ map[string]map[string]factValue, late bool, _ error) {
 	if len(refs) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	ask := map[string][]string{} // by plugin
 	for _, n := range names {
@@ -191,6 +192,7 @@ func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []strin
 			mu.Lock()
 			defer mu.Unlock()
 			got[p] = t
+			late = late || !t.ok || len(t.failed) > 0
 		})
 	}
 	wg.Wait()
@@ -237,7 +239,7 @@ func (s *server) factsOf(ctx context.Context, reg *registry, refs, names []strin
 	if keep && err == nil {
 		err = s.rec.keepFacts(ctx, fresh, gone)
 	}
-	return out, err
+	return out, late, err
 }
 
 func (s *server) askSource(ctx context.Context, plugin string, refs, names []string) (told, error) {

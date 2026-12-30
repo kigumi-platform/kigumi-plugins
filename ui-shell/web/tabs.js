@@ -69,5 +69,7 @@ function fit(nav) {
   new MutationObserver((records) => {
     if (records.some((r) => r.target !== nav && r.target !== panel)) layout(true);
   }).observe(nav, { childList: true, subtree: true });
+  // So does the page's font, which can arrive after the first paint.
+  doc.fonts?.addEventListener("loadingdone", () => layout(true));
   layout();
 }
