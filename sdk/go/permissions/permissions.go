@@ -41,9 +41,19 @@ const (
 // registry.v1's, on the oci Repository whose tags are read.
 const RegistryTagRead = "registry.tag.read"
 
+// registry.v1's for plugins (global): the digest any image's tag has.
+const RegistryImageRead = "registry.image.read"
+
 // secrets.v1's, on the SecretStore the secrets are in: which there are and
 // how they are, never a value.
 const SecretsSecretDiscover = "secrets.secret.discover"
+
+// software-source.v1's: all the software found in an entity, and, for
+// plugins (global), in any image.
+const (
+	SoftwareSourceSoftwareRead = "software-source.software.read"
+	SoftwareSourceImageRead    = "software-source.image.read"
+)
 
 // workflow.v1's, on the entity a run is of.
 const (
@@ -61,7 +71,8 @@ var Contract = []string{
 	CDEventsEventCreate, CDEventsEventRead,
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
-	RegistryEventCreate, RegistryEventRead, RegistryTagRead,
+	RegistryEventCreate, RegistryEventRead, RegistryTagRead, RegistryImageRead,
 	SecretsSecretDiscover,
+	SoftwareSourceSoftwareRead, SoftwareSourceImageRead,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowWaitUse,
 }

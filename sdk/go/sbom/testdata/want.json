@@ -1,0 +1,270 @@
+{
+  "alpine-3.23": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.18.1, buildkit 0.16.0-tianon",
+    "Created": "2026-11-05",
+    "OS": "alpine 3.23",
+    "Parts": 20,
+    "Subjects": 2,
+    "Main": null
+  },
+  "debian-12": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 12",
+    "Parts": 126,
+    "Subjects": 0,
+    "Main": null
+  },
+  "eclipse-temurin-21": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.18.1, buildkit 0.16.0-tianon",
+    "Created": "2026-12-02",
+    "OS": "ubuntu 26.04",
+    "Parts": 220,
+    "Subjects": 2,
+    "Main": [
+      "openjdk 21.0.13.1+2-LTS [/opt/java/openjdk/release]",
+      "stdlib 1.27.3 [/usr/bin/pebble]"
+    ]
+  },
+  "golang-1.26-alpine": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-16",
+    "OS": "alpine 3.25",
+    "Parts": 32,
+    "Subjects": 2,
+    "Main": [
+      "go 1.26.12 [/usr/local/go/bin/go]",
+      "stdlib 1.26.12 [/usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/go/pkg/tool/linux_amd64/asm /usr/local/go/pkg/tool/linux_amd64/cgo /usr/local/go/pkg/tool/linux_amd64/compile /usr/local/go/pkg/tool/linux_amd64/cover /usr/local/go/pkg/tool/linux_amd64/fix /usr/local/go/pkg/tool/linux_amd64/link /usr/local/go/pkg/tool/linux_amd64/preprofile /usr/local/go/pkg/tool/linux_amd64/vet]"
+    ]
+  },
+  "httpd-2.4": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 13",
+    "Parts": 168,
+    "Subjects": 2,
+    "Main": [
+      "httpd 2.4.72 [/usr/local/apache2/bin/httpd]"
+    ]
+  },
+  "httpd-2.4.syft.cdx": {
+    "Format": "CycloneDX-1.7",
+    "Tool": "syft 1.58.0",
+    "Created": "2026-12-30",
+    "OS": "debian 13.8",
+    "Parts": 113,
+    "Subjects": 0,
+    "Main": [
+      "httpd 2.4.72 [/usr/local/apache2/bin/httpd]"
+    ]
+  },
+  "httpd-2.4.syft.spdx": {
+    "Format": "SPDX-2.3",
+    "Tool": "syft 1.58.0",
+    "Created": "2026-12-30",
+    "OS": "debian 13.8",
+    "Parts": 113,
+    "Subjects": 0,
+    "Main": [
+      "httpd 2.4.72 [/usr/local/apache2/bin/httpd]"
+    ]
+  },
+  "httpd-2.4.trivy.cdx": {
+    "Format": "CycloneDX-1.7",
+    "Tool": "trivy 0.77.0",
+    "Created": "2026-12-30",
+    "OS": "debian 13.8",
+    "Parts": 112,
+    "Subjects": 0,
+    "Main": null
+  },
+  "mariadb-11": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-16",
+    "OS": "ubuntu 24.04",
+    "Parts": 211,
+    "Subjects": 2,
+    "Main": [
+      "github.com/tianon/gosu 1.20.0 [/usr/local/bin/gosu]",
+      "stdlib 1.24.6 [/usr/local/bin/gosu]"
+    ]
+  },
+  "mongo-8": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-16",
+    "OS": "ubuntu 24.04",
+    "Parts": 212,
+    "Subjects": 2,
+    "Main": [
+      "github.com/tianon/gosu 1.19.0 [/usr/local/bin/gosu]",
+      "stdlib 1.24.6 [/usr/local/bin/gosu]",
+      "stdlib 1.27.3 [/usr/bin/bsondump /usr/bin/mongodump /usr/bin/mongoexport /usr/bin/mongofiles /usr/bin/mongoimport /usr/bin/mongorestore /usr/bin/mongostat /usr/bin/mongotop]"
+    ]
+  },
+  "mysql-8.4": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-22",
+    "OS": "ol 9",
+    "Parts": 166,
+    "Subjects": 2,
+    "Main": [
+      "github.com/tianon/gosu 1.19.0 [/usr/local/bin/gosu]",
+      "stdlib 1.24.6 [/usr/local/bin/gosu]"
+    ]
+  },
+  "nginx-1.28": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.18.1, buildkit 0.16.0-tianon",
+    "Created": "2026-04-07",
+    "OS": "debian 13",
+    "Parts": 233,
+    "Subjects": 2,
+    "Main": null
+  },
+  "node-22": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 12",
+    "Parts": 736,
+    "Subjects": 2,
+    "Main": [
+      "node 22.24.0 [/usr/local/bin/node]"
+    ]
+  },
+  "php-7.4.syft.cdx": {
+    "Format": "CycloneDX-1.7",
+    "Tool": "syft 1.58.0",
+    "Created": "2026-12-30",
+    "OS": "debian 11.5",
+    "Parts": 176,
+    "Subjects": 0,
+    "Main": [
+      "opcache 7.4.33 [/usr/local/lib/php/extensions/no-debug-non-zts-20190902/opcache.so]",
+      "php-cli 7.4.33 [/usr/local/bin/php]",
+      "sodium 7.4.33 [/usr/local/lib/php/extensions/no-debug-non-zts-20190902/sodium.so]"
+    ]
+  },
+  "php-7.4.syft.spdx": {
+    "Format": "SPDX-2.3",
+    "Tool": "syft 1.58.0",
+    "Created": "2026-12-30",
+    "OS": "debian 11.5",
+    "Parts": 176,
+    "Subjects": 0,
+    "Main": [
+      "opcache 7.4.33 [/usr/local/lib/php/extensions/no-debug-non-zts-20190902/opcache.so]",
+      "php-cli 7.4.33 [/usr/local/bin/php]",
+      "sodium 7.4.33 [/usr/local/lib/php/extensions/no-debug-non-zts-20190902/sodium.so]"
+    ]
+  },
+  "php-7.4.trivy.cdx": {
+    "Format": "CycloneDX-1.7",
+    "Tool": "trivy 0.77.0",
+    "Created": "2026-12-30",
+    "OS": "debian 11.5",
+    "Parts": 168,
+    "Subjects": 0,
+    "Main": null
+  },
+  "php-8.4-fpm": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 13",
+    "Parts": 236,
+    "Subjects": 2,
+    "Main": [
+      "opcache 8.4.29 [/usr/local/lib/php/extensions/no-debug-non-zts-20240924/opcache.so]",
+      "php-cli 8.4.29 [/usr/local/bin/php]",
+      "php-fpm 8.4.29 [/usr/local/sbin/php-fpm]",
+      "sodium 8.4.29 [/usr/local/lib/php/extensions/no-debug-non-zts-20240924/sodium.so]"
+    ]
+  },
+  "postgres-17": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 13",
+    "Parts": 204,
+    "Subjects": 2,
+    "Main": [
+      "github.com/tianon/gosu 1.20.0 [/usr/local/bin/gosu]",
+      "stdlib 1.24.6 [/usr/local/bin/gosu]"
+    ]
+  },
+  "python-3.12": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 13",
+    "Parts": 615,
+    "Subjects": 2,
+    "Main": [
+      "python 3.12.16 [/usr/local/bin/python3.12 /usr/local/lib/libpython3.12.so.1.0]"
+    ]
+  },
+  "redis-7": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 12",
+    "Parts": 129,
+    "Subjects": 2,
+    "Main": [
+      "redis 7.4.12 [/usr/local/bin/redis-server]"
+    ]
+  },
+  "ruby-3.4": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-19",
+    "OS": "debian 13",
+    "Parts": 684,
+    "Subjects": 2,
+    "Main": [
+      "ruby 3.4.13 [/usr/local/bin/ruby /usr/local/lib/libruby.so.3.4.13]"
+    ]
+  },
+  "tomcat-11": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.18.1, buildkit 0.16.0-tianon",
+    "Created": "2026-12-08",
+    "OS": "ubuntu 26.04",
+    "Parts": 211,
+    "Subjects": 2,
+    "Main": [
+      "openjdk 25.0.5.1+2-LTS [/opt/java/openjdk/release]",
+      "stdlib 1.27.3 [/usr/bin/pebble]"
+    ]
+  },
+  "traefik-v3.6": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.18.1, buildkit 0.16.0-tianon",
+    "Created": "2026-07-31",
+    "OS": "alpine 3.24",
+    "Parts": 373,
+    "Subjects": 2,
+    "Main": [
+      "stdlib 1.26.5 [/usr/local/bin/traefik]",
+      "traefik 3.6.25 [/usr/local/bin/traefik]"
+    ]
+  },
+  "ubuntu-24.04": {
+    "Format": "SPDX-2.3",
+    "Tool": "docker-scout 1.30.0, buildkit 0.16.0-tianon",
+    "Created": "2026-12-16",
+    "OS": "ubuntu 24.04",
+    "Parts": 131,
+    "Subjects": 0,
+    "Main": null
+  }
+}

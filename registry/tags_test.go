@@ -24,11 +24,17 @@ type fakeOCI struct {
 	repos map[string]map[string]string
 	order map[string][]string
 	reads atomic.Int32 // tags/list reads
-	basic atomic.Value // a string: the password it takes as Basic, user AWS, as ECR does
+	// refers are what refers to a digest; without the API, noReferrers, tests
+	// tag it as tools do.
+	refers      map[string][]any
+	noReferrers bool
+	status      atomic.Int32 // answered to every read when set
+	asked       atomic.Int32 // manifests and blobs read
+	basic       atomic.Value // a string: the password it takes as Basic, user AWS, as ECR does
 }
 
 func newFakeOCI(t *testing.T, password string) *fakeOCI {
-	f := &fakeOCI{blobs: map[string][2]string{}, repos: map[string]map[string]string{}, order: map[string][]string{}}
+	f := &fakeOCI{blobs: map[string][2]string{}, repos: map[string]map[string]string{}, order: map[string][]string{}, refers: map[string][]any{}}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			if _, pass, _ := r.BasicAuth(); pass != password || r.URL.Query().Get("scope") == "" {
@@ -40,7 +46,7 @@ func newFakeOCI(t *testing.T, password string) *fakeOCI {
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/v2/")
 		var name string
-		for _, sep := range []string{"/tags/list", "/manifests/", "/blobs/"} {
+		for _, sep := range []string{"/tags/list", "/manifests/", "/blobs/", "/referrers/"} {
 			if i := strings.Index(p, sep); i > 0 {
 				name = p[:i]
 			}
@@ -56,6 +62,11 @@ func newFakeOCI(t *testing.T, password string) *fakeOCI {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if code := int(f.status.Load()); code != 0 {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(code)
+			return
+		}
 		tags, ok := f.repos[name]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -67,6 +78,18 @@ func newFakeOCI(t *testing.T, password string) *fakeOCI {
 			return
 		}
 		ref := p[strings.LastIndex(p, "/")+1:]
+		if strings.Contains(p, "/referrers/") {
+			if f.noReferrers {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", mtOCIIndex)
+			json.NewEncoder(w).Encode(map[string]any{"schemaVersion": 2, "mediaType": mtOCIIndex, "manifests": append([]any{}, f.refers[ref]...)})
+			return
+		}
+		if r.Method == http.MethodGet {
+			f.asked.Add(1)
+		}
 		if d, ok := tags[ref]; ok {
 			ref = d
 		}

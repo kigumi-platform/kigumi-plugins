@@ -32,6 +32,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/spool"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
@@ -171,6 +172,8 @@ type server struct {
 	db      *store.DB
 	refused *refusals
 	answers answers
+	reads   reads
+	clients registryClients
 
 	m struct {
 		reg      *metrics.Registry
@@ -179,6 +182,8 @@ type server struct {
 		dropped  *prometheus.CounterVec
 		skipped  *prometheus.CounterVec
 		tagReads *prometheus.CounterVec
+		software *prometheus.CounterVec
+		resolves *prometheus.CounterVec
 	}
 
 	bg sync.WaitGroup // what run started; it ends with run's ctx
@@ -188,7 +193,7 @@ type server struct {
 }
 
 // migrations are the schema of what the plugin keeps.
-var migrations = store.Join(spool.Migrations, eventlog.Migrations)
+var migrations = store.Join(spool.Migrations, eventlog.Migrations, softwareMigrations)
 
 func newServer(token, core string, db *store.DB) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, db: db}
@@ -209,6 +214,8 @@ func newServer(token, core string, db *store.DB) *server {
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/registries/{registry}/events", s.handleForward)
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/events", s.handleEvents)
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/repositories/{namespace}/{name}/tags", s.handleTags)
+	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/images/resolve", s.handleResolve)
+	(&software.Source{Authz: s.authz, Images: s.softwareOf}).Routes(s.api)
 	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
 	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +235,8 @@ func (s *server) initMetrics() {
 	s.m.events = r.Counter("events_total", "Push events core took, by registry.", "registry")
 	s.m.dropped = r.Counter("pushes_dropped_total", "Pushes heard of that made no event, by registry and reason: no_repository, archived, duplicate, unreadable or too_old.", "registry", "reason")
 	s.m.tagReads = r.Counter("tag_reads_total", "Reads of a repository's tags from its registry, by registry and result: ok, cached, not_found, refused, failed or unreachable.", "registry", "result")
+	s.m.software = r.Counter("software_reads_total", "Reads of an image's software from its SBOM in the registry, by registry and result: ok, no_software, not_found, refused, unreadable or unavailable.", "registry", "result")
+	s.m.resolves = r.Counter("image_resolves_total", "Tags whose digest was asked of the registry, by registry and result: ok, not_found, refused or unavailable.", "registry", "result")
 	s.m.skipped = r.Counter("events_skipped_total", "Events core refused, which are kept for listEvents but not published, by type.", "type")
 	r.GaugeFunc("spool_depth", "Webhooks taken and not yet made into events.", func() float64 { return float64(s.spool.Depth()) })
 	r.GaugeFunc("publish_backlog", "Events made and not yet published to core.", func() float64 { return float64(s.log.Backlog()) })
@@ -518,6 +527,9 @@ func (s *server) run(ctx context.Context) {
 	s.bg.Go(func() { s.audit.Run(ctx) })
 	s.bg.Go(func() { s.work(ctx) })
 	s.bg.Go(func() { s.refused.run(ctx, s) })
+	s.bg.Go(func() { s.events.Run(ctx) })
+	s.reads.start(ctx)
+	s.bg.Go(func() { s.forgetSoftware(ctx) })
 }
 
 // work makes deliveries into events, each registry's oldest first, and
@@ -725,10 +737,10 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     buildinfo.Version(),
 		"title":       "Artifact registries",
-		"description": "Takes artifact registries' webhooks, straight or from a forwarder such as Argo Events, and publishes the images pushed for Workflows' image triggers",
+		"description": "Takes artifact registries' webhooks, straight or from a forwarder such as Argo Events, and publishes the images pushed for Workflows' image triggers. Tells what software images contain, from their SBOMs",
 		"database":    true,
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"provides":    []string{"registry.v1", entityUICapability},
+		"provides":    []string{"registry.v1", software.Capability, entityUICapability},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the tabs' module, which the catalog loads without a session
 		"api":         map[string]any{"openapi": "/openapi.yml"},
@@ -736,7 +748,7 @@ func (s *server) manifest() map[string]any {
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"requires":   []string{"catalog.v1", "permission.v1"},
 		"whenDown":   map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse"},
-		"events":     map[string]any{"provides": []string{typePush}},
+		"events":     map[string]any{"provides": []string{typePush, software.Changed}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -775,7 +787,7 @@ func (s *server) manifest() map[string]any {
 							"host":          str("Its host, as images name it, such as harbor.example.com: Repositories' oci:// URLs are matched on it. Left out for ghcr.io, docker.io and quay.io; an ECR registry's is <account>.dkr.ecr.<region>.amazonaws.com"),
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks carry; a second line holds the one before while it is rotated. Without it, the registry's pushes are taken only from a forwarder"),
 							"title":         map[string]any{"type": "string", "maxLength": 100, "description": "What people call it, on the Tags tab; unset, its type's name, such as Harbor"},
-							"read": credential.Schema("How its tags are read, for the Tags and Images tabs", readUse, map[string]string{
+							"read": credential.Schema("How its tags and SBOMs are read, for the Tags and Images tabs and what software images contain", readUse, map[string]string{
 								credential.None:  "anonymously, as a public repository's can be",
 								credential.Token: "a read-only token, not for ECR",
 								credential.AWS:   "for ECR, whose tabs are hidden otherwise: ECR's authorization token is asked for with them; a role is assumed with session kigumi-registry-<id>",

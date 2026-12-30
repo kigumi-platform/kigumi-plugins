@@ -122,7 +122,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | Plugin | What it does |
 |---|---|
 | [scm](scm/README.md) | Connects git hosts: starts workflows on pushes and pull requests, and shows pull requests and branches |
-| [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, and shows images and tags |
+| [registry](registry/README.md) | Connects artifact registries: starts workflows on new images, shows images and tags, and tells what software images contain |
 | [event-intake](event-intake/README.md) | Takes in events from CI, deploy, test and incident tools |
 
 ### Secrets

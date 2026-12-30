@@ -11,6 +11,7 @@ not_in_nav: |
   examples/demo/templates/**
   registry/testdata/**
   scm/testdata/**
+  sdk/go/sbom/testdata/**
 nav:
   - Overview: README.md
   - Try it:
@@ -90,6 +91,7 @@ nav:
       - registry:
           - Overview: registry/README.md
           - Tags: registry/docs/tags.md
+          - Software in images: registry/docs/software.md
       - event-intake:
           - Overview: event-intake/README.md
           - Incoming webhooks: event-intake/docs/incoming-webhooks.md

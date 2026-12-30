@@ -78,6 +78,57 @@ Return a `facts.Away` error when your tool is down, so `Run` tries again. Return
 
 [Facts about entities](../../../kigumi/docs/plugins/providing.md#facts-about-entities) says how to choose good ones.
 
+## `software`
+
+Tell what software an image or a running service contains ([`software-source.v1`](../../../kigumi/spec/capabilities/software-source.v1/openapi.yml)):
+
+```go
+src := &software.Source{
+	Authz: authzClient,
+	// Set Entities instead, or as well, when you know what services run.
+	Images: func(ctx context.Context, images []string) (*software.Answer, error) {
+		return lookUp(ctx, images) // up to 10 at once, each as host/path@sha256:...
+	},
+}
+src.Routes(mux)
+```
+
+Put `software.Capability` in your manifest's `provides`.
+
+- **Leave out images that aren't yours,** such as those of a registry nobody configured. Another provider may have them.
+- **`Failures`** says why you can't tell what one contains. Give a `Reason`; the package has the text for people. Set `Message` only to say it better, without addresses or secrets.
+- **Answer in a few seconds.** For what takes longer, answer `software.Pending` and publish `software.Changed` when you have it. List the event in `events.provides`.
+- **The package checks the rest:** the request, the permissions, and that the answer fits the contract. It sorts the software and takes duplicates out.
+
+For `Entities`, also set `Catalog`. The package then answers only about entities the caller can read.
+
+## `sbom`
+
+Reads an SBOM into the software it lists:
+
+```go
+doc, err := sbom.Read(body) // or sbom.ReadFrom(r)
+switch {
+case errors.Is(err, sbom.ErrTooLarge): // over 32 MiB, unpacked
+case errors.Is(err, sbom.ErrFormat): // not an SBOM it reads
+}
+use(doc.OS, doc.Software, doc.Tool, doc.Created)
+```
+
+It takes SPDX 2.2 and 2.3 and CycloneDX 1.4 to 1.7 as JSON. They can also be gzipped, or in an in-toto statement, a DSSE envelope or a Sigstore bundle.
+
+The package doesn't check signatures. `doc.Subjects` has the digests an attestation is about: compare them with your image's.
+
+## `imageref`
+
+Reads an image's name as container tools do. `nginx` is then `docker.io/library/nginx`:
+
+```go
+ref, err := imageref.Parse("nginx:1.28")
+ref.Tagged() // docker.io/library/nginx:1.28
+ref.Pinned() // host/path@digest, or "" without a digest
+```
+
 ## `workflowfields`
 
 For workflow engines. It checks what a person gave a Workflow's entity fields, as `workflow.v1` says every engine must:

@@ -12,6 +12,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/imageref"
 )
 
 const (
@@ -32,6 +33,32 @@ type deployment struct {
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	By         string     `json:"by,omitempty"`
 	Message    string     `json:"message,omitempty"`
+	Images     []ranImage `json:"images,omitempty"`
+}
+
+// ranImage is an image a deployment runs.
+type ranImage struct {
+	Image  string `json:"image"`
+	Digest string `json:"digest,omitempty"`
+}
+
+// maxImages is the most images of a deployment the contract takes.
+const maxImages = 50
+
+// imagesOf are the images a runs, as Argo CD finds them in the cluster.
+func imagesOf(a *application) []ranImage {
+	var out []ranImage
+	for _, s := range a.Status.Summary.Images {
+		r, err := imageref.Parse(s)
+		if err != nil {
+			continue // such as a variable nobody filled in
+		}
+		i := ranImage{Image: r.Tagged(), Digest: r.Digest}
+		if !slices.Contains(out, i) && len(out) < maxImages {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // answer is deployment-source.v1's Deployments.
@@ -161,6 +188,9 @@ func history(a *application, n naming) (items []deployment, current *deployment)
 				d.Version = n.recorded(&h.synced, byImage)
 			}
 			d.setRevision(&h.synced)
+			if i == 0 {
+				d.Images = imagesOf(a)
+			}
 			items = append(items, d)
 		}
 		live := items[0]
@@ -174,6 +204,7 @@ func history(a *application, n naming) (items []deployment, current *deployment)
 			// An Application told to keep no history: its last sync is
 			// all there is.
 			d.Version, _ = n.live(a, a.Status.OperationState.synced())
+			d.Images = imagesOf(a)
 			items, current = []deployment{d}, &d
 		}
 	}

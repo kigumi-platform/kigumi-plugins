@@ -328,10 +328,7 @@ func describe(ctx context.Context, c *ociClient, name, n string) tag {
 			if d.Platform == nil || d.Platform.OS == "unknown" || len(t.Platforms) == 50 {
 				continue
 			}
-			pl := d.Platform.OS + "/" + d.Platform.Architecture
-			if d.Platform.Variant != "" {
-				pl += "/" + d.Platform.Variant
-			}
+			pl := d.Platform.String()
 			t.Platforms = append(t.Platforms, pl)
 			if first == "" || pl == "linux/amd64" {
 				first = d.Digest

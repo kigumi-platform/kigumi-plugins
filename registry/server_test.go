@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,13 +37,15 @@ const (
 
 // rig is the plugin with a fake core.
 type rig struct {
-	t    *testing.T
-	s    *server
-	dir  string
-	core *httptest.Server
-	data string // the data directory
-	stop context.CancelFunc
-	cfg  string
+	t       *testing.T
+	s       *server
+	dir     string
+	core    *httptest.Server
+	data    string // the data directory
+	stop    context.CancelFunc
+	cfg     string
+	lastCfg string       // as last configured
+	ahead   atomic.Int64 // how far the plugin's clock is ahead, a time.Duration
 
 	coreDown, partial bool // core takes no events; the catalog has not read every source
 
@@ -93,6 +96,7 @@ func (g *rig) start() {
 		g.t.Fatal(err)
 	}
 	s := newServer(testToken, g.core.URL, db)
+	s.now = func() time.Time { return time.Now().Add(time.Duration(g.ahead.Load())) }
 	g.s = s
 	g.configure(g.cfg)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -113,6 +117,7 @@ func (g *rig) configure(cfg string) {
 	if rec := g.do("PUT", "/_kigumi/config", "", nil, cfg); rec.Code != http.StatusNoContent {
 		g.t.Fatalf("config: %d %s", rec.Code, rec.Body)
 	}
+	g.lastCfg = cfg
 }
 
 func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -137,5 +138,18 @@ func TestSync(t *testing.T) {
 		if got := syncOf(app(t, c.status), n); *got != c.want {
 			t.Errorf("%s: %+v", c.what, *got)
 		}
+	}
+}
+
+// What is live has its images, in full names and once; what went before has
+// none, as Argo CD doesn't keep them.
+func TestImages(t *testing.T) {
+	d := "sha256:" + strings.Repeat("ab", 32)
+	a := app(t, `{"summary": {"images": ["nginx:1.28", "docker.io/library/nginx:1.28", "ghcr.io/acme/receipts:1.5.0@`+d+`", "$(IMAGE)"]},
+		"history": [{"id": 1, "revision": "a", "deployedAt": "2026-12-01T10:00:00Z"}, {"id": 2, "revision": "b", "deployedAt": "2026-12-02T10:00:00Z"}]}`)
+	items, current := history(a, naming{from: versionImage})
+	want := []ranImage{{Image: "docker.io/library/nginx:1.28"}, {Image: "ghcr.io/acme/receipts:1.5.0", Digest: d}}
+	if !slices.Equal(current.Images, want) || !slices.Equal(items[0].Images, want) || items[1].Images != nil {
+		t.Errorf("live %v, items %v and %v, want %v and none", current.Images, items[0].Images, items[1].Images, want)
 	}
 }

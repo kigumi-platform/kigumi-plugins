@@ -21,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/imageref"
 )
 
 var errNoEngine = errors.New("no workflow engine could be reached")
@@ -82,6 +83,14 @@ type deployment struct {
 	URL        string  `json:"url,omitempty"`
 	Run        *runRef `json:"run,omitempty"`
 	Message    string  `json:"message,omitempty"`
+
+	Images []ranImage `json:"images,omitempty"`
+}
+
+// ranImage is an image a deployment runs.
+type ranImage struct {
+	Image  string `json:"image"`
+	Digest string `json:"digest,omitempty"`
 }
 
 type runRef struct {
@@ -496,6 +505,9 @@ func (a *attribution) of(r *run, engine, of string) (deployment, bool) {
 	}
 	if w.Revision != "" {
 		d.Revision = clip(r.Params[w.Revision], 128)
+	}
+	if img, err := imageref.Parse(r.Params[w.Image]); w.Image != "" && err == nil {
+		d.Images = []ranImage{{Image: img.Tagged(), Digest: img.Digest}}
 	}
 	return d, d.StartedAt != ""
 }
