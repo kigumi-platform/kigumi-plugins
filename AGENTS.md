@@ -39,6 +39,7 @@ make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports
 make smoke-postgres   # the same with plugins' records in PostgreSQL, in a container (podman or docker)
 make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
 make bundle    # core and every plugin in one image; examples/compose and examples/ha run it
+make ci        # CI's own jobs, each in a new clone with empty data; run it before a push. JOBS="smoke scan" for some (podman or docker)
 make scan      # known vulnerabilities, secrets in the history and insecure code, as CI does; make scan-image IMAGE=<image> for an image
 make helm-smoke # core's Helm chart on the running minikube, broken while it is used; must print "helm-smoke: ok" (after make bundle)
 make changes-check  # the notes in changes/; with SINCE=<commit>, that every commit after it has one
