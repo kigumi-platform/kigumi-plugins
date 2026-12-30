@@ -61,12 +61,12 @@ flowchart TB
     p_catalog_deployments_docs_end_of_life_workflows("catalog<br/>deployments<br/>docs<br/>end-of-life<br/>workflows"):::plugin
     browser("<b>Browser,<br/>API clients</b>"):::user
     p_end_of_life("<b>end-of-life</b>"):::plugin
-    p_registry("<b>registry</b>"):::plugin
+    p_registry_software_source_prometheus("registry<br/>software-source-prometheus"):::plugin
 
     p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows
     p_scorecards -- "fact-source.v1" --> p_catalog_deployments_docs_end_of_life_workflows
     browser -- "scorecard.v1" --> p_scorecards
-    p_end_of_life -- "software-source.v1" --> p_registry
+    p_end_of_life -- "software-source.v1" --> p_registry_software_source_prometheus
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
     classDef plugin fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
@@ -82,7 +82,7 @@ flowchart TB
 | `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
 | `fact-source.v1` | [catalog](../catalog/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [end-of-life](../end-of-life/README.md), [workflows](../workflows/README.md) | [scorecards](../scorecards/README.md) |
 | `scorecard.v1` | [scorecards](../scorecards/README.md) | Pages and API clients |
-| `software-source.v1` | [registry](../registry/README.md) | [end-of-life](../end-of-life/README.md) |
+| `software-source.v1` | [registry](../registry/README.md), [software-source-prometheus](../software-source-prometheus/README.md) | [end-of-life](../end-of-life/README.md) |
 
 ## Workflows and delivery
 

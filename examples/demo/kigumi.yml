@@ -275,11 +275,16 @@ plugins:
             cards:
               - { ref: catalog/metadata, width: medium }
               - { ref: catalog/related, width: medium }
+              - { ref: end-of-life/summary, width: full }
               - { ref: catalog/repositories, width: full }    # what Argo CD deploys it from
               - { ref: workflows/runs-card, width: full }
           - name: resources
             match: { kinds: [resource] }
-            cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]
+            hide: [scorecards/scorecards]
+            cards:
+              - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]
+              - { ref: end-of-life/summary, width: full }
+              - { ref: catalog/related, width: full }
         tones:                           # environments by tier, then lifecycles
           - name: production
             match: { tiers: [production] }
@@ -323,6 +328,20 @@ plugins:
       dates:                     # made up by tools/eoldates, so the demo needs no internet; leave dates out for the public ones
         source: file
         file: {path: data/dates.json}
+
+  - name: software-source-prometheus   # which PostgreSQL the receipts database runs, from its metrics
+    run: ../../software-source-prometheus/bin/software-source-prometheus
+    requires: [catalog.v1]
+    config:
+      servers:
+        - id: forge
+          url: https://127.0.0.1:8097/prometheus   # forge (run.sh) answers as Prometheus would
+          caFile: data/forge/cert.pem
+      entities:
+        - match: {kinds: [instance], names: [receipts-db-*]}
+          software: [postgresql]
+          labels: {service: "{name}"}
+          limits: {namespace: ["{spec.owner|name}"]}   # a team's own databases only
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

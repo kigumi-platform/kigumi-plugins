@@ -101,7 +101,7 @@ metadata:
   name: support-ranks
   namespace: kigumi-system
   title: Support ranks
-  description: How long the software of a service is still supported.
+  description: How long software is still supported.
 spec:
   owner: admins
   unrated: Not known
@@ -118,19 +118,19 @@ metadata:
   name: software-support
   namespace: kigumi-system
   title: Software support
-  description: Whether what a service runs still gets fixes, and for how long.
+  description: Whether what a service or database runs still gets fixes, and for how long.
   access:
     - {role: everyone, permissions: [catalog.entity.read]}
 spec:
   owner: admins
-  match: {kinds: [component], types: [service]}
+  match: {kinds: [component, resource], types: [service, database]}
   scale: {ref: kigumi-system/support-ranks}
   checks:
     - id: known
       title: Has a software list
       level: f
       expression: facts.endOfLife.softwareKnown || facts.endOfLife.daysLeft < 0
-      message: Have its build make a software list, and link its image in the catalog.
+      message: Have its build make a software list, and link its image in the catalog. For a database, collect its metrics.
     - id: supported
       title: All its software is supported
       level: c

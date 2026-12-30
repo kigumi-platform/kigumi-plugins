@@ -107,6 +107,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [catalog-validation](catalog-validation/README.md) | Your own rules for catalog entities, shown as problems and checked in CI |
 | [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
 | [end-of-life](end-of-life/README.md) | Tells which services run software that is out of support, or soon will be |
+| [software-source-prometheus](software-source-prometheus/README.md) | Finds the versions of databases and clusters in the metrics of [Prometheus](https://prometheus.io) |
 
 ### Workflows and deployments
 

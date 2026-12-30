@@ -39,6 +39,26 @@ type kept struct {
 	looked, next                time.Time
 	tries                       int
 	gone                        bool
+	// reported is the software a source has for the entity itself, nil when
+	// none does.
+	reported *reported
+}
+
+// reported is the software of an entity as a source reports it, such as
+// from a database's metrics.
+type reported struct {
+	Known       bool      `json:"known"`
+	Hits        []hit     `json:"hits,omitempty"`
+	Parts       int       `json:"parts,omitempty"`
+	Method      string    `json:"method,omitempty"`
+	Tool        string    `json:"tool,omitempty"`
+	Observed    time.Time `json:"observed,omitzero"`
+	Reason      string    `json:"reason,omitempty"` // why it isn't known, or the last look failed
+	Message     string    `json:"message,omitempty"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+	// Unasked says that the source never answered, so there may be nothing.
+	Unasked bool `json:"unasked,omitempty"`
+	Tries   int  `json:"tries,omitempty"`
 }
 
 // keptImage is what is kept of an image.
@@ -90,10 +110,14 @@ func (s *server) save(ctx context.Context, c change) error {
 		}
 		for _, k := range c.entities {
 			uses, _ := json.Marshal(k.uses)
-			if _, err := tx.Exec(`INSERT INTO entities (entity, parent, environment, how, uses, message, looked_at, next_at, tries, gone, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			var rep []byte
+			if k.reported != nil {
+				rep, _ = json.Marshal(k.reported)
+			}
+			if _, err := tx.Exec(`INSERT INTO entities (entity, parent, environment, how, uses, message, looked_at, next_at, tries, gone, reported, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (entity) DO UPDATE SET parent = excluded.parent, environment = excluded.environment, how = excluded.how, uses = excluded.uses, message = excluded.message,
-				looked_at = excluded.looked_at, next_at = excluded.next_at, tries = excluded.tries, gone = excluded.gone, rev = excluded.rev`,
-				k.entity, k.parent, k.environment, k.how, string(uses), k.message, store.Nanos(k.looked), store.Nanos(k.next), k.tries, bit(k.gone), rev); err != nil {
+				looked_at = excluded.looked_at, next_at = excluded.next_at, tries = excluded.tries, gone = excluded.gone, reported = excluded.reported, rev = excluded.rev`,
+				k.entity, k.parent, k.environment, k.how, string(uses), k.message, store.Nanos(k.looked), store.Nanos(k.next), k.tries, bit(k.gone), string(rep), rev); err != nil {
 				return err
 			}
 		}
@@ -169,14 +193,19 @@ func (s *server) follow(ctx context.Context) error {
 		have, since = records{entities: map[string]*kept{}, images: map[string]*keptImage{}, history: map[string][]stood{}}, -1
 	}
 	var es []*kept
-	err := s.db.Each(ctx, `SELECT entity, parent, environment, how, uses, message, looked_at, next_at, tries, gone FROM entities WHERE rev > ? AND rev <= ?`, []any{since, rev}, func(scan func(...any) error) error {
-		k, uses := &kept{}, ""
+	err := s.db.Each(ctx, `SELECT entity, parent, environment, how, uses, message, looked_at, next_at, tries, gone, reported FROM entities WHERE rev > ? AND rev <= ?`, []any{since, rev}, func(scan func(...any) error) error {
+		k, uses, rep := &kept{}, "", ""
 		var looked, next, gone int64
-		if err := scan(&k.entity, &k.parent, &k.environment, &k.how, &uses, &k.message, &looked, &next, &k.tries, &gone); err != nil {
+		if err := scan(&k.entity, &k.parent, &k.environment, &k.how, &uses, &k.message, &looked, &next, &k.tries, &gone, &rep); err != nil {
 			return err
 		}
 		k.looked, k.next, k.gone = store.Time(looked), store.Time(next), gone == 1
 		es = append(es, k)
+		if rep != "" {
+			if err := json.Unmarshal([]byte(rep), &k.reported); err != nil {
+				return err
+			}
+		}
 		return json.Unmarshal([]byte(uses), &k.uses)
 	})
 	if err != nil {

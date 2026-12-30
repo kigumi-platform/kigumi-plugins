@@ -5,7 +5,8 @@
 // opens a pull request or pushes an image, sending the webhook a real host
 // would: GitHub's push and pull_request events, signed, to scm, and a
 // distribution registry's notification to registry; and the OCI
-// Distribution API's reads of its images (oci.go). It serves https with a
+// Distribution API's reads of its images (oci.go). On /prometheus it answers
+// a query as Prometheus would, about acme's databases. It serves https with a
 // certificate of its own, made once in --tls-dir (cert.pem, which scm trusts
 // by its caFile, and key.pem), as a host on a private CA would. Demo only:
 // loopback only, state in memory.
@@ -117,6 +118,7 @@ func main() {
 	mux.HandleFunc("POST /-/image", f.pushImage)
 	mux.HandleFunc("GET /token", f.token)
 	mux.HandleFunc("GET /v2/", f.v2)
+	mux.HandleFunc("POST /prometheus/api/v1/query", databases)
 	mux.HandleFunc("GET /-/statuses", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -124,6 +126,19 @@ func main() {
 	})
 	log.Printf("git host and registry on https://%s", f.listen)
 	log.Fatal(http.ListenAndServeTLS(f.listen, cert, key, mux))
+}
+
+// databases answers what Prometheus has of acme's databases: production is
+// on a PostgreSQL whose support ends soon (eoldates).
+func databases(w http.ResponseWriter, r *http.Request) {
+	result := []any{}
+	if r.FormValue("query") == "pg_static" {
+		for service, version := range map[string]string{"receipts-db-prod": "14.9.0", "receipts-db-dev": "17.2.0"} {
+			result = append(result, map[string]any{"value": []any{time.Now().Unix(), "1"},
+				"metric": map[string]string{"__name__": "pg_static", "namespace": "dev", "service": service, "short_version": version}})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": result}})
 }
 
 // certificate answers the files of forge's certificate for 127.0.0.1 and

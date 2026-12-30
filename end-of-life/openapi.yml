@@ -124,7 +124,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [entity, state, known, message, running, items, images, canListSoftware]
+                required: [entity, state, known, message, running, items, images, reported, canListSoftware]
                 properties:
                   entity: { type: string }
                   state: { $ref: "#/components/schemas/State" }
@@ -149,6 +149,21 @@ paths:
                       properties:
                         image: { type: string }
                         digest: { type: string }
+                        environments: { type: array, items: { type: string } }
+                        known: { type: boolean }
+                        message: { type: string, description: Why its software isn't known. }
+                        parts: { type: integer, description: How many pieces of software it has. }
+                        dated: { type: integer, description: How many of them have support dates. }
+                        method: { type: string, enum: [sbom, metrics] }
+                        tool: { type: string }
+                        observedAt: { type: string, format: date-time }
+                  reported:
+                    type: array
+                    description: What a tool reports to run, such as a database's version from its metrics.
+                    items:
+                      type: object
+                      required: [environments, known]
+                      properties:
                         environments: { type: array, items: { type: string } }
                         known: { type: boolean }
                         message: { type: string, description: Why its software isn't known. }

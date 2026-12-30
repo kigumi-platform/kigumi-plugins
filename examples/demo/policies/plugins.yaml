@@ -111,7 +111,7 @@ spec:
   resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment, softwaresupport.endoflife.kigumi]}
 ---
 # It reads what is deployed, the tags and digests of images, and what they
-# contain.
+# contain. The version of a database is in its metrics.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: end-of-life-reads-images}
@@ -128,6 +128,19 @@ spec:
     - effect: allow
       plugins: [end-of-life]
       permissions: [registry.image.read, software-source.image.read]
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [software-source.software.read]
+      resources: {types: [catalog-entity], kinds: [component, instance, resource]}
+---
+# It limits a team to its own databases, so it reads who owns them.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: software-source-prometheus-reads-instances}
+spec:
+  role: plugin-reader
+  plugins: [software-source-prometheus]
+  resources: {types: [catalog-entity], kinds: [instance, group]}
 ---
 # What scorecards ask about deployments and runs, the plugins that answer
 # read as themselves (git-catalog/scorecards.yaml).

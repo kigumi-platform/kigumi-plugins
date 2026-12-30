@@ -38,10 +38,11 @@ function line(i) {
 
 // from says what the answer was read from.
 function from(got) {
-  const known = got.images.filter((i) => i.known);
+  const known = [...got.images, ...got.reported].filter((i) => i.known);
   if (!known.length) return "";
   const parts = known.reduce((n, i) => n + i.parts, 0);
   const dated = known.reduce((n, i) => n + i.dated, 0);
+  if (dated === parts) return parts === 1 ? "It has a support date." : `All ${count(parts, "piece", "pieces")} of software found have a support date.`;
   return `${number(dated)} of the ${count(parts, "piece", "pieces")} of software found ${dated === 1 ? "has" : "have"} a support date.`;
 }
 
@@ -98,7 +99,7 @@ class Summary extends Base {
       ...notes(got),
       items.length ? el("ul", { class: "k-list" }, ...items.slice(0, LINES).map(line)) : got.known ? el("p", { class: "k-muted" }, "Nothing found has a support date.") : null,
       el("p", { class: "k-meta" }, from(got)),
-      got.images.length ? all : null,
+      got.images.length || got.reported.length ? all : null,
     ];
   }
 }
@@ -115,6 +116,7 @@ class Software extends Base {
       rows.length ? el("section", {}, el("h2", { class: "k-subhead" }, "With a support date"), el("table", {},
         el("thead", {}, el("tr", {}, el("th", {}, "Software"), el("th", {}, "Status"), el("th", {}, "Support"), el("th", {}, "Move to"))), el("tbody", {}, ...rows))) : null,
       this.#images(got),
+      this.#reported(got),
       got.canListSoftware && got.images.some((i) => i.known) ? this.#everything(got.images.filter((i) => i.known)) : null,
     ];
   }
@@ -125,6 +127,15 @@ class Software extends Base {
       el("li", {}, el("code", {}, i.image), el("p", { class: "k-meta" }, i.known
         ? joined(places(i.environments), `${count(i.parts, "piece", "pieces")} of software`, `${i.method === "sbom" ? "SBOM" : "Read"} from ${format(i.observedAt)}${i.tool ? ` by ${i.tool}` : ""}`)
         : joined(places(i.environments), i.message))))));
+  }
+
+  // reported is what a tool tells of what runs, where there is no image.
+  #reported(got) {
+    if (!got.reported.length) return null;
+    return el("section", {}, el("h2", { class: "k-subhead" }, "Reported while it runs"), el("ul", { class: "k-list" }, ...got.reported.map((r) =>
+      el("li", {}, r.known ? `${r.method === "metrics" ? "Metrics" : "Software list"}${r.tool ? ` from ${r.tool}` : ""}` : r.message, el("p", { class: "k-meta" }, r.known
+        ? joined(places(r.environments), count(r.parts, "version", "versions"), `Read ${format(r.observedAt)}`)
+        : places(r.environments))))));
   }
 
   // everything is all the software in one image, page by page.

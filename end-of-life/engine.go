@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -37,6 +38,8 @@ const (
 	// added. Both get up to a quarter more, so that not all come at once.
 	lookEvery   = 6 * time.Hour
 	rereadEvery = 7 * 24 * time.Hour
+	// sourcesEvery is how often it is checked which plugins there are to ask.
+	sourcesEvery = time.Minute
 
 	entitiesAtOnce = 8
 	entitiesAStep  = 200
@@ -141,6 +144,9 @@ type engine struct {
 	missedAt time.Time            // everything looked at before is looked at again
 	purged   time.Time
 	told     *view
+
+	tools, sources []core.Provider // that tell deployments, and software
+	asked          time.Time       // when they were read
 }
 
 func (s *server) lead(ctx context.Context) {
@@ -191,6 +197,15 @@ func (e *engine) work(ctx context.Context) error {
 		}
 		return err
 	}
+	if now.Sub(e.asked) >= sourcesEvery {
+		added, err := e.whoToAsk(ctx)
+		if err != nil {
+			return again(err)
+		}
+		if e.asked = now; added {
+			missed = true // it can have what nobody had
+		}
+	}
 	if runs == nil {
 		runs = map[string]bool{}
 	}
@@ -240,6 +255,27 @@ func (e *engine) work(ctx context.Context) error {
 		return errors.New("the catalog has not listed everything yet")
 	}
 	return nil
+}
+
+// whoToAsk reads which plugins tell what runs and what it contains, and
+// whether there is a new one since the last time.
+func (e *engine) whoToAsk(ctx context.Context) (added bool, err error) {
+	tools, err := e.s.providers(ctx, deploymentCapability)
+	if err != nil {
+		return false, fmt.Errorf("can't tell which plugins know deployments: %w", err)
+	}
+	sources, err := e.s.providers(ctx, software.Capability)
+	if err != nil {
+		return false, fmt.Errorf("can't tell which plugins know what runs or images contain: %w", err)
+	}
+	isNew := func(before, now []core.Provider) bool {
+		return slices.ContainsFunc(now, func(p core.Provider) bool {
+			return !slices.ContainsFunc(before, func(o core.Provider) bool { return o.Name == p.Name })
+		})
+	}
+	added = !e.asked.IsZero() && (isNew(e.tools, tools) || isNew(e.sources, sources))
+	e.tools, e.sources = tools, sources
+	return added, nil
 }
 
 // reread reads the entities the catalog says changed, and adds those to
@@ -311,6 +347,11 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 		was    *kept
 		urgent bool
 	}
+	m, _, err := s.matcher(ctx)
+	if err != nil {
+		return err
+	}
+	print := m.fingerprint()
 	var jobs []job
 	var c change
 	for ref, t := range e.targets {
@@ -318,7 +359,7 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 			continue
 		}
 		was := have.entities[ref]
-		if runs[ref] || was == nil || !was.next.After(now) || e.looked[ref].Before(e.missedAt) {
+		if runs[ref] || was == nil || !was.next.After(now) || e.looked[ref].Before(e.missedAt) || was.reported != nil && was.reported.Known && was.reported.Tries == 0 && was.reported.Fingerprint != print {
 			jobs = append(jobs, job{t, was, runs[ref] || was == nil})
 		}
 	}
@@ -347,14 +388,27 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 	if len(jobs) == 0 {
 		return s.save(ctx, c)
 	}
-	tools, err := s.providers(ctx, deploymentCapability)
-	if err != nil {
-		return fmt.Errorf("can't tell which plugins know deployments: %w", err)
-	}
 	done := make([]*kept, len(jobs))
+	parts := slices.Collect(slices.Chunk(jobs, software.MaxSubjects))
+	each(len(parts), readsAtOnce, func(n int) {
+		var refs []string
+		for _, j := range parts[n] {
+			refs = append(refs, j.t.ref)
+		}
+		got, failed := s.contentsOf(ctx, e.sources, aboutEntities, refs)
+		for i, j := range parts[n] {
+			var was *reported
+			if j.was != nil {
+				was = j.was.reported
+			}
+			f, ok := failed[j.t.ref]
+			done[n*software.MaxSubjects+i] = &kept{reported: report(m, print, was, got[j.t.ref], f, ok, now.AddDate(0, 0, -*s.config().MaxAgeDays))}
+		}
+	})
 	each(len(jobs), entitiesAtOnce, func(i int) {
 		j := jobs[i]
-		k, err := s.look(ctx, tools, j.t, e.ociOf(j.t), j.was)
+		rep := done[i].reported
+		k, err := s.look(ctx, e.tools, j.t, e.ociOf(j.t), j.was)
 		if ctx.Err() != nil {
 			return
 		}
@@ -371,6 +425,11 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 			k.looked, k.next = now, now.Add(spread(lookEvery))
 			s.metrics.looks.WithLabelValues(cmp.Or(k.how, "none")).Inc()
 		}
+		if k.reported = rep; rep != nil && rep.Tries > 0 {
+			if again := now.Add(backoff(rep.Tries - 1)); again.Before(k.next) {
+				k.next = again
+			}
+		}
 		done[i] = k
 	})
 	if ctx.Err() != nil {
@@ -384,6 +443,38 @@ func (e *engine) entities(ctx context.Context, have records, runs map[string]boo
 		e.looked[j.t.ref] = now
 	}
 	return nil
+}
+
+// report is what to keep of an entity's own software after asking for it: c,
+// or that asking failed with f, or neither when no source has it. What was
+// known stays until it was last seen before oldest: a database that is off
+// has no metrics, and still has its version.
+func report(m *matcher, fingerprint string, was *reported, c *software.Contents, f failure, failed bool, oldest time.Time) *reported {
+	if c != nil {
+		return &reported{Known: true, Hits: m.identify(c), Parts: len(c.Software), Method: c.Method, Tool: c.Tool, Observed: c.ObservedAt, Fingerprint: fingerprint,
+			// Another source that failed can have more.
+			Reason: string(f.Reason), Message: f.Message, Tries: tried(nil, f.Reason)}
+	}
+	if !failed {
+		return nil
+	}
+	k := &reported{Unasked: f.unasked}
+	if was != nil && was.Known && !was.Observed.Before(oldest) {
+		*k = *was
+	}
+	k.Reason, k.Message, k.Tries = string(f.Reason), f.Message, tried(was, f.Reason)
+	return k
+}
+
+// tried counts the failures in a row that trying again soon can help.
+func tried(was *reported, r software.Reason) int {
+	switch {
+	case r != software.Pending && r != software.Unavailable:
+		return 0
+	case was == nil:
+		return 1
+	}
+	return was.Tries + 1
 }
 
 // images reads the software of those that are due.
@@ -443,14 +534,10 @@ func (e *engine) images(ctx context.Context, have records, told map[string]bool,
 	if len(due) == 0 {
 		return s.save(ctx, c)
 	}
-	sources, err := s.providers(ctx, software.Capability)
-	if err != nil {
-		return fmt.Errorf("can't tell which plugins know what images contain: %w", err)
-	}
 	parts := slices.Collect(slices.Chunk(due, software.MaxSubjects))
 	done := make([][]*keptImage, len(parts))
 	each(len(parts), readsAtOnce, func(i int) {
-		got, failed := s.contentsOf(ctx, sources, parts[i])
+		got, failed := s.contentsOf(ctx, e.sources, aboutImages, parts[i])
 		for _, image := range parts[i] {
 			done[i] = append(done[i], e.keep(m, print, image, have.images[image], got[image], failed[image], now))
 		}
@@ -463,7 +550,7 @@ func (e *engine) images(ctx context.Context, have records, told map[string]bool,
 }
 
 // keep is what to keep of image after asking for its software.
-func (e *engine) keep(m *matcher, fingerprint, image string, was *keptImage, c *software.Contents, f software.Failure, now time.Time) *keptImage {
+func (e *engine) keep(m *matcher, fingerprint, image string, was *keptImage, c *software.Contents, f failure, now time.Time) *keptImage {
 	k := &keptImage{image: image, hits: []hit{}, first: now}
 	if was != nil {
 		*k = *was

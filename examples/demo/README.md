@@ -243,7 +243,7 @@ All of these start and stop with the demo:
 | hooksink | Chat and pager webhooks | http://127.0.0.1:8092 |
 | ciissuer | A CI platform's ID tokens | http://127.0.0.1:8093 |
 | auditstore | A log service, syslog and S3 | http://127.0.0.1:8094/audit, TCP 127.0.0.1:8095, http://127.0.0.1:8096 |
-| forge | A git host and image registry | https://127.0.0.1:8097, GitHub's API at `/api/v3`, certificate in `data/forge/cert.pem` |
+| forge | A git host and image registry, and the metrics of a database | https://127.0.0.1:8097, GitHub's API at `/api/v3`, certificate in `data/forge/cert.pem` |
 | mailsink | A mail server | SMTP on 127.0.0.1:1025 |
 | tracesink | An OpenTelemetry collector | http://127.0.0.1:4318, and on to `make monitoring`'s at 4320 |
 

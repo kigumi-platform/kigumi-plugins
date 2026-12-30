@@ -1,0 +1,153 @@
+{
+ "pg_static": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "pg_static",
+      "instance": "127.0.0.1:9187",
+      "job": "postgres",
+      "namespace": "payments",
+      "server": "127.0.0.1:5432",
+      "service": "receipts-db",
+      "short_version": "17.12.0",
+      "version": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+     },
+     "value": [
+      1798628125.082,
+      "1"
+     ]
+    }
+   ]
+  }
+ },
+ "redis_instance_info": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "redis_instance_info",
+      "instance": "127.0.0.1:9121",
+      "job": "redis",
+      "master_replid": "e93d325df547f10f05464b5bfe9d30a9c2bce46f",
+      "maxmemory_policy": "noeviction",
+      "namespace": "payments",
+      "os": "Linux 6.12.0 x86_64",
+      "process_id": "1",
+      "redis_build_id": "1f798d4a3855c0c4",
+      "redis_mode": "standalone",
+      "redis_version": "7.4.12",
+      "role": "master",
+      "run_id": "08824295107d3eb0b00a8153089aeba37bb5c0ea",
+      "service": "cache",
+      "tcp_port": "6379"
+     },
+     "value": [
+      1798628125.083,
+      "1"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "redis_instance_info",
+      "instance": "127.0.0.1:9122",
+      "job": "redis",
+      "master_replid": "224bf58dbbb7fcd50ba065d8fc1a353e63d4dbbf",
+      "maxmemory_policy": "noeviction",
+      "namespace": "payments",
+      "os": "Linux 6.12.0 x86_64",
+      "process_id": "2",
+      "redis_build_id": "5675da58e37024f9",
+      "redis_mode": "standalone",
+      "redis_version": "7.2.4",
+      "role": "master",
+      "run_id": "a872d59083bd9217f1e57128b21517565b852adf",
+      "service": "sessions",
+      "tcp_port": "6380",
+      "valkey_release_stage": "ga",
+      "valkey_version": "8.1.13"
+     },
+     "value": [
+      1798628125.083,
+      "1"
+     ]
+    }
+   ]
+  }
+ },
+ "mysql_version_info": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "mysql_version_info",
+      "innodb_version": "8.4.13",
+      "instance": "127.0.0.1:9104",
+      "job": "mysql",
+      "namespace": "orders",
+      "service": "orders-db",
+      "version": "8.4.13",
+      "version_comment": "MySQL Community Server - GPL"
+     },
+     "value": [
+      1798628125.084,
+      "1"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "mysql_version_info",
+      "instance": "127.0.0.1:9105",
+      "job": "mysql",
+      "namespace": "orders",
+      "service": "stock-db",
+      "version": "11.4.14-MariaDB-ubu2404",
+      "version_comment": "mariadb.org binary distribution"
+     },
+     "value": [
+      1798628125.084,
+      "1"
+     ]
+    }
+   ]
+  }
+ },
+ "rabbitmq_build_info": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "rabbitmq_build_info",
+      "erlang_version": "29.2.1",
+      "instance": "127.0.0.1:15692",
+      "job": "rabbitmq",
+      "namespace": "orders",
+      "prometheus_client_version": "6.1.1",
+      "prometheus_plugin_version": "4.4.2",
+      "rabbitmq_version": "4.4.2",
+      "service": "queue"
+     },
+     "value": [
+      1798628125.084,
+      "1"
+     ]
+    }
+   ]
+  }
+ },
+ "nothing_here": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": []
+  }
+ }
+}

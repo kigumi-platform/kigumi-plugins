@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 )
 
 // How each service stands: what it runs, held against the dates as they are
@@ -45,6 +47,8 @@ type standingImage struct {
 	lines  []line
 	known  bool
 	kept   *keptImage // nil before anyone looked
+	// reported is set when it is no image, but what a source reports.
+	reported *reported
 }
 
 // endFacts are the numbers for scorecards. A nil one is "none".
@@ -85,7 +89,7 @@ type viewKey struct {
 func (k viewKey) judges() viewKey { k.rev, k.hour = 0, 0; return k }
 
 type judgedKey struct {
-	kept  *keptImage
+	from  any // the *keptImage or *reported
 	image string
 }
 
@@ -139,6 +143,17 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 	for ref, k := range have.entities {
 		st := &standing{ref: ref, parent: k.parent, environment: k.environment, how: k.how, message: k.message,
 			waiting: k.looked.IsZero() && k.tries == 0}
+		judged := func(from any, hits []hit, image string) []line {
+			at := judgedKey{from, image}
+			lines, ok := before[at]
+			if !ok {
+				lines = m.lines(m.judge(hits, image), key.today, *key.cfg.SoonDays)
+			}
+			if after != nil {
+				after[at] = lines
+			}
+			return lines
+		}
 		if k.looked.Before(oldest) { // also never
 			st.how, st.lost = "", k.tries > 0
 		} else {
@@ -146,15 +161,7 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 				i := have.images[u.pinned()]
 				si := standingImage{use: u, entity: ref, kept: i}
 				if i != nil && i.known {
-					at := judgedKey{i, u.Image}
-					lines, ok := before[at]
-					if !ok {
-						lines = m.lines(m.judge(i.hits, u.Image), key.today, *key.cfg.SoonDays)
-					}
-					if after != nil {
-						after[at] = lines
-					}
-					si.lines, si.known = lines, true
+					si.lines, si.known = judged(i, i.hits, u.Image), true
 				}
 				if p := u.pinned(); p == "" || !seen[p] {
 					if seen[p] = true; si.known {
@@ -164,6 +171,23 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 					}
 				}
 				st.images = append(st.images, si)
+			}
+		}
+		if r := k.reported; r != nil {
+			si := standingImage{entity: ref, reported: r}
+			switch {
+			case r.Known && !r.Observed.Before(oldest):
+				if st.how != howDeployed { // it runs, which the newest image isn't known to
+					st.how, st.images = howDeployed, nil
+				}
+				si.lines, si.known = judged(r, r.Hits, ""), true
+				st.images = append(st.images, si)
+			case len(st.images) == 0:
+				if !r.Unasked || r.Reason == string(software.Refused) {
+					st.message = r.Message
+				}
+			case !r.Unasked && r.Reason != string(software.NoSoftware):
+				st.images = append(st.images, si) // what it would tell can be what matters
 			}
 		}
 		v.entities[ref] = st

@@ -493,3 +493,133 @@ func BenchmarkView(b *testing.B) {
 		}
 	}
 }
+
+// postgres is what a source reads in a database's metrics.
+func postgres(version string, at time.Time) *software.Contents {
+	return &software.Contents{Method: software.Metrics, Tool: "Prometheus", ObservedAt: at, Software: []software.Part{{Name: "postgresql", Version: version, Purl: "pkg:generic/postgresql"}}}
+}
+
+// TestReported: a database without an image has the version its metrics
+// tell, for as long as anything tells it.
+func TestReported(t *testing.T) {
+	const db, dbProd = "resource:default/db", "instance:default/db-prod"
+	w := newWorld(t, thing("Component", "web", nil), thing("Resource", "db", map[string]any{"type": "database"}),
+		thing("Instance", "db-prod", nil, "instanceOf "+db, "inEnvironment environment:default/prod"))
+	// Asked before the source is there, nothing is known.
+	w.step()
+	if st := w.state(db); st.known || st.how != "" {
+		t.Fatalf("%+v", st)
+	}
+	told := map[string]*software.Contents{dbProd: postgres("14.9", w.now)}
+	failure := map[string]software.Reason{}
+	down := false
+	w.cat.others["providers/"+software.Capability] = func(*http.Request, []byte) (int, any) {
+		return 200, map[string]any{"items": []any{map[string]any{"name": "registry", "status": "ready"}, map[string]any{"name": "metrics", "title": "Metrics", "status": "ready"}}}
+	}
+	w.cat.others["cap/"+software.Capability+"@metrics/software/query"] = func(_ *http.Request, b []byte) (int, any) {
+		if down {
+			return 503, map[string]any{"error": map[string]any{"code": "unavailable", "message": "down"}}
+		}
+		var in struct{ Entities []string }
+		json.Unmarshal(b, &in)
+		a := software.Answer{Items: []software.Contents{}}
+		for _, e := range in.Entities {
+			if c := told[e]; c != nil {
+				c := *c
+				c.Entity = e
+				a.Items = append(a.Items, c)
+			} else if r := failure[e]; r != "" {
+				a.Failures = append(a.Failures, software.Failure{Entity: e, Reason: r, Message: software.Reasons[r]})
+			}
+		}
+		return 200, a
+	}
+	is := func(ref, version string, known bool) {
+		t.Helper()
+		st := w.state(ref)
+		var got string
+		for _, i := range st.images {
+			for _, l := range i.lines {
+				got += l.Version
+			}
+		}
+		if got != version || st.known != known || known && st.how != howDeployed {
+			t.Errorf("%s has %q, known %v, %q: %s; want %q, %v", ref, got, st.known, st.how, st.why(), version, known)
+		}
+	}
+	// A new source is asked about everything, soon.
+	w.now = w.now.Add(missedGap)
+	w.step()
+	is(dbProd, "14.9", true)
+	is(db, "14.9", true)
+	is(web, "", false)
+
+	// It is kept: a replica that starts reads it from the database.
+	w.s.recMu.Lock()
+	w.s.records, w.s.view = records{}, nil
+	w.s.recMu.Unlock()
+	is(db, "14.9", true)
+
+	// Upgraded, which an event tells.
+	told[dbProd] = postgres("17.2", w.now)
+	w.s.pending.add(&w.s.pending.runs, dbProd)
+	w.step()
+	is(db, "17.2", true)
+
+	// Off, or the source is down: the last version stays, up to maxAgeDays.
+	delete(told, dbProd)
+	failure[dbProd] = software.NoSoftware
+	w.now = w.now.Add(8 * time.Hour)
+	w.step()
+	is(db, "17.2", true)
+	down = true
+	w.now = w.now.Add(20 * 24 * time.Hour)
+	w.step()
+	is(db, "17.2", true)
+	w.now = w.now.Add(11 * 24 * time.Hour)
+	w.step()
+	is(db, "", false)
+
+	// Back, and then nothing has it any more.
+	down = false
+	told[dbProd] = postgres("17.2", w.now)
+	w.now = w.now.Add(2 * time.Hour)
+	w.step()
+	is(db, "17.2", true)
+	delete(told, dbProd)
+	delete(failure, dbProd)
+	w.now = w.now.Add(8 * time.Hour)
+	w.step()
+	is(db, "", false)
+}
+
+// TestReportedBesideImages: what a source has nothing on, or never answered
+// about, doesn't matter to what images tell, and what it can't tell now does.
+func TestReportedBesideImages(t *testing.T) {
+	d := testDates(t)
+	cfg, _ := parseConfig([]byte("{}"))
+	m := newMatcher(d, compile(nil, cfg, d), cfg.Count)
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	u := use{Image: "ghcr.io/acme/web:1", Digest: digest("a")}
+	images := map[string]*keptImage{u.pinned(): {known: true, hits: m.identify(php("8.4.1"))}}
+	pg := &reported{Known: true, Hits: m.identify(postgres("17.2", now)), Observed: now}
+	for name, c := range map[string]struct {
+		how    string
+		r      *reported
+		known  bool
+		images int
+	}{
+		"both":              {howDeployed, pg, true, 2},
+		"only newest image": {howNewest, pg, true, 1}, // what runs counts
+		"nothing":           {howDeployed, &reported{Reason: string(software.NoSoftware)}, true, 1},
+		"never answered":    {howDeployed, &reported{Reason: string(software.Unavailable), Unasked: true}, true, 1},
+		"not allowed":       {howDeployed, &reported{Reason: string(software.Refused), Unasked: true}, true, 1},
+		"can't tell now":    {howDeployed, &reported{Reason: string(software.Unavailable)}, false, 2},
+	} {
+		have := records{images: images, entities: map[string]*kept{web: {entity: web, how: c.how, looked: now, uses: []use{u}, reported: c.r}}}
+		st := makeView(have, m, viewKey{today: now.Format(day), dates: d, cfg: cfg}, now, nil, nil).entities[web]
+		if st.known != c.known || len(st.images) != c.images || st.how != howDeployed {
+			t.Errorf("%s: known %v with %d, %q", name, st.known, len(st.images), st.how)
+		}
+	}
+}

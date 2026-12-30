@@ -2,7 +2,7 @@
 
 Tells which services run software that is no longer supported, or soon won't be. The dates are public ones, and your company's own where you set them.
 
-The public dates come from [endoflife.date](https://endoflife.date), which has them for hundreds of languages, databases, frameworks and operating systems. Nobody types in versions: they are read from the images your services run.
+The public dates come from [endoflife.date](https://endoflife.date), which has them for hundreds of languages, databases, frameworks and operating systems. Nobody types in versions: they are read from the images your services run, and from the metrics of your databases and clusters.
 
 ## Quick start
 
@@ -22,10 +22,12 @@ plugins:
 
 It then downloads the public dates and looks for newer ones once a day.
 
-To find out what your services run, it needs two more plugins:
+To find out what your services run, it needs these two:
 
 - **One that knows deployments,** such as [deployment-source-argocd](../deployment-source-argocd/README.md) or [deployment-source-workflows](../deployment-source-workflows/README.md).
 - **[registry](../registry/README.md),** set up to read your container registries. It reads the images' [SBOMs](../registry/docs/software.md).
+
+For databases and clusters that have no image, add [software-source-prometheus](../software-source-prometheus/README.md). It finds their versions in your metrics.
 
 ### What it may read
 
@@ -38,6 +40,7 @@ The plugin works as itself, `plugin:default/end-of-life`. With [permission-rbac]
 | `registry.tag.read` | Repositories | The newest image of what was never deployed |
 | `registry.image.read` | | The digest of an image's tag |
 | `software-source.image.read` | | What an image contains |
+| `software-source.software.read` | Components, Instances and Resources | The versions their metrics have |
 
 People see what they can read in the catalog. The pages count, list and name nothing else.
 
@@ -119,9 +122,11 @@ spec:
 
 It applies in a [global namespace](#configuration) only. Mistakes show in `kigumi catalog validate`, so CI finds them before the change is merged. It also tells how many services the change would make supported or not. An unknown name or version is a warning, since the public dates can be behind.
 
-## Which images count
+## What counts as running
 
-For each component, instance and resource, the first of these that is known:
+**A version from metrics** always counts, as it is what runs now.
+
+**Of the images,** it is the first of these that is known:
 
 1. **The images of its live deployment,** sidecars too.
 2. **The image tagged with the deployed version,** when the deploy tool names no images. It looks in the entity's `Repository` of type `oci`.
@@ -138,6 +143,7 @@ When a source doesn't answer, what was known stays for [`maxAgeDays`](#configura
 | Change | It shows |
 |---|---|
 | A deployment, an image push, a new SBOM, a changed entity or `SoftwareSupport` | In a few seconds |
+| A database is upgraded, as its metrics tell | Within 10 minutes |
 | A last day passes | At midnight UTC |
 | New public dates | Within a day |
 | Something no event told of | Within 8 hours |
@@ -254,7 +260,7 @@ endoflife.date is run by volunteers. When a date is wrong, [fix it there](https:
 The plugin keeps in its [database](../../kigumi/docs/configuration/database.md):
 
 - the last public dates,
-- which images each entity runs,
+- which images each entity runs, and the versions its metrics have,
 - the software with dates in each image, until nobody has run the image for 30 days,
 - the days on which an entity's result changed, for 400 days.
 

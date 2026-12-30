@@ -3024,6 +3024,18 @@ func endOfLife(alice *user) {
 			}
 		}
 	}
+	// A database has no image: its metrics tell its version.
+	const db = "/api/end-of-life/entity?ref=resource:default/receipts-db"
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		b := string(alice.get(db))
+		if strings.Contains(b, `"version":"14.9"`) && strings.Contains(b, `"state":"endingSoon"`) && strings.Contains(b, `"method":"metrics"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, db, "no PostgreSQL 14.9 that ends soon: "+b)
+			return
+		}
+	}
 	// The page, the card, the badge and the calendar tell the same.
 	const page, card = "/api/end-of-life/overview", "/api/end-of-life/entity?ref=component:default/receipts"
 	for path, want := range map[string]string{
@@ -4005,7 +4017,7 @@ func tracing(alice *user) {
 	for _, what := range missing() {
 		failed("tracing: trace " + id + " has no " + what)
 	}
-	b, _ := os.ReadFile("../data/logs/access.log")
+	b, _ := readLog("../data/logs/access.log")
 	found := false
 	for line := range strings.Lines(string(b)) {
 		if strings.Contains(line, `"request_id":"`+rid+`"`) {
@@ -4304,6 +4316,20 @@ func otlpExport(rid, id string) {
 	}
 }
 
+// readLog reads a log and the file before it: core starts a new one at 10 MB,
+// which can be a moment ago.
+func readLog(file string) ([]byte, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	old, err := os.ReadFile(file + ".1")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return append(old, b...), nil
+}
+
 // logFiles checks that core writes its log file, with plugins' lines, and
 // the access log apart, with who made each request and its route.
 func logFiles() {
@@ -4311,7 +4337,7 @@ func logFiles() {
 		"../data/logs/kigumi.log": {`"plugin":"workflows"`},
 		"../data/logs/access.log": {`"msg":"access"`, `"user.id":"user:default/alice"`, `"kigumi.plugin":"workflows"`, `"kigumi.route":"GET /workflows/{namespace}/{name}/gate"`, `"request_id":"`},
 	} {
-		b, err := os.ReadFile(file)
+		b, err := readLog(file)
 		if err != nil {
 			failed("log file: " + err.Error())
 			continue

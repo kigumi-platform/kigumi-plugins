@@ -109,6 +109,8 @@ func (i *standingImage) whyUnknown() string {
 	switch {
 	case i.known:
 		return ""
+	case i.reported != nil:
+		return cmp.Or(i.reported.Message, software.Reasons[software.NoSoftware])
 	case i.Digest == "":
 		return "No registry that kigumi reads has " + i.Image + "."
 	case i.kept == nil:
@@ -251,6 +253,16 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 		Tool         string     `json:"tool,omitempty"`
 		ObservedAt   *time.Time `json:"observedAt,omitempty"`
 	}
+	type reportedJSON struct {
+		Environments []string   `json:"environments"`
+		Known        bool       `json:"known"`
+		Message      string     `json:"message,omitempty"`
+		Parts        int        `json:"parts,omitempty"`
+		Dated        int        `json:"dated,omitempty"`
+		Method       string     `json:"method,omitempty"`
+		Tool         string     `json:"tool,omitempty"`
+		ObservedAt   *time.Time `json:"observedAt,omitempty"`
+	}
 	noted := func(in []string, name string) []string {
 		if name == "" || slices.Contains(in, name) {
 			return in
@@ -264,12 +276,19 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 		in []string
 	}
 	var lines []*entry
-	images := []*imageJSON{}
+	images, reports := []*imageJSON{}, []*reportedJSON{}
 	for n := range st.images {
 		i := &st.images[n]
 		env := where(i)
 		at := slices.IndexFunc(images, func(o *imageJSON) bool { return o.Image == i.Image && o.Digest == i.Digest })
-		if at < 0 {
+		if r := i.reported; r != nil {
+			j := &reportedJSON{Environments: noted([]string{}, env), Known: i.known, Message: i.whyUnknown()}
+			if i.known {
+				seen := r.Observed.UTC()
+				j.Parts, j.Dated, j.Method, j.Tool, j.ObservedAt = r.Parts, len(i.lines), r.Method, r.Tool, &seen
+			}
+			reports = append(reports, j)
+		} else if at < 0 {
 			at = len(images)
 			j := &imageJSON{Image: i.Image, Digest: i.Digest, Environments: []string{}, Known: i.known, Message: i.whyUnknown()}
 			if i.known {
@@ -278,7 +297,9 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			}
 			images = append(images, j)
 		}
-		images[at].Environments = noted(images[at].Environments, env)
+		if i.reported == nil {
+			images[at].Environments = noted(images[at].Environments, env)
+		}
 		for k := range i.lines {
 			l := &i.lines[k]
 			at := slices.IndexFunc(lines, func(o *entry) bool {
@@ -307,7 +328,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"entity": ref, "state": st.state, "known": st.known, "message": st.why(), "running": st.how == howDeployed,
-		"items": items, "images": images, "canListSoftware": can})
+		"items": items, "images": images, "reported": reports, "canListSoftware": can})
 }
 
 // mayList says whether the person can see all the software in ref.
@@ -373,7 +394,7 @@ func (s *server) handleSoftware(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "What the image contains can't be read right now. Try again.")
 		return
 	}
-	got, failed := s.contentsOf(r.Context(), sources, []string{image})
+	got, failed := s.contentsOf(r.Context(), sources, aboutImages, []string{image})
 	c := got[image]
 	if c == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", failed[image].Message)

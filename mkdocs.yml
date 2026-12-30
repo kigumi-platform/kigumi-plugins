@@ -70,6 +70,7 @@ nav:
       - catalog-validation: catalog-validation/README.md
       - scorecards: scorecards/README.md
       - end-of-life: end-of-life/README.md
+      - software-source-prometheus: software-source-prometheus/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

@@ -12,6 +12,7 @@ bin/
 /*/scm
 /*/scorecards
 /*/end-of-life
+/*/software-source-prometheus
 /*/secrets
 /*/secret-store-vault
 /*/catalog-api-docs
