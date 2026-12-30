@@ -174,7 +174,7 @@ func (b *bench) livePhase(ctx context.Context) error {
 	b.r.busy("live", before, cpu(b.s.pids()), time.Since(t))
 	b.r.count("live.pages", float64(n))
 	b.r.count("live.coreMB", (resident(b.s.pids())["core"]-idle)/(1<<20))
-	b.r.goal(fmt.Sprintf("%d open pages: 95 of 100 hear of a change within 1s", n), p.heard.at(.95), time.Second)
+	b.r.goal(fmt.Sprintf("%d open pages: 95 of 100 hear of a change within 1 s", n), p.heard.at(.95), time.Second)
 	b.r.none(fmt.Sprintf("%d open pages: no update goes missing", n), n*events-p.heard.count())
 	return nil
 }
@@ -212,7 +212,7 @@ func (b *bench) eventsPhase(ctx context.Context) error {
 		missing := got.Accepted*pages - p.heard.count()
 		b.r.count(key+".missing", float64(missing))
 		if step.rate > 0 {
-			b.r.goal("Events, "+name+": 95 of 100 heard within 1s", p.heard.at(.95), time.Second)
+			b.r.goal("Events, "+name+": 95 of 100 heard within 1 s", p.heard.at(.95), time.Second)
 			b.r.none("Events, "+name+": none refused or missing", got.Refused+missing)
 		} else {
 			// Pages that fall behind are cut off and come back: they get

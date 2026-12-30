@@ -267,7 +267,7 @@ func (b *bench) arrive(ctx context.Context, n int) error {
 	b.r.requests(key, label, first, time.Since(began))
 	b.r.busy(key, before, cpu(b.s.pids()), time.Since(began))
 	if n <= 200 {
-		b.r.goal(fmt.Sprintf("%d people arrive within %v: 95 of 100 have their first page within %v", count, thinkMost, slowestFirst), first.at(.95), slowestFirst)
+		b.r.goal(fmt.Sprintf("%d people arrive within %s: 95 of 100 have their first page within %s", count, span(thinkMost), span(slowestFirst)), first.at(.95), slowestFirst)
 		b.r.none(fmt.Sprintf("%d people arrive: no request fails", count), first.failures())
 	}
 	return nil
@@ -347,7 +347,7 @@ const (
 
 func (b *bench) usePhase(ctx context.Context) error {
 	for _, n := range b.o.people {
-		say("%d people at once, for %v", n, b.o.each)
+		say("%d people at once, for %s", n, span(b.o.each))
 		if err := b.arrive(ctx, n); err != nil {
 			return err
 		}
@@ -360,7 +360,7 @@ func (b *bench) usePhase(ctx context.Context) error {
 		u.report(b.r, key, fmt.Sprintf("%d people", n))
 		b.r.busy(key, before, cpu(b.s.pids()), time.Since(t))
 		if n <= 200 {
-			b.r.goal(fmt.Sprintf("%d people: 95 of 100 pages and searches within %v", n, slowest), u.pages.at(.95), slowest)
+			b.r.goal(fmt.Sprintf("%d people: 95 of 100 pages and searches within %s", n, span(slowest)), u.pages.at(.95), slowest)
 			b.r.none(fmt.Sprintf("%d people: no request fails", n), u.all.failures())
 		}
 	}
