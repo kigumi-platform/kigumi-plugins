@@ -4,6 +4,31 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 
 **Before you upgrade,** read "Action needed" in every version after yours, in both. Until v0.1.0, any version can change config and contracts.
 
+## v0.1.0-alpha.7 - 2026-12-31
+
+### Added
+
+- **catalog:** plugins can add an item to an entity's **⋮** menu with `placement: menu`. See [Entity page extensions](catalog/docs/entity-extensions.md).
+- **deployment-source-argocd:** what is live has its images.
+- **deployment-source-workflows:** `spec.deployment.image` names the form field with the image, which then shows on the deployment.
+- **end-of-life:** a new plugin that tells which services run software that is no longer supported, or soon won't be. It finds the software in the images' SBOMs. The dates are the public ones from endoflife.date, and your company's own from `SoftwareSupport` entities. A page, a card, a badge and a calendar layer show what ends when, and scorecards can use the days left. See [its README](end-of-life/README.md).
+- **end-of-life:** teams get a notification 180, 90 and 30 days before support for a version they run ends, and when it has ended. `notify` changes the days or turns it off.
+- **Go SDK:** `software`, `sbom` and `imageref` help a plugin tell what software runs. See [Provide a capability or a page](sdk/docs/providing.md#software).
+- **Guides:** [End of life](guides/end-of-life.md) and [Turn on SBOMs](guides/sboms.md).
+- **registry:** tells other plugins what software an image contains, from the SBOM its registry keeps. It also finds the digest of a tag. See [Software in images](registry/docs/software.md).
+- **software-source-prometheus:** a new plugin that finds out which versions of databases, caches and clusters run, from the metrics you already have in Prometheus. The end-of-life plugin then tells for how long they are supported. PostgreSQL, MySQL, MariaDB, Redis, Valkey and Kubernetes are ready-made, and your own queries add others. See [its README](software-source-prometheus/README.md).
+- **software-source-upload:** a new plugin that takes SBOMs from CI, or uploaded from an entity's page, for services without an image and images without an SBOM in their registry. See [its README](software-source-upload/README.md).
+- **ui-shell:** two parts for plugin pages. `bar.js` draws a bar of what makes up a whole, with parts people can click, and `chart.js` draws numbers that change from day to day. See [Plugin pages](ui-shell/docs/plugin-pages.md).
+
+### Changed
+
+- **catalog:** a click beside a plugin's dialog closes it, unless it has a form. A dialog is now as tall as its content.
+- **scorecards:** what to do next reads "To reach Silver: Has docs", and "To be rated: …" for an entity that has no level yet. In the Scorecards card, long names of levels no longer make their box wider.
+
+### Fixed
+
+- **catalog:** forms in a plugin's dialog or framed tab can be submitted. Before, the button did nothing.
+
 ## v0.1.0-alpha.6 - 2026-12-30
 
 ### Added
