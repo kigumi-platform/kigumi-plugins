@@ -6,6 +6,8 @@ Plugins never call each other directly. One plugin **provides** a contract, othe
 
 An arrow goes from what uses a contract to the plugins that provide it. Most plugins also use `catalog.v1` and `permission.v1`, which the pictures leave out. [Contracts](../../kigumi/docs/plugins/contracts.md) in core's docs says what each is for.
 
+Looking for one plugin? See [each plugin's contracts](#each-plugins-contracts).
+
 ## Sign-in and access
 
 ```mermaid
@@ -236,3 +238,52 @@ flowchart TB
 | Contract | Provided by | Used by |
 |---|---|---|
 | `audit-sink.v1` | [audit](../audit/README.md), [audit-sink-http](../audit-sink-http/README.md), [audit-sink-s3](../audit-sink-s3/README.md), [audit-sink-syslog](../audit-sink-syslog/README.md) | Core |
+
+## Each plugin's contracts
+
+What each plugin gives and takes. It is degraded without what it **needs**. What it **can use** adds to what it does, when a plugin for it is there.
+
+| Plugin | Provides | Needs | Can use |
+|---|---|---|---|
+| [api-docs](../api-docs/README.md) | — | — | — |
+| [audit](../audit/README.md) | `audit-sink.v1`, `catalog-entity-ui.v1`, `picker.v1` | `permission.v1` | — |
+| [audit-sink-http](../audit-sink-http/README.md) | `audit-sink.v1` | — | — |
+| [audit-sink-s3](../audit-sink-s3/README.md) | `audit-sink.v1` | — | — |
+| [audit-sink-syslog](../audit-sink-syslog/README.md) | `audit-sink.v1` | — | — |
+| [auth-basic](../auth-basic/README.md) | `auth.v1` | — | — |
+| [auth-guest](../auth-guest/README.md) | `auth.v1` | — | — |
+| [auth-oidc](../auth-oidc/README.md) | `auth.v1` | — | — |
+| [auth-token](../auth-token/README.md) | `auth.v1`, `catalog-entity-ui.v1`, `cli-login.v1`, `entity-validator.v1`, `token-exchange.v1` | — | `catalog.v1`, `notify.v1`, `permission.v1` |
+| [calendar](../calendar/README.md) | `calendar-source.v1`, `catalog-entity-ui.v1` | `catalog.v1` | `calendar-source.v1` |
+| [catalog](../catalog/README.md) | `catalog.v1`, `entity-status.v1`, `fact-source.v1`, `picker.v1` | `catalog-source.v1` | `catalog-entity-ui.v1`, `entity-defaults.v1`, `entity-validator.v1`, `permission.v1` |
+| [catalog-api-docs](../catalog-api-docs/README.md) | `catalog-entity-ui.v1` | `catalog.v1` | — |
+| [catalog-defaults](../catalog-defaults/README.md) | `entity-defaults.v1` | — | — |
+| [catalog-source-fs](../catalog-source-fs/README.md) | `catalog-source.v1` | — | — |
+| [catalog-source-git](../catalog-source-git/README.md) | `catalog-source.v1` | — | — |
+| [catalog-source-ical](../catalog-source-ical/README.md) | `catalog-source.v1` | — | — |
+| [catalog-source-signins](../catalog-source-signins/README.md) | `catalog-source.v1`, `signin-observer.v1` | — | — |
+| [catalog-validation](../catalog-validation/README.md) | `entity-validator.v1` | `catalog.v1` | — |
+| [deployment-source-argocd](../deployment-source-argocd/README.md) | `deployment-source.v1` | `catalog.v1` | `permission.v1` |
+| [deployment-source-workflows](../deployment-source-workflows/README.md) | `deployment-source.v1` | `catalog.v1` | `permission.v1`, `workflow.v1` |
+| [deployments](../deployments/README.md) | `badge.v1`, `catalog-entity-ui.v1`, `fact-source.v1` | `catalog.v1` | `deployment-source.v1` |
+| [diagram-d2](../diagram-d2/README.md) | `diagram.v1` | — | — |
+| [docs](../docs/README.md) | `catalog-entity-ui.v1`, `fact-source.v1` | `catalog.v1`, `docs-source.v1` | `diagram.v1` |
+| [docs-source-fs](../docs-source-fs/README.md) | `docs-source.v1` | — | — |
+| [docs-source-git](../docs-source-git/README.md) | `docs-source.v1` | — | — |
+| [end-of-life](../end-of-life/README.md) | `badge.v1`, `calendar-source.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `fact-source.v1` | `catalog.v1` | `deployment-source.v1`, `notify.v1`, `permission.v1`, `registry.v1`, `software-source.v1` |
+| [event-intake](../event-intake/README.md) | `catalog-entity-ui.v1`, `cdevents.v1`, `entity-validator.v1` | `catalog.v1`, `permission.v1` | `entity-status.v1` |
+| [notifications](../notifications/README.md) | `badge.v1`, `calendar-source.v1`, `entity-validator.v1`, `inbox.v1`, `notify.v1` | — | `catalog.v1`, `entity-status.v1`, `notify-channel.v1`, `permission.v1` |
+| [notify-email](../notify-email/README.md) | `notify-channel.v1` | — | — |
+| [notify-webhook](../notify-webhook/README.md) | `catalog-entity-ui.v1`, `entity-validator.v1`, `notify-channel.v1` | `catalog.v1` | `entity-status.v1`, `permission.v1` |
+| [permission-rbac](../permission-rbac/README.md) | `entity-validator.v1`, `permission.v1` | — | `catalog.v1`, `entity-status.v1` |
+| [picker-static](../picker-static/README.md) | `picker.v1` | — | — |
+| [registry](../registry/README.md) | `catalog-entity-ui.v1`, `registry.v1`, `software-source.v1` | `catalog.v1`, `permission.v1` | — |
+| [scm](../scm/README.md) | `catalog-entity-ui.v1`, `scm.v1` | `catalog.v1`, `permission.v1` | — |
+| [scorecards](../scorecards/README.md) | `badge.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `scorecard.v1` | `catalog.v1` | `fact-source.v1`, `notify.v1`, `permission.v1` |
+| [secret-store-vault](../secret-store-vault/README.md) | `secret-store.v1` | `catalog.v1` | — |
+| [secrets](../secrets/README.md) | `catalog-entity-ui.v1`, `entity-validator.v1`, `picker.v1`, `secrets.v1` | `catalog.v1` | `entity-status.v1`, `notify.v1`, `permission.v1`, `secret-store.v1` |
+| [software-source-prometheus](../software-source-prometheus/README.md) | `software-source.v1` | `catalog.v1` | `permission.v1` |
+| [software-source-upload](../software-source-upload/README.md) | `catalog-entity-ui.v1`, `software-source.v1` | `catalog.v1`, `permission.v1` | — |
+| [ui-shell](../ui-shell/README.md) | `ui.v1` | — | — |
+| [workflow-dagu](../workflow-dagu/README.md) | `entity-validator.v1`, `workflow.v1` | `catalog.v1` | `catalog-entity-ui.v1`, `entity-status.v1`, `notify.v1`, `permission.v1`, `picker.v1`, `secrets.v1` |
+| [workflows](../workflows/README.md) | `badge.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `fact-source.v1`, `picker.v1` | `catalog.v1`, `workflow.v1` | `cdevents.v1`, `entity-status.v1`, `notify.v1`, `permission.v1`, `picker.v1`, `registry.v1`, `scm.v1`, `secrets.v1` |

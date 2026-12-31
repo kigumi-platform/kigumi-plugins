@@ -321,6 +321,46 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// TestRelate finds the digests that belong to one image, whichever of them a
+// cluster or a scanner tells.
+func TestRelate(t *testing.T) {
+	g, f, index := tagRig(t)
+	ask := func(who string, images ...string) (code int, items []related, fails []unresolved) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"images": images})
+		rec := g.do("POST", "/_kigumi/cap/registry.v1/images/relate", who, nil, string(b))
+		var a struct {
+			Items    []related
+			Failures []unresolved
+		}
+		json.Unmarshal(rec.Body.Bytes(), &a)
+		return rec.Code, a.Items, a.Failures
+	}
+	app, none := f.host()+"/acme/app", "sha256:"+strings.Repeat("0", 64)
+	_, items, _ := ask("alice", app+"@"+index)
+	if len(items) != 1 || items[0].Index != index || len(items[0].Platforms) != 2 || items[0].Platforms[0].Platform != "linux/amd64" {
+		t.Fatalf("the index: %+v", items)
+	}
+	arm := items[0].Platforms[1].Digest
+	code, items, fails := ask("alice", app+":latest@"+arm, app+"@"+arm, app+":none@"+arm, app+":v1.10.0@"+arm, app+"@"+none, "elsewhere.example.com/a:1@"+arm)
+	if code != 200 || len(items) != 4 || len(fails) != 1 || fails[0].Reason != "not_found" || fails[0].Image != app+"@"+none {
+		t.Fatalf("%d %+v %+v", code, items, fails)
+	}
+	if items[0].Index != index || len(items[0].Platforms) != 2 {
+		t.Errorf("a platform, by its tag: %+v", items[0])
+	}
+	for i, why := range []string{"no tag", "the tag is gone", "the tag is of another image"} {
+		if it := items[i+1]; it.Index != "" || it.Platforms == nil || len(it.Platforms) != 0 {
+			t.Errorf("%s: %+v", why, it)
+		}
+	}
+	for who, image := range map[string]string{"alice": app + ":latest", "bob": app + "@" + arm} {
+		if code, _, _ := ask(who, image); code != map[string]int{"alice": 400, "bob": 403}[who] {
+			t.Errorf("%s, %s: %d", who, image, code)
+		}
+	}
+}
+
 // waitSubject waits until the software of an image was published.
 func (g *rig) waitSubject(img string) {
 	g.t.Helper()

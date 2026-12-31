@@ -11,9 +11,7 @@
 package sbom
 
 import (
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,16 +21,15 @@ import (
 	"strings"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/envelope"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 )
 
 const (
 	// MaxBytes is the largest SBOM read, unpacked.
-	MaxBytes = 32 << 20
+	MaxBytes = envelope.MaxBytes
 	// maxNested is how deep CycloneDX's components in components are read.
 	maxNested = 20
-	// maxWraps is how many envelopes an SBOM can be in.
-	maxWraps = 4
 	// maxRead is how many parts are looked at, before those said twice are
 	// put together.
 	maxRead = 200000
@@ -84,75 +81,35 @@ func ReadFrom(r io.Reader) (*Document, error) {
 
 // Read reads an SBOM, which can be gzipped.
 func Read(b []byte) (*Document, error) {
-	if len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b {
-		z, err := gzip.NewReader(bytes.NewReader(b))
-		if err != nil {
-			return nil, ErrFormat
-		}
-		if b, err = io.ReadAll(io.LimitReader(z, MaxBytes+1)); err != nil {
-			return nil, ErrFormat
-		}
-	}
-	if len(b) > MaxBytes {
+	f, err := envelope.Open(b)
+	switch {
+	case errors.Is(err, envelope.ErrTooLarge):
 		return nil, ErrTooLarge
+	case err != nil, f.Predicate != "" && !Predicate(f.Predicate):
+		return nil, ErrFormat
 	}
-	var subjects []string
-	for range maxWraps {
-		var w wrap
-		if err := json.Unmarshal(b, &w); err != nil {
-			return nil, ErrFormat
-		}
-		var doc *Document
-		var err error
-		switch {
-		case w.SPDXVersion != "":
-			doc, err = readSPDX(b, w.SPDXVersion)
-		case w.BOMFormat == "CycloneDX":
-			doc, err = readCycloneDX(b, w.SpecVersion)
-		case w.Envelope != nil:
-			b = *w.Envelope
-			continue
-		case len(w.Payload) > 0:
-			b = w.Payload
-			continue
-		case w.PredicateType != "" && len(w.Predicate) > 0:
-			if !Predicate(w.PredicateType) {
-				return nil, ErrFormat
-			}
-			for _, s := range w.Subject {
-				if d := s.Digest["sha256"]; d != "" {
-					subjects = append(subjects, "sha256:"+d)
-				}
-			}
-			b = w.Predicate
-			continue
-		default:
-			return nil, ErrFormat
-		}
-		if err != nil {
-			return nil, err
-		}
-		doc.Subjects = subjects
-		return doc, nil
+	var is struct {
+		SPDXVersion string `json:"spdxVersion"`
+		BOMFormat   string `json:"bomFormat"`
+		SpecVersion string `json:"specVersion"`
 	}
-	return nil, ErrFormat
-}
-
-// wrap is what tells an SBOM, and each envelope one can be in.
-type wrap struct {
-	SPDXVersion string `json:"spdxVersion"`
-	BOMFormat   string `json:"bomFormat"`
-	SpecVersion string `json:"specVersion"`
-
-	Envelope *json.RawMessage `json:"dsseEnvelope"` // a Sigstore bundle
-	Payload  []byte           `json:"payload"`      // DSSE
-
-	// An in-toto statement.
-	PredicateType string          `json:"predicateType"`
-	Predicate     json.RawMessage `json:"predicate"`
-	Subject       []struct {
-		Digest map[string]string `json:"digest"`
-	} `json:"subject"`
+	if json.Unmarshal(f.JSON, &is) != nil {
+		return nil, ErrFormat
+	}
+	var doc *Document
+	switch {
+	case is.SPDXVersion != "":
+		doc, err = readSPDX(f.JSON, is.SPDXVersion)
+	case is.BOMFormat == "CycloneDX":
+		doc, err = readCycloneDX(f.JSON, is.SpecVersion)
+	default:
+		return nil, ErrFormat
+	}
+	if err != nil {
+		return nil, err
+	}
+	doc.Subjects = f.Subjects
+	return doc, nil
 }
 
 // date reads a time, zero when it is none.

@@ -55,6 +55,13 @@ const (
 	SoftwareSourceImageRead    = "software-source.image.read"
 )
 
+// security-source.v1's: the security problems tools found in an entity, and,
+// for plugins (global), in any image.
+const (
+	SecuritySourceFindingRead = "security-source.finding.read"
+	SecuritySourceImageRead   = "security-source.image.read"
+)
+
 // workflow.v1's, on the entity a run is of.
 const (
 	WorkflowRunRead   = "workflow.run.read"
@@ -74,5 +81,6 @@ var Contract = []string{
 	RegistryEventCreate, RegistryEventRead, RegistryTagRead, RegistryImageRead,
 	SecretsSecretDiscover,
 	SoftwareSourceSoftwareRead, SoftwareSourceImageRead,
+	SecuritySourceFindingRead, SecuritySourceImageRead,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowWaitUse,
 }

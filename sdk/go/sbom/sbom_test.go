@@ -94,12 +94,12 @@ func statement(predicateType, predicate string) string {
 	return `{"_type": "https://in-toto.io/Statement/v1", "predicateType": "` + predicateType + `", "subject": [{"digest": {"sha256": "abc"}}], "predicate": ` + predicate + `}`
 }
 
-func envelope(s string) string {
+func dsse(s string) string {
 	return `{"payloadType": "application/vnd.in-toto+json", "payload": "` + base64.StdEncoding.EncodeToString([]byte(s)) + `", "signatures": [{"sig": "x"}]}`
 }
 
 func bundle(s string) string {
-	return `{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "dsseEnvelope": ` + envelope(s) + `}`
+	return `{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "dsseEnvelope": ` + dsse(s) + `}`
 }
 
 func TestEnvelopes(t *testing.T) {
@@ -112,7 +112,7 @@ func TestEnvelopes(t *testing.T) {
 		in       string
 		subjects int
 	}{
-		"bare": {bare, 0}, "gzipped": {z.String(), 0}, "in-toto": {signed, 1}, "dsse": {envelope(signed), 1}, "bundle": {bundle(signed), 1},
+		"bare": {bare, 0}, "gzipped": {z.String(), 0}, "in-toto": {signed, 1}, "dsse": {dsse(signed), 1}, "bundle": {bundle(signed), 1},
 	} {
 		doc, err := Read([]byte(c.in))
 		if err != nil {
@@ -133,8 +133,8 @@ func TestEnvelopes(t *testing.T) {
 func TestRefused(t *testing.T) {
 	deep := strings.Repeat(`{"name": "x", "components": [`, 30) + strings.Repeat("]}", 30)
 	loop := bare
-	for range maxWraps {
-		loop = envelope(loop)
+	for range 5 {
+		loop = dsse(loop)
 	}
 	for name, in := range map[string]string{
 		"empty": "", "text": "SPDXVersion: SPDX-2.3", "other JSON": `{"a": 1}`, "null": "null", "list": "[]",
@@ -171,7 +171,7 @@ func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
 
 // Whatever is read, it is no more than the contract takes.
 func FuzzRead(f *testing.F) {
-	for _, s := range []string{bare, cyclone, statement("https://spdx.dev/Document", bare), envelope(statement("https://cyclonedx.org/bom", cyclone)), bundle(bare)} {
+	for _, s := range []string{bare, cyclone, statement("https://spdx.dev/Document", bare), dsse(statement("https://cyclonedx.org/bom", cyclone)), bundle(bare)} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {

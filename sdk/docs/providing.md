@@ -119,6 +119,56 @@ It takes SPDX 2.2 and 2.3 and CycloneDX 1.4 to 1.7 as JSON. They can also be gzi
 
 The package doesn't check signatures. `doc.Subjects` has the digests an attestation is about: compare them with your image's.
 
+## `findings`
+
+Tell which security problems a tool found in an image, a service or a repository ([`security-source.v1`](../../../kigumi/spec/capabilities/security-source.v1/openapi.yml)):
+
+```go
+src := &findings.Source{
+	Authz:   authzClient,
+	Catalog: catalogClient,
+	// Set Images instead, or as well, when you know what is in images.
+	Entities: func(ctx context.Context, refs []string) (*findings.Answer, error) {
+		return lookUp(ctx, refs) // up to 10 at once
+	},
+}
+src.Routes(mux)
+```
+
+Put `findings.Capability` in your manifest's `provides`, and `findings.Changed` in `events.provides`.
+
+- **Every item names its scans.** One without findings says that nothing was found. When there was no scan, answer the failure `findings.NotScanned`.
+- **`Key`** tells a finding from others, and must stay the same from scan to scan. Use the tool's own id for it. Without one, the package makes it from the rule, the software and the place.
+- **Never put code or a secret in a text.** Tell the rule, the file and the line.
+- **The package checks the rest:** the request, the permissions, and that the answer fits the contract. It keeps the 5,000 worst findings.
+
+[Security problems](../../../kigumi/docs/plugins/providing.md#security-problems) says more about a good answer.
+
+## `scanfile`
+
+Reads the file a security scanner wrote:
+
+```go
+file, err := scanfile.Read(body) // or scanfile.ReadFrom(r)
+switch {
+case errors.Is(err, scanfile.ErrTooLarge): // over 32 MiB, unpacked
+case errors.Is(err, scanfile.ErrNoScan): // an SBOM, without results
+case errors.Is(err, scanfile.ErrNoTool): // it doesn't name its tool
+case errors.Is(err, scanfile.ErrFormat): // not a file it reads
+}
+for _, scan := range file.Scans { // one for each tool
+	use(scan.Tool, scan.Kinds, scan.Findings)
+}
+```
+
+It takes CycloneDX 1.4 to 1.7 with vulnerabilities, and SARIF 2.1.0, as JSON. They can also be gzipped or in an attestation.
+
+- **CycloneDX is better for images.** SARIF has no field for a package, so the reader looks for it in the text of Trivy and Grype.
+- **Code and secrets stay out.** The reader never takes the lines that a file quotes.
+- **`Kinds` can be empty.** A SARIF file without results doesn't tell what its tool looked for. Ask the sender, and don't take it for safe.
+- **`LeftOut`** counts results that aren't about security, such as a linter's.
+- **`file.Subjects`** has the digests of the image it is about, when the file tells. Compare them with your image's.
+
 ## `imageref`
 
 Reads an image's name as container tools do. `nginx` is then `docker.io/library/nginx`:

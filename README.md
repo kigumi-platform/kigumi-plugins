@@ -205,17 +205,19 @@ flowchart TB
     classDef ext fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
 ```
 
-An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. [How plugins connect](guides/contracts.md) has every contract. Most of them also use `catalog.v1` and `permission.v1`.
+An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. [How plugins connect](guides/contracts.md) has every contract, which plugins provide it, and the contracts of each plugin. Most of them also use `catalog.v1` and `permission.v1`.
 
 ## Build your own
 
 A plugin is an HTTP server that speaks kigumi's plugin protocol, in any language. Start with the [plugin guide](../kigumi/docs/plugin-development.md). In Go, use the [SDK](sdk/README.md).
 
-Each plugin here is a Go module of its own, with a README, a Makefile and tests. They share the SDK and no other code. Names follow a pattern:
+Each plugin here is a Go module of its own, with a README, a Makefile and tests. They share the SDK and no other code. Their names tell what they do:
 
-- `auth-<method>` for sign-in methods
-- `catalog-source-<where>` for catalog sources
-- `workflow-<engine>` for workflow engines
+| Plugin | Name | Such as |
+|---|---|---|
+| Adds a feature | A plain name | `catalog`, `workflows` |
+| Only connects a tool to one contract | `<contract>-<tool>` | `catalog-source-git`, `auth-oidc` |
+| Shows a tool on pages of its own, and can feed other plugins | The tool, or the kind of tool | `registry`, `scm` |
 
 ## Contributing
 

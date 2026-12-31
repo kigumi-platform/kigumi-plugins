@@ -13,6 +13,7 @@ not_in_nav: |
   registry/testdata/**
   scm/testdata/**
   sdk/go/sbom/testdata/**
+  sdk/go/scanfile/testdata/**
 nav:
   - Overview: README.md
   - Try it:
