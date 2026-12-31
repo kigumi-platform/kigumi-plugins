@@ -165,6 +165,9 @@ func tokenCSS(what string, s styles) string {
 		var b strings.Builder
 		for _, k := range sortedKeys(m) {
 			fmt.Fprintf(&b, "%s--k-%s: %s;\n", indent, k, strings.TrimSpace(m[k]))
+			if k == "warning" { // their colour, not the default fill's yellow
+				fmt.Fprintf(&b, "%s--k-warning-fill: var(--k-warning);\n", indent)
+			}
 		}
 		return b.String()
 	}

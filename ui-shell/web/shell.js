@@ -456,16 +456,22 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 /* The badge starts at the bell's top right and grows rightward, so "99+"
    leaves the bell in view. */
 .badge { position: absolute; top: 0.05rem; left: calc(50% + 0.1rem); min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; border-radius: 999px;
-  font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; color: #fff; background: var(--k-danger);
+  font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; --fill: var(--k-danger);
   box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
 /* A top bar item's badge.v1 badge sits where the bell's count does, filled
    in its tone. */
 .hitems .ibtn { position: relative; }
 .hitems .ibtn > .k-badge { position: absolute; top: 0.05rem; left: calc(50% + 0.1rem); min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem;
   border-radius: 999px; font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; font-variant-numeric: tabular-nums;
-  color: #fff; background: var(--tone, var(--k-muted)); box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
+  --fill: var(--tone, var(--k-muted)); box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
+/* Their text is black or white, whichever is readable on the colour, which
+   may be the brand's. Older browsers go by the theme. */
+.badge, .hitems .ibtn > .k-badge { color: var(--k-danger-fg); background: var(--fill); }
+@supports (color: oklch(from red l c h)) {
+  .badge, .hitems .ibtn > .k-badge { color: oklch(from var(--fill) clamp(0, (0.6 - l) * 1000, 1) 0 0); }
+}
 .hitems .k-tone-info { --tone: var(--k-info); } .hitems .k-tone-ok { --tone: var(--k-ok); }
-.hitems .k-tone-warning { --tone: var(--k-warning); } .hitems .k-tone-danger { --tone: var(--k-danger); }
+.hitems .k-tone-warning { --tone: var(--k-warning-fill); } .hitems .k-tone-danger { --tone: var(--k-danger); }
 .hitems .k-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inbox { width: 23rem; padding: 0; }
 .inbox .ihead { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem;
@@ -478,7 +484,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .inbox li:hover, .inbox li:focus-within { background: var(--k-soft); }
 .inbox .dot { width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; }
 .inbox .unread .dot { background: var(--k-primary); }
-.inbox .unread.warning .dot { background: var(--k-warning); }
+.inbox .unread.warning .dot { background: var(--k-warning-fill); }
 .inbox .unread.danger .dot { background: var(--k-danger); }
 .inbox .read.warning .dot { box-shadow: inset 0 0 0 1.5px var(--k-warning); }
 .inbox .read.danger .dot { box-shadow: inset 0 0 0 1.5px var(--k-danger); }
@@ -536,6 +542,7 @@ nav .ver { margin: auto 0 0; padding: 0.75rem 0.6rem 0; font-size: 0.75rem; colo
   .rail nav a { position: relative; }
   .rail nav a .k-badge { position: absolute; top: 0.2rem; left: 1.45rem; min-width: 0; width: 0.5rem; height: 0.5rem; padding: 0;
     font-size: 0; background: var(--tone, var(--k-muted)); }
+  .rail nav a .k-badge.k-tone-warning { background: var(--k-warning-fill); }
 }
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 /* main takes focus from the skip link, or a click on the page, never from
@@ -552,7 +559,7 @@ main:focus-visible { outline: none; }
   box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3); animation: rise 0.18s ease-out; }
 .toast::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-primary); }
 .toast.ok::before { background: var(--k-ok); }
-.toast.warning::before { background: var(--k-warning); }
+.toast.warning::before { background: var(--k-warning-fill); }
 .toast.error::before { background: var(--k-danger); }
 .toast.popup .msg { min-width: 0; overflow-wrap: anywhere; }
 .toast.popup a { flex: none; font-weight: 600; color: var(--k-primary); text-decoration: none; }

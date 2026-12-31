@@ -114,6 +114,15 @@ func TestStylesInKitCSS(t *testing.T) {
 	}
 }
 
+// The operator's warning colour also fills badges, bars and dots.
+func TestWarningColourFills(t *testing.T) {
+	css := renderCSS(t, `{"styles":{"light":{"warning":"#8a4b00"}}}`)
+	tail := css[strings.Index(css, "/* ---- branding"):]
+	if n := strings.Count(tail, "--k-warning: #8a4b00;"); n != 2 || strings.Count(tail, "--k-warning-fill: var(--k-warning);") != n {
+		t.Errorf("the fill does not follow the warning colour:\n%s", tail)
+	}
+}
+
 func TestStylesOnlyEmitUsedBlocks(t *testing.T) {
 	c, err := parseConfig([]byte(`{"styles":{"dark":{"bg":"#000"}}}`))
 	if err != nil {

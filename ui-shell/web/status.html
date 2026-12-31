@@ -11,9 +11,12 @@
   [hidden] { display: none !important; }
   #replicas time { white-space: nowrap; }
   .conds { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  /* A long condition breaks, so that the table fits beside the sidebar. */
+  .conds .k-badge { white-space: normal; overflow-wrap: anywhere; min-width: 9rem; }
   .why { margin: 0.375rem 0 0; padding: 0; list-style: none; }
   td .k-meta { display: block; margin-top: 0.25rem; }
   .each { margin-top: 0.375rem; }
+  #counts { margin: 0 0 1rem; }
   .each summary { cursor: pointer; white-space: nowrap; font-size: 0.8125rem; }
   .each .conds { margin-top: 0.375rem; }
   td > div > .each:first-child, td > div > div:empty + .each { margin-top: 0; }
@@ -30,7 +33,6 @@
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
-    <p id="summary"></p>
     <section id="core" hidden>
       <h2>Core</h2>
       <table class="k-middle">
@@ -46,6 +48,8 @@
       </table>
     </section>
     <h2>Plugins</h2>
+    <ul class="k-counts" id="counts" aria-label="Show plugins by status"></ul>
+    <p class="k-muted" id="none" hidden>No plugins have this status now.</p>
     <table id="plugins" class="k-middle">
       <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="k-num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
@@ -89,6 +93,14 @@
     // danger, Warning warning, Info none, as it is no problem.
     const falseTones = { Warning: "warning", Info: null };
     const problem = (c) => c.status === "False" && c.severity !== "Info";
+    // attention is the badge of what works but reports problems, or null: its
+    // tone is the worst's.
+    function attention(conds) {
+      const bad = conds.filter(problem);
+      return bad.length ? badge("Needs attention", bad.some((c) => !(c.severity in falseTones)) ? "danger" : "warning") : null;
+    }
+    const condsOf = (p) => Array.isArray(p.conditions) ? p.conditions : [];
+
     // Those that are met fold into one line, which stays open when was, the
     // cell's content before, has it open.
     function conditions(p, was) {
@@ -218,13 +230,64 @@
     // server.hideVersion, and its conditions, such as its audit log's.
     function renderCore(conds, version) {
       $("core").hidden = !conds.length && !version;
-      const bad = conds.filter(problem);
-      const worst = bad.some((c) => !(c.severity in falseTones)) ? "danger" : bad.length ? "warning" : "ok";
       const c = $("core-row").cells;
       c[0].replaceChildren(version || muted("—"));
-      c[1].replaceChildren(badge(bad.length ? "Needs attention" : "Ready", worst));
+      c[1].replaceChildren(attention(conds) || badge("Ready", "ok"));
       c[2].replaceChildren(conditions({ conditions: conds, status: "ready" }, c[2]));
     }
+
+    // inOrder puts the plugins that are down first, then those needing
+    // attention. The order stays until Refresh or a reload, so that no row
+    // moves under the pointer; one added since goes last.
+    let order = null;
+    function inOrder(items) {
+      const rank = (p) => ["down", "attention", "ready"].indexOf(kindOf(p));
+      order ??= new Map([...items].sort((a, b) => rank(a) - rank(b)).map((p, i) => [p.name, i]));
+      const at = (p) => order.get(p.name) ?? Infinity;
+      return [...items].sort((a, b) => at(a) === at(b) ? 0 : at(a) - at(b));
+    }
+
+    // The counts above the plugins narrow the table to one of them, named
+    // in the address (?show=attention) so that the view can be shared.
+    const SHOW = { down: ["Not ready", "danger"], attention: ["Needs attention", "warning"], ready: ["Ready", "ok"] };
+    const kindOf = (p) => p.status !== "ready" ? "down" : condsOf(p).some(problem) ? "attention" : "ready";
+    const picked = () => { const k = new URLSearchParams(location.search).get("show"); return k in SHOW ? k : ""; };
+    let shown = [];
+    // The links stay the same ones, so that one keeps the keyboard's focus.
+    const counts = Object.entries(SHOW).map(([kind, [word, tone]]) => {
+      const n = el("strong"), a = el("a", { class: "k-tone-" + tone }, n, word), li = el("li", {}, a);
+      a.addEventListener("click", (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+        e.preventDefault();
+        history.pushState(null, "", a.href);
+        filter();
+      });
+      $("counts").append(li);
+      return { kind, n, a, li };
+    });
+    // filter shows the plugins of the picked count, and those restarting
+    // whatever they are, so that the row of a button just used stays.
+    function filter() {
+      const pick = picked();
+      for (const { kind, n, a, li } of counts) {
+        const count = shown.filter((p) => kindOf(p) === kind).length, on = pick === kind;
+        n.textContent = count;
+        li.hidden = !count && !on;
+        a.href = on ? location.pathname : "?show=" + kind;
+        a.title = on ? "Show every plugin" : "Show only these";
+        if (on) a.setAttribute("aria-current", "true");
+        else a.removeAttribute("aria-current");
+      }
+      let any = false;
+      for (const p of shown) {
+        const show = !pick || kindOf(p) === pick || restarting.has(p.name);
+        rows.get(p.name).tr.hidden = !show;
+        any ||= show;
+      }
+      $("plugins").hidden = !any;
+      $("none").hidden = any;
+    }
+    addEventListener("popstate", filter);
 
     function render(items, offer) {
       const tbody = $("plugins").tBodies[0];
@@ -244,7 +307,7 @@
         }
         const c = row.cells;
         c[0].replaceChildren(el("strong", {}, String(p.name)), el("span", { class: "k-muted k-meta" }, String(p.version || "")));
-        row.status.replaceChildren(badge(labels[p.status] || String(p.status), tones[p.status]));
+        row.status.replaceChildren((p.status === "ready" && attention(condsOf(p))) || badge(labels[p.status] || String(p.status), tones[p.status]));
         replicasOf(p, row.each);
         c[2].replaceChildren(ago(p.since));
         c[3].replaceChildren(conditions(p, c[3]));
@@ -334,25 +397,16 @@
       const coreConds = Array.isArray(body?.core?.conditions) ? body.core.conditions : [];
       renderReplicas(Array.isArray(body?.core?.replicas) ? body.core.replicas : []);
       renderCore(coreConds, typeof body?.version === "string" ? body.version : "");
-      render(items, offer);
-      // The summary counts what needs attention: core's problems, plugins
-      // not ready, and ready plugins reporting a problem of their own.
-      const down = items.filter((p) => p.status !== "ready");
-      const reporting = items.filter((p) => p.status === "ready" && (p.conditions || []).some(problem));
-      const parts = [
-        coreConds.some(problem) ? badge("Core has problems", "warning") : null,
-        down.length ? badge(down.length + " of " + items.length + (items.length === 1 ? " plugin" : " plugins") + " not ready", "danger") : null,
-        reporting.length ? badge(reporting.length + (reporting.length === 1 ? " plugin reports" : " plugins report") + " problems", "warning",
-          reporting.map((p) => p.name).join(", ")) : null,
-      ].filter(Boolean);
-      $("summary").replaceChildren(...(parts.length ? parts.flatMap((p) => [p, " "]) : [badge("All " + items.length + " plugins ready", "ok")]));
+      render(inOrder(items), offer);
+      shown = items;
+      filter();
       status.hidden = true;
       $("page").hidden = false;
       $("refresh").hidden = false;
       return true;
     }
 
-    $("refresh").addEventListener("click", load);
+    $("refresh").addEventListener("click", () => { order = null; load(); });
     // Every 5 seconds, or every second while a plugin restarts.
     let last = 0;
     if (await load()) setInterval(() => {

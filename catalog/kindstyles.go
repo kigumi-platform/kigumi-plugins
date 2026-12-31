@@ -38,7 +38,8 @@ type styleOverride struct {
 }
 
 // kindStyles is the look of every kind loaded, and what clashes: two kinds
-// of a group with one icon, two groups with one tone.
+// of a group with one icon. Groups sharing a tone don't: there are more
+// groups than tones.
 type kindStyles struct {
 	by      map[string]kindStyle // by kind ref
 	clashes []string
@@ -112,15 +113,6 @@ func newKindStyles(kinds *catalogspec.KindSet, over map[string]styleOverride) (*
 			}
 		}
 		taken[tone[g]] = true
-	}
-	sharing := map[string][]string{}
-	for _, g := range groups {
-		sharing[tone[g]] = append(sharing[tone[g]], g)
-	}
-	for _, t := range groupTones {
-		if gs := sharing[t]; len(gs) > 1 {
-			ks.clashes = append(ks.clashes, fmt.Sprintf("groups %s share the tone %s; set one apart with kindStyles", strings.Join(gs, " and "), t))
-		}
 	}
 
 	for _, g := range groups {

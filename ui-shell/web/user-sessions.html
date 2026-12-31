@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User sessions · {{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  .lede { margin-top: -0.25rem; }
+  /* kit.css lays out buttons and titles with display, which beats hidden. */
+  [hidden] { display: none !important; }
+  /* Rows are one line high: centre the text on the row's button. */
+  td time { white-space: nowrap; }
+  #find { max-width: 40rem; }
+  #theirs { margin-top: 1.5rem; }
+  #theirs-title .ref { margin-left: 0.5rem; font-size: 0.85rem; font-weight: 400; }
+</style>
+</head>
+<body>
+<kigumi-shell admin>
+  <h1>User sessions</h1>
+  <p class="k-muted lede" id="lede">Where a person is signed in to {{.Title}}. Sign them out of one device, or of all of them.</p>
+  <form class="k-toolbar" id="find" method="get">
+    <kigumi-picker name="user"><input type="search" name="user" placeholder="Find a user by name, email or ref" aria-label="User" required autocomplete="off"></kigumi-picker>
+    <button type="submit" class="secondary">Show sessions</button>
+  </form>
+  <p class="k-muted" id="status" role="status" hidden></p>
+  <p id="mine" hidden><a href="{{.Prefix}}/sessions">See your own devices</a></p>
+  <div id="theirs" hidden>
+    <div class="k-title">
+      <h2 id="theirs-title"></h2>
+      <button type="button" class="danger" id="everywhere">Sign out everywhere</button>
+    </div>
+    <p class="k-muted" id="theirs-status" role="status"></p>
+    <table id="theirs-table" class="k-middle" hidden>
+      <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <script type="module">
+{{template "sessions-table"}}
+
+    const isPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
+
+    // catalogUser is the catalog's User entity for a full ref, or null when
+    // there is no catalog, no such user, or the signed-in user may not read it.
+    async function catalogUser(ref) {
+      const m = /^user:([^/]+)\/(.+)$/.exec(ref);
+      if (!m) return null;
+      try {
+        const res = await fetch("/api/_cap/catalog.v1/entities/user/" + encodeURIComponent(m[1]) + "/" + encodeURIComponent(m[2]),
+          { headers: { Accept: "application/json" }, credentials: "same-origin" });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async function loadTheirs() {
+      const user = new URLSearchParams(location.search).get("user");
+      if (!user) return;
+      const input = $("find").elements.user;
+      input.value = user;
+      const r = await api("GET", "?user=" + encodeURIComponent(user));
+      const box = $("theirs"), status = $("theirs-status"), table = $("theirs-table");
+      if (r.status !== 200 || !Array.isArray(r.body?.items)) {
+        $("theirs-title").textContent = user;
+        $("everywhere").hidden = true;
+        table.hidden = true;
+        status.textContent = r.body?.error?.message ? String(r.body.error.message) : "Sessions are unavailable.";
+        box.hidden = false;
+        return;
+      }
+      const ref = String(r.body.user);
+      // The user as the catalog has them, read as the signed-in user, so
+      // only when they may see that user: the display name, and whether the
+      // profile page core names exists.
+      const entity = await catalogUser(ref);
+      const name = String(entity?.spec?.profile?.displayName || r.body.name || "");
+      const label = name || ref;
+      const profile = entity && isPath(r.body.profile) ? r.body.profile : null;
+      $("theirs-title").replaceChildren(...[profile ? el("a", { href: profile }, label) : label,
+        name ? el("span", { class: "k-muted ref" }, ref) : null].filter(Boolean));
+      const items = r.body.items;
+      status.textContent = items.length ? "" : "No sessions.";
+      table.hidden = !items.length;
+      rows(table.querySelector("tbody"), items, loadTheirs);
+      box.hidden = false; // only now, with whose they are
+      const all = $("everywhere");
+      all.hidden = !items.length;
+      all.onclick = async () => {
+        const ok = await shell.confirm({ title: "Sign " + label + " out everywhere?",
+          message: "This ends " + (items.length === 1 ? "their only session" : "all " + items.length + " of their sessions") + ". They can sign in again.",
+          confirm: "Sign out everywhere", tone: "danger" });
+        if (!ok) return;
+        all.disabled = true;
+        const res = await api("DELETE", "?user=" + encodeURIComponent(ref));
+        all.disabled = false;
+        if (res.status !== 200) { failed(res); return; }
+        shell.notify("Signed " + label + " out on " + res.body.ended + " device" + (res.body.ended === 1 ? "" : "s") + ".", "ok");
+        loadTheirs();
+      };
+    }
+
+    // Picking a user is the whole choice: show their sessions straight away.
+    $("find").addEventListener("kigumi:pick", () => $("find").requestSubmit());
+
+    // Whether the caller may see others' sessions at all, and core keeps any.
+    async function start() {
+      const r = await api("GET", "");
+      const why = r.status === 401 ? "Sign in to see sessions."
+        : r.status === 404 ? "This site doesn't keep sign-in sessions."
+        : r.status !== 200 ? "Sessions are unavailable. Try reloading in a moment."
+        : !r.body?.manage ? "You don't have permission to see other people's sessions. Ask an administrator for core.sessions.manage." : "";
+      $("status").textContent = why;
+      $("mine").hidden = r.status !== 200 || r.body?.manage;
+      $("lede").hidden = !!why;
+      $("status").hidden = !why;
+      $("find").hidden = !!why;
+      if (!why) loadTheirs();
+    }
+    start();
+  </script>
+</kigumi-shell>
+</body>
+</html>

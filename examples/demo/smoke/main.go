@@ -282,6 +282,7 @@ func sessions(alice, bob, guest *user) {
 		fail(bob, http.MethodGet, "/_kigumi/me", "sessions page "+me.Sessions)
 	}
 	bob.get("/home/sessions")
+	alice.get("/home/user-sessions")
 	// The demo keeps sessions across runs, so only this run's are counted on.
 	current := func(u *user) string {
 		var l list
@@ -367,7 +368,7 @@ func apiTokens(alice, bob, guest *user) {
 	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/home/status"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/events,help:/home/status"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/user-sessions,admin:/home/events,help:/home/status"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	// The account links are the sections of Settings, the shell's page.

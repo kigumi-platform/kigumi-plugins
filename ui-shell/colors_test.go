@@ -2,6 +2,9 @@ package main
 
 import (
 	"math"
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,6 +53,37 @@ func TestTextOnPicksByContrast(t *testing.T) {
 	p := parseHex(defaultPrimary)
 	if textOn(p) != "#ffffff" || textOn(darkVariant(p)) != "#0c0c0e" {
 		t.Error("derived text differs from kit.css's defaults for the default primary")
+	}
+}
+
+// The top bar's badges choose black or white text by the lightness of their
+// colour. In both themes it has to be readable (WCAG AA) on every tone.
+func TestBadgeTextIsReadable(t *testing.T) {
+	shell, err := os.ReadFile("web/shell.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`color: oklch\(from var\(--fill\) clamp\(0, \(([0-9.]+) - l\) \* 1000, 1\) 0 0\)`).FindSubmatch(shell)
+	if m == nil {
+		t.Fatal("shell.js has no text colour from the badge's --fill")
+	}
+	from, _ := strconv.ParseFloat(string(m[1]), 64)
+	kit, err := os.ReadFile("web/kit.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tones := regexp.MustCompile(`--k-(danger|warning|warning-fill|ok|info|muted): (#[0-9a-f]{6});`).FindAllSubmatch(kit, -1)
+	if len(tones) < 11 {
+		t.Fatalf("%d tones in kit.css, want 5 in each theme and the light fill", len(tones))
+	}
+	for _, tone := range tones {
+		bg, text := parseHex(string(tone[2])), "#000000"
+		if toOklab(bg)[0] < from {
+			text = "#ffffff"
+		}
+		if c := contrast(bg, parseHex(text)); c < 4.5 {
+			t.Errorf("%s on %s %s: contrast %.1f, want 4.5", text, tone[1], tone[2], c)
+		}
 	}
 }
 

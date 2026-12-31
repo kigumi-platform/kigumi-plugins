@@ -105,7 +105,14 @@ func TestPageScriptsParse(t *testing.T) {
 		}
 		for i, m := range inline.FindAllStringSubmatch(string(b), -1) {
 			p := filepath.Join(dir, strings.TrimSuffix(filepath.Base(page), ".html")+string(rune('a'+i))+".mjs")
-			src := regexp.MustCompile(`\{\{[^}]*\}\}`).ReplaceAllString(m[1], "null") // template values
+			// The script a page includes, checked with it.
+			with := strings.Replace(m[1], `{{template "sessions-table"}}`, sessionsTableHTML, 1)
+			src := regexp.MustCompile(`\{\{[^}]*\}\}`).ReplaceAllStringFunc(with, func(v string) string {
+				if strings.HasPrefix(v, "{{- /*") {
+					return ""
+				}
+				return "null"
+			}) // template values
 			if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
 				t.Fatal(err)
 			}
