@@ -19,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -69,6 +70,7 @@ func main() {
 	endOfLife(alice)
 	sentSBOM(alice)
 	supportNotices(alice)
+	silences(bob)
 	entityDefaults(alice)
 	defaultsCheck(alice)
 	repositories(alice, bob)
@@ -3126,6 +3128,52 @@ func sentSBOM(alice *user) {
 	ci.get("/api/_cap/catalog.v1/entities", http.StatusForbidden) // the token's scopes are for sending only
 	ci.do(http.MethodDelete, sboms+"?entity=component:default/payments", "", nil, http.StatusNoContent)
 	until(`"reported":[]`)
+}
+
+// silences makes a silence for bob, extends it, changes what it mutes while
+// it is in force, which starts a new one, and ends that; the past ones are
+// listed apart. Its topic matches nothing the demo sends.
+func silences(bob *user) {
+	const path = "/api/notifications/silences"
+	type silence struct {
+		ID, State, ReplacedBy string
+		Revision              int
+	}
+	body := func(topic string, days int, more map[string]any) map[string]any {
+		out := map[string]any{"matchers": []map[string]string{{"name": "topic", "op": "=", "value": topic}},
+			"endsAt": time.Now().AddDate(0, 0, days).UTC().Format(time.RFC3339), "comment": "smoke"}
+		maps.Copy(out, more)
+		return out
+	}
+	put := func(id string, v any, want ...int) (x silence) {
+		b, _ := json.Marshal(v)
+		if b = bob.do(http.MethodPut, path+"/"+id, "application/json", bytes.NewReader(b), want...); b != nil {
+			json.Unmarshal(b, &x)
+		}
+		return x
+	}
+	var made silence
+	if b := bob.postJSON(path, body("smoke-one", 1, map[string]any{"scope": "user"}), http.StatusCreated); b == nil {
+		return
+	} else if err := json.Unmarshal(b, &made); err != nil {
+		fail(bob, http.MethodPost, path, err.Error())
+		return
+	}
+	if x := put(made.ID, body("smoke-one", 2, map[string]any{"revision": 0})); x.ID != made.ID || x.Revision != 1 {
+		fail(bob, http.MethodPut, path, fmt.Sprintf("extended: %+v, want the same silence at revision 1", x))
+	}
+	put(made.ID, body("smoke-one", 3, map[string]any{"revision": 0}), http.StatusConflict) // someone else's change is not undone
+	next := put(made.ID, body("smoke-two", 2, map[string]any{"revision": 1}))
+	if next.ID == "" || next.ID == made.ID || next.State != "active" {
+		fail(bob, http.MethodPut, path, fmt.Sprintf("other matchers: %+v, want a new silence in force", next))
+		return
+	}
+	bob.do(http.MethodDelete, path+"/"+next.ID, "", nil)
+	var past struct{ Items []silence }
+	if bob.getJSON(path+"?state=expired&limit=200", &past) &&
+		!slices.ContainsFunc(past.Items, func(x silence) bool { return x.ID == made.ID && x.ReplacedBy == next.ID }) {
+		fail(bob, http.MethodGet, path, "the silence that was taken over is not among the past ones")
+	}
 }
 
 // supportNotices checks that a team was told what it runs without support.

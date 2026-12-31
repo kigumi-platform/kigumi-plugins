@@ -25,6 +25,7 @@ const (
 	scopeGlobal = "global"
 
 	maxSilenceFor   = 90 * day
+	clockSkew       = time.Minute // a browser's clock may be a little ahead
 	maxMatchers     = 10
 	maxMatcherValue = 200
 	maxComment      = 500
@@ -55,6 +56,15 @@ type silence struct {
 	Created  time.Time `json:"createdAt"`
 	// EndedBy is who ended it early, if anyone did.
 	EndedBy string `json:"endedBy,omitempty"`
+	// ReplacedBy is the silence that took over when someone changed what
+	// this one matches while it was in force.
+	ReplacedBy string `json:"replacedBy,omitempty"`
+	// Revision counts its changes, so that two people changing it at once
+	// don't undo each other's.
+	Revision int `json:"revision"`
+	// ChangedBy and Changed are of the last change.
+	ChangedBy string     `json:"changedBy,omitempty"`
+	Changed   *time.Time `json:"changedAt,omitempty"`
 }
 
 // state is pending, active or expired at now.
@@ -68,7 +78,7 @@ func (s *silence) state(now time.Time) string {
 	return "active"
 }
 
-// check validates the silence for creation at now and compiles its
+// check validates the silence as made or changed at now and compiles its
 // regexes.
 func (s *silence) check(now time.Time) error {
 	if len(s.Matchers) == 0 || len(s.Matchers) > maxMatchers {
@@ -82,7 +92,7 @@ func (s *silence) check(now time.Time) error {
 		return errors.New("endsAt must be after startsAt")
 	case !s.Ends.After(now):
 		return errors.New("endsAt is in the past")
-	case s.Ends.Sub(maxTime(s.Starts, now)) > maxSilenceFor:
+	case s.Ends.Sub(maxTime(s.Starts, now)) > maxSilenceFor+clockSkew:
 		return fmt.Errorf("a silence lasts at most %d days", int(maxSilenceFor/day))
 	case len(s.Comment) > maxComment || strings.TrimSpace(s.Comment) == "":
 		return fmt.Errorf("say why, in 1 to %d characters (comment)", maxComment)
@@ -230,58 +240,143 @@ func scanSilence(scan func(...any) error) (*silence, error) {
 }
 
 func (ss *silences) add(ctx context.Context, s *silence) error {
+	return ss.db.Tx(ctx, func(tx *records.Tx) error { return insertSilence(tx, s) })
+}
+
+func insertSilence(tx *records.Tx, s *silence) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	_, err = ss.db.Exec(ctx, `INSERT INTO silences (id, created, ends, silence) VALUES (?, ?, ?, ?)`, s.ID, records.Nanos(s.Created), records.Nanos(s.Ends), string(b))
+	_, err = tx.Exec(`INSERT INTO silences (id, created, ends, silence) VALUES (?, ?, ?, ?)`, s.ID, records.Nanos(s.Created), records.Nanos(s.Ends), string(b))
 	return err
+}
+
+func updateSilence(tx *records.Tx, s *silence) error {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE silences SET ends = ?, silence = ? WHERE id = ?`, records.Nanos(s.Ends), string(b), s.ID)
+	return err
+}
+
+// lockSilence answers silence id for a change in tx, which keeps others
+// from changing it meanwhile: errNotFound when there is none or may
+// refuses it, errEnded, with the silence, once it has ended.
+func lockSilence(tx *records.Tx, id string, now time.Time, may func(*silence) bool) (*silence, error) {
+	n, err := tx.Exec(`UPDATE silences SET ends = ends WHERE id = ?`, records.Text(id))
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, errNotFound
+	}
+	var s *silence
+	err = tx.Each(`SELECT silence FROM silences WHERE id = ?`, []any{id}, func(scan func(...any) error) (err error) {
+		s, err = scanSilence(scan)
+		return err
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case s == nil || !may(s):
+		return nil, errNotFound
+	case s.state(now) == "expired":
+		return s, errEnded
+	}
+	return s, nil
 }
 
 // end ends silence id at now, by user, when may allows it.
 func (ss *silences) end(ctx context.Context, id, by string, now time.Time, may func(*silence) bool) (silence, error) {
 	var ended silence
 	err := ss.db.Tx(ctx, func(tx *records.Tx) error {
-		// The update keeps others from ending it at the same time.
-		n, err := tx.Exec(`UPDATE silences SET ends = ends WHERE id = ?`, records.Text(id))
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errNotFound
-		}
-		var s *silence
-		err = tx.Each(`SELECT silence FROM silences WHERE id = ?`, []any{id}, func(scan func(...any) error) (err error) {
-			s, err = scanSilence(scan)
-			return err
-		})
-		switch {
-		case err != nil:
-			return err
-		case s == nil || !may(s):
-			return errNotFound
-		case s.state(now) == "expired":
+		s, err := lockSilence(tx, id, now, may)
+		if s != nil {
 			ended = *s
-			return errEnded
 		}
-		s.Ends, s.EndedBy = now, by
-		if s.Starts.After(now) {
-			s.Starts = now
-		}
-		b, err := json.Marshal(s)
 		if err != nil {
 			return err
 		}
+		s.endNow(by, now)
 		ended = *s
-		_, err = tx.Exec(`UPDATE silences SET ends = ?, silence = ? WHERE id = ?`, records.Nanos(s.Ends), string(b), id)
-		return err
+		return updateSilence(tx, s)
 	})
 	return ended, err
 }
 
+func (s *silence) endNow(by string, now time.Time) {
+	s.Ends, s.EndedBy = now, by
+	if s.Starts.After(now) {
+		s.Starts = now
+	}
+}
+
+// silenceChange is what may change of a silence; whose it is may not.
+type silenceChange struct {
+	Matchers []matcher
+	Starts   time.Time // zero to keep it
+	Ends     time.Time
+	Comment  string
+	Revision int // the one the change was made from
+}
+
+// change changes silence id at now, by user, when may allows it, and
+// answers it before and after. In force, its start stays; and when what it
+// matches changes, it ends and a new one with newID takes over at once, so
+// that the record says what was held back when.
+func (ss *silences) change(ctx context.Context, id, newID, by string, c silenceChange, now time.Time, may func(*silence) bool) (before, after silence, err error) {
+	err = ss.db.Tx(ctx, func(tx *records.Tx) error {
+		s, err := lockSilence(tx, id, now, may)
+		if err != nil {
+			return err
+		}
+		if s.Revision != c.Revision {
+			return errChanged
+		}
+		before = *s
+		next := *s
+		next.Matchers, next.Ends, next.Comment = c.Matchers, c.Ends, c.Comment
+		active := s.state(now) == "active"
+		switch {
+		case c.Starts.IsZero(), active && !c.Starts.After(now): // it may have started while the form was open
+		case active:
+			return invalidSilence{errors.New("the silence has started, so its start can't change")}
+		default:
+			next.Starts = maxTime(c.Starts, now)
+		}
+		if err := next.check(now); err != nil {
+			return invalidSilence{err}
+		}
+		if active && !slices.EqualFunc(s.Matchers, next.Matchers, sameMatcher) {
+			next.ID, next.Starts, next.Created, next.By = newID, now, now, by
+			next.Revision, next.ChangedBy, next.Changed = 0, "", nil
+			after = next
+			s.endNow(by, now)
+			s.ReplacedBy = newID
+			if err := updateSilence(tx, s); err != nil {
+				return err
+			}
+			return insertSilence(tx, &next)
+		}
+		next.Revision++
+		next.ChangedBy, next.Changed = by, &now
+		after = next
+		return updateSilence(tx, &next)
+	})
+	return before, after, err
+}
+
+func sameMatcher(a, b matcher) bool { return a.Name == b.Name && a.Op == b.Op && a.Value == b.Value }
+
+// invalidSilence is a change the caller has to correct.
+type invalidSilence struct{ error }
+
 var (
 	errNotFound = errors.New("not found")
 	errEnded    = errors.New("ended already")
+	errChanged  = errors.New("changed meanwhile")
 )
 
 // silencedBy answers the id of the silence among all that holds back d at
@@ -298,17 +393,22 @@ func silencedBy(all []*silence, d *subject, now time.Time) string {
 	return ""
 }
 
-// visible answers the silences may lets someone see, newest first.
-func (ss *silences) visible(ctx context.Context, may func(*silence) bool) ([]silence, error) {
+// visible answers the silences may lets someone see: the newest first, or
+// of those that ended, the last to end first. state is "current" for those
+// in force or to come, "expired" for the ended, "" for all.
+func (ss *silences) visible(ctx context.Context, state string, now time.Time, may func(*silence) bool) ([]silence, error) {
 	all, err := ss.all(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []silence
 	for _, s := range slices.Backward(all) {
-		if may(s) {
+		if may(s) && (state == "" || (state == "expired") == (s.state(now) == "expired")) {
 			out = append(out, *s)
 		}
+	}
+	if state == "expired" {
+		slices.SortStableFunc(out, func(a, b silence) int { return b.Ends.Compare(a.Ends) })
 	}
 	return out, nil
 }
@@ -322,13 +422,14 @@ func (ss *silences) prune(ctx context.Context, cut time.Time) error {
 // topicSilenceMade is the hub's own topic: a silence someone made for you
 // or a group of yours.
 var topicSilenceMade = topic{ID: "silence-made", Title: "Silence made for you or your group",
-	Description: "Someone else silenced notifications for you, or for a group you are in"}
+	Description: "Someone else silenced notifications for you, or for a group you are in, or changed such a silence"}
 
-// tellSilenced tells those a silence holds back for, other than who made
-// it: a group's members (and the group's own channels), or the person an
-// administrator silenced for. Telling is best effort: the silence stands.
-func (s *server) tellSilenced(ctx context.Context, prefix string, x *silence) {
-	if x.Scope == scopeGlobal || x.Scope == scopeUser && x.Owner == x.By {
+// tellSilenced tells those a silence holds back for, other than by, who
+// made it, or changed it from was: a group's members (and the group's own
+// channels), or the person an administrator silenced for. Telling is best
+// effort: the silence stands.
+func (s *server) tellSilenced(ctx context.Context, prefix string, x, was *silence, by string) {
+	if x.Scope == scopeGlobal || x.Scope == scopeUser && x.Owner == by {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -339,34 +440,52 @@ func (s *server) tellSilenced(ctx context.Context, prefix string, x *silence) {
 		slog.WarnContext(ctx, "cannot tell about a silence", "silence", x.ID, "err", err)
 		return
 	}
-	to = slices.DeleteFunc(to, func(r recipient) bool { return r.User == x.By })
+	to = slices.DeleteFunc(to, func(r recipient) bool { return r.User == by })
 	if len(to) == 0 && len(groups) == 0 {
 		return
 	}
-	by := refName(x.By)
-	if p, err := s.people.get(ctx, x.By); err == nil && p.Name != "" {
-		by = p.Name
+	who := refName(by)
+	if p, err := s.people.get(ctx, by); err == nil && p.Name != "" {
+		who = named(p.Name, by)
 	}
 	whom := "you"
 	if x.Scope == scopeGroup {
 		whom = refName(x.Owner)
 		if len(groups) == 1 && groups[0].Name != "" {
-			whom = groups[0].Name
+			whom = named(groups[0].Name, x.Owner)
 		}
 	}
 	var what []string
 	for _, m := range x.Matchers {
 		what = append(what, m.Name+" "+m.Op+" "+m.Value)
 	}
+	when, times := "Until {ends}: ", map[string]time.Time{"ends": x.Ends}
+	if x.Starts.After(s.now()) {
+		when, times["starts"] = "From {starts} until {ends}: ", x.Starts
+	}
 	t := topicSilenceMade
 	t.Plugin = s.name
-	n := sent{note: note{Plugin: s.name, Topic: t.ID, Title: by + " silenced notifications for " + whom,
-		Body: "Until {ends}: " + strings.Join(what, ", ") + ".\nWhy: " + x.Comment, Timestamps: map[string]time.Time{"ends": x.Ends},
-		Link: prefix + "/silences/", Severity: "info", Key: "silence-" + x.ID, Labels: map[string]string{"silence": x.ID}, At: s.now().UTC()},
+	// A change's notice takes the place of the one about it before.
+	title, key := who+" silenced notifications for "+whom, x.ID
+	if was != nil {
+		title, key = who+" changed the silence for "+whom, was.ID
+	}
+	n := sent{note: note{Plugin: s.name, Topic: t.ID, Title: title,
+		Body: when + strings.Join(what, ", ") + ".\nWhy: " + x.Comment, Timestamps: times,
+		Link: prefix + "/silences/", Severity: "info", Key: "silence-" + key, Labels: map[string]string{"silence": x.ID}, At: s.now().UTC()},
 		ID: newID(), Topic: t, Groups: groups}
 	if _, err := s.route(ctx, to, n, cfg); err != nil {
 		slog.WarnContext(ctx, "cannot tell about a silence", "silence", x.ID, "err", err)
 	}
+}
+
+// named is ref's display name, with its namespace outside the default one,
+// where another may have the same name.
+func named(name, ref string) string {
+	if short := refName(ref); strings.Contains(short, "/") {
+		return name + " (" + short + ")"
+	}
+	return name
 }
 
 // refName is a ref's name without its kind and the default namespace.

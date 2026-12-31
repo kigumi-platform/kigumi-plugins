@@ -188,6 +188,13 @@ export function kindIcon(group) {
   return KIND_ICONS[g] ?? KIND_ICONS[g.replace(/s$/, "")] ?? "";
 }
 
+// shownName is a chosen value's label, with its namespace when it is an
+// entity outside the default one: payments and shop may each have a "Dev".
+export function shownName(value, label) {
+  const name = /^[a-z][a-z0-9.-]*:([^/\s]+\/[^/\s]+)$/.exec(value)?.[1];
+  return !name || name.startsWith("default/") || label.includes(name) ? label : `${label} (${name})`;
+}
+
 // safeHref is href when it is a path or an http(s) URL, as the contract
 // says, and not a protocol-relative one; else "".
 export function safeHref(href) {
@@ -791,7 +798,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     }
     if (!info.missing && !info.disabled && !info.limited && (!info.label || info.label === v)) return hide();
     d.replaceChildren(...[
-      h("span", { class: "k-picker-display-label" }, info.missing ? v : info.label),
+      h("span", { class: "k-picker-display-label" }, info.missing ? v : shownName(v, info.label)),
       info.missing ? h("span", { class: "k-picker-chip-note", title: STRINGS.missingWhy }, STRINGS.missing) : null,
       info.disabled ? h("span", { class: "k-picker-chip-note", title: info.disabled }, STRINGS.notAllowed) : null,
       info.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited) : null,
@@ -878,7 +885,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   }
 
   #label(value) {
-    return this.#info.get(value)?.label || value;
+    return shownName(value, this.#info.get(value)?.label || value);
   }
 
   #drawChips() {

@@ -1,6 +1,6 @@
 // The delivery record: each delivery, how it went, and trying a failed one
 // again. The viewer's own and their groups', or under /admin/ everyone's.
-import { $, ADMIN, PREFIX, api, catalogHref, el, refName, shell, tabs, time } from "./common.js";
+import { $, ADMIN, PREFIX, api, catalogHref, el, shell, tabs, time } from "./common.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
 
 const RELATION = { self: "you", group: "your team" };
@@ -18,10 +18,11 @@ let size = SIZES.includes(Number(PARAMS.get("limit"))) ? Number(PARAMS.get("limi
 // viewer's or their team's.
 function to(d) {
   const a = d.to;
-  const who = a.name || refName(a.ref);
   const where = a.email || a.destination;
   const mark = ADMIN && RELATION[d.relation] ? el("span", { class: "k-badge mine" }, RELATION[d.relation]) : null;
-  return [el("div", { title: who }, who, mark ? " " : null, mark), where ? el("div", { class: "sub k-meta", title: where }, where) : null];
+  return [el("div", {}, el("a", { href: catalogHref(a.ref) }, a.name || refName(a.ref)), mark ? " " : null, mark),
+    el("div", { class: "sub k-meta", title: a.ref }, a.ref),
+    where ? el("div", { class: "sub k-meta", title: where }, where) : null];
 }
 
 // status is a delivery's state, and only what needs a look: when a
@@ -49,7 +50,7 @@ function status(d) {
 }
 
 // card draws a delivery as the message that went out, like a mail
-// client: the subject, who from and to with "details" unfolding the
+// client: the subject, who from and to with "More details" unfolding the
 // delivery's facts, then the text. m is the channel's preview; without one
 // the card is made from the notification's fields.
 function card(d, m) {
@@ -57,13 +58,13 @@ function card(d, m) {
   const header = (name) => m?.headers.find((h) => h.name.toLowerCase() === name)?.value;
   const subject = header("subject") ?? n.title;
   const from = header("from");
-  const to = header("to") ?? [d.to.name || refName(d.to.ref), d.to.email || d.to.destination].filter(Boolean).join(" · ");
+  const to = header("to") ?? [d.to.name ? `${d.to.name} (${d.to.ref})` : d.to.ref, d.to.email || d.to.destination].filter(Boolean).join(" · ");
   const body = m ? m.body : [n.body, n.url ? `Open it in kigumi: ${n.url}` : null].filter(Boolean).join("\n\n");
   const item = (term, ...value) => {
     const parts = value.flat(2).filter((v) => v != null && v !== "");
     return parts.length ? [el("dt", {}, term), el("dd", {}, parts)] : [];
   };
-  const why = n.reason?.type === "group" ? `sent to the group ${refName(n.reason.ref)}` : "sent to them by name";
+  const why = n.reason?.type === "group" ? `sent to the group ${n.reason.ref}` : "sent to them by name";
   // Headers the card does not show above, such as a request's.
   const shown = ["subject", "from", "to"];
   const facts = el("dl", { class: "mail-facts" },
@@ -87,7 +88,7 @@ function card(d, m) {
       el("div", { class: "mail-top" }, el("h3", { class: "mail-subject" }, subject), el("span", { class: "mail-when" }, time(n.at || d.createdAt))),
       from ? el("div", { class: "mail-line" }, el("span", { class: "mail-key" }, "From"), from) : null,
       el("div", { class: "mail-line" }, el("span", { class: "mail-key" }, "To"), to),
-      el("details", { class: "mail-more" }, el("summary", {}, "details"), facts)),
+      el("details", { class: "mail-more" }, el("summary", {}, "More details"), facts)),
     el("pre", { class: "mail-body" }, body || "(no text)"));
 }
 

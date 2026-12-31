@@ -781,6 +781,110 @@ func TestSilenceNotice(t *testing.T) {
 	}
 }
 
+// Two namespaces may each have a "Dev": outside the default one, a name
+// says which.
+func TestNamedOutsideDefault(t *testing.T) {
+	for ref, want := range map[string]string{"group:default/dev": "Dev", "group:payments/dev": "Dev (payments/dev)"} {
+		if got := named("Dev", ref); got != want {
+			t.Errorf("%s: %q, want %q", ref, got, want)
+		}
+	}
+}
+
+// TestChangeSilence changes silences to come and in force: who may, what
+// stays, and what two people changing one at once get.
+func TestChangeSilence(t *testing.T) {
+	g := newRig(t)
+	g.core.groups = map[string][]string{"group:default/dev": {alice.sub, bob.sub}}
+	bob := who{sub: bob.sub, groups: []string{"group:default/dev"}}
+	g.allow(alice.sub+" notifications.groups.manage", bob.sub+" notifications.groups.manage")
+	at := func(d time.Duration) string { return g.now.Add(d).UTC().Format(time.RFC3339) }
+	call := func(as who, method, path, body string, want int) silenceItem {
+		t.Helper()
+		rec := g.do(method, "/api/notifications/silences"+path, body, &as, nil)
+		if rec.Code != want {
+			t.Fatalf("%s %s %s: %d %s, want %d", method, path, body, rec.Code, rec.Body, want)
+		}
+		var x silenceItem
+		json.Unmarshal(rec.Body.Bytes(), &x)
+		return x
+	}
+	const topicX, topicY = `[{"name":"topic","op":"=","value":"x"}]`, `[{"name":"topic","op":"=","value":"y"}]`
+	change := func(matchers, more string, revision int) string {
+		return `{"matchers":` + matchers + `,"comment":"longer",` + more + `,"revision":` + strconv.Itoa(revision) + `}`
+	}
+	notices := func() (out []string) {
+		items, _ := g.inbox(bob)
+		for _, n := range items {
+			if n["topic"] == "silence-made" {
+				out = append(out, n["title"].(string))
+			}
+		}
+		return out
+	}
+
+	// To come: everything changes in place.
+	x := call(alice, "POST", "", `{"scope":"group","owner":"group:default/dev","matchers":`+topicX+`,"startsAt":"`+at(day)+`","endsAt":"`+at(2*day)+`","comment":"c"}`, 201)
+	y := call(alice, "PUT", "/"+x.ID, change(topicY, `"startsAt":"`+at(time.Hour)+`","endsAt":"`+at(3*day)+`"`, 0), 200)
+	if y.ID != x.ID || y.State != "pending" || y.Matchers[0].Value != "y" || !y.Starts.Equal(g.now.Add(time.Hour).Truncate(time.Second)) || y.Revision != 1 || y.Owner != x.Owner {
+		t.Errorf("to come: %+v", y)
+	}
+	if got := notices(); len(got) != 1 || got[0] != "alice changed the silence for dev" {
+		t.Errorf("bob told: %v", got)
+	}
+	// Bob had it open since before: his change does not undo alice's.
+	call(bob, "PUT", "/"+x.ID, change(topicX, `"endsAt":"`+at(day)+`"`, 0), 409)
+	call(bob, "PUT", "/"+x.ID, `{"matchers":`+topicX+`,"comment":"c","endsAt":"`+at(day)+`"}`, 400) // no revision
+	call(bob, "PUT", "/"+x.ID, change(topicX, `"scope":"global","endsAt":"`+at(day)+`"`, 1), 400)
+	call(who{sub: "user:default/carol"}, "PUT", "/"+x.ID, change(topicX, `"endsAt":"`+at(day)+`"`, 1), 404)
+
+	// In force: its start stays, and 90 days count from the change.
+	g.now = g.now.Add(2 * time.Hour)
+	call(bob, "PUT", "/"+x.ID, change(topicY, `"startsAt":"`+at(time.Hour)+`","endsAt":"`+at(day)+`"`, 1), 400)
+	call(bob, "PUT", "/"+x.ID, change(topicY, `"endsAt":"`+at(-time.Minute)+`"`, 1), 400)
+	call(bob, "PUT", "/"+x.ID, change(topicY, `"endsAt":"`+at(91*day)+`"`, 1), 400)
+	y = call(bob, "PUT", "/"+x.ID, change(topicY, `"endsAt":"`+at(90*day)+`"`, 1), 200)
+	if y.ID != x.ID || y.State != "active" || y.ChangedBy != bob.sub || y.By != alice.sub {
+		t.Errorf("in force: %+v", y)
+	}
+	// What it matches: it ends, and a new one takes over.
+	z := call(bob, "PUT", "/"+x.ID, change(topicX, `"endsAt":"`+at(day)+`"`, 2), 200)
+	if z.ID == x.ID || z.State != "active" || z.By != bob.sub || z.Revision != 0 {
+		t.Errorf("taken over: %+v", z)
+	}
+	call(alice, "PUT", "/"+x.ID, change(topicX, `"endsAt":"`+at(day)+`"`, 2), 409)
+
+	list := func(query string) (out struct {
+		Items []silenceItem
+		Total int
+	}) {
+		t.Helper()
+		rec := g.do("GET", "/api/notifications/silences"+query, "", &alice, nil)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", query, rec.Code, rec.Body)
+		}
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	if l := list("?state=current"); l.Total != 1 || l.Items[0].ID != z.ID {
+		t.Errorf("current: %+v", l)
+	}
+	if l := list("?state=expired"); l.Total != 1 || l.Items[0].ReplacedBy != z.ID || l.Items[0].EndedBy != bob.sub {
+		t.Errorf("past: %+v", l)
+	}
+	if l := list("?limit=1&offset=1"); l.Total != 2 || len(l.Items) != 1 {
+		t.Errorf("a page: %+v", l)
+	}
+	if l := list("?limit=1&offset=9"); l.Total != 2 || len(l.Items) != 0 {
+		t.Errorf("past the end: %+v", l)
+	}
+	for _, bad := range []string{"?state=old", "?limit=0", "?limit=201", "?offset=-1"} {
+		if rec := g.do("GET", "/api/notifications/silences"+bad, "", &alice, nil); rec.Code != 400 {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
 // TestDestinationGroups: a destination's channel says which groups may
 // route to it, so a group's policy cannot send to another team's endpoint.
 func TestDestinationGroups(t *testing.T) {

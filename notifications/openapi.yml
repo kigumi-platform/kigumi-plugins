@@ -182,9 +182,13 @@ paths:
       summary: Silences you can see
       description: >
         Your own, your groups' and every global one or, with scope=all and
-        admin.silences.read, everyone's; newest first, ended ones for a week.
+        admin.silences.read, everyone's; newest first, ended ones for
+        silenceHistoryDays. All of them, unless limit is given.
       parameters:
         - $ref: "#/components/parameters/Scope"
+        - { name: state, in: query, schema: { type: string, enum: [current, expired] }, description: "current for those in force or to come; expired for the ended, the last to end first." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         "200":
           description: The silences.
@@ -192,11 +196,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Silence" }
+                  total: { type: integer, description: How many there are on all pages. }
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -239,6 +245,40 @@ paths:
   /silences/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: changeSilence
+      summary: Change a silence
+      description: >
+        For those who can end it. One to come can change in full, except whose
+        it is. One in force keeps its start; when its matchers change, it ends
+        and a new one, which the answer has, takes over at once. endsAt is at
+        most 90 days from now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [matchers, endsAt, comment, revision]
+              additionalProperties: false
+              properties:
+                matchers: { type: array, minItems: 1, maxItems: 10, items: { $ref: "#/components/schemas/Matcher" } }
+                startsAt: { type: string, format: date-time, description: Kept when left out. }
+                endsAt: { type: string, format: date-time }
+                comment: { type: string, minLength: 1, maxLength: 500, description: Why. }
+                revision: { type: integer, description: "The revision of the silence you changed. When someone else changed it since, the answer is 409 with the code changed." }
+      responses:
+        "200":
+          description: The silence as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Silence" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     delete:
       operationId: endSilence
       summary: End a silence now
@@ -555,7 +595,7 @@ components:
         value: { type: string, maxLength: 200 }
     Silence:
       type: object
-      required: [id, scope, matchers, startsAt, endsAt, comment, createdBy, createdAt, state, canEnd]
+      required: [id, scope, matchers, startsAt, endsAt, comment, createdBy, createdAt, revision, state, canEnd]
       properties:
         id: { type: string }
         scope: { type: string, enum: [user, group, global] }
@@ -567,8 +607,12 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         endedBy: { type: string, description: Who ended it early. }
+        replacedBy: { type: string, description: The silence that took over when someone changed its matchers while it was in force. }
+        revision: { type: integer, description: How often it was changed. }
+        changedBy: { type: string, description: Who changed it last. }
+        changedAt: { type: string, format: date-time }
         state: { type: string, enum: [pending, active, expired] }
-        canEnd: { type: boolean }
+        canEnd: { type: boolean, description: Whether you can change it and end it. }
     Delivery:
       type: object
       required: [id, channel, to, notification, status, attempts, createdAt, updatedAt, canRetry]
