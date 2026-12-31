@@ -9,10 +9,10 @@
 <style>
   .lede { margin-top: -0.25rem; }
   [hidden] { display: none !important; }
-  td time { white-space: nowrap; }
   section { margin-top: 2rem; }
-  #tail td code { word-break: break-all; }
   #tail-state { margin-left: 0.5rem; }
+  #tail .k-clip.k-wide-only { width: 25%; min-width: 7.5rem; }
+  #filter { margin-bottom: 0.75rem; }
 </style>
 </head>
 <body>
@@ -25,20 +25,18 @@
 
   <div id="page" hidden>
     <section>
-      <div class="k-title">
-        <h2>Live <span class="k-badge" id="tail-state">Connecting</span></h2>
-        <form class="k-toolbar k-small" id="filter">
-          <input type="search" id="types" placeholder="Types, such as catalog.*" aria-label="Event types, comma-separated" autocomplete="off">
-          <input type="search" id="subject" placeholder="Subject" aria-label="Subject" autocomplete="off">
-          <button type="button" class="secondary" id="pause">Pause</button>
-          <button type="button" class="secondary" id="clear">Clear</button>
-        </form>
-      </div>
+      <h2>Live <span class="k-badge" id="tail-state">Connecting</span></h2>
       <p class="k-muted k-meta">Latest events first, with their data, as plugins receive them. Recent events are kept so watchers can resume; the latest 200 show here.</p>
-      <table id="tail" class="k-middle">
-        <thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Subject</th><th>Data</th><th>Version</th></tr></thead>
+      <form class="k-toolbar k-small" id="filter">
+        <input type="search" id="types" placeholder="Types, such as catalog.*" aria-label="Event types, comma-separated" autocomplete="off">
+        <input type="search" id="subject" placeholder="Subject" aria-label="Subject" autocomplete="off">
+        <button type="button" class="secondary" id="pause">Pause</button>
+        <button type="button" class="secondary" id="clear">Clear</button>
+      </form>
+      <div class="k-scroll"><table id="tail" class="k-middle">
+        <thead><tr><th>Time</th><th>Type</th><th class="k-clip k-wide-only">Source</th><th class="k-clip">Subject</th><th class="k-clip k-wide-only">Data</th><th class="k-actions"></th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
       <p class="k-muted" id="tail-empty">No events yet.</p>
     </section>
 
@@ -48,21 +46,34 @@
         <button type="button" class="secondary k-small" id="refresh">Refresh</button>
       </div>
       <p class="k-muted k-meta">Open streams. Lag is the number of events published since the watcher's last one. A watcher that stays behind is slow or stuck; one that falls too far behind is disconnected and resumes or reloads.</p>
-      <table id="watchers" class="k-middle">
+      <div class="k-scroll"><table id="watchers" class="k-middle">
         <thead><tr><th>Watcher</th><th>Kind</th><th>Types</th><th>Since</th><th class="k-num">Lag</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
     </section>
 
     <section>
       <h2>Event types</h2>
-      <table id="types-table" class="k-middle">
+      <div class="k-scroll"><table id="types-table" class="k-middle">
         <thead><tr><th>Type</th><th>Publisher</th><th>Visibility</th><th>Subscribers</th><th>Description</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
     </section>
   </div>
+  <dialog id="event" class="k-dialog k-dialog-wide" aria-labelledby="event-title">
+    <header><h2 id="event-title">Event</h2></header>
+    <div class="k-dialog-body" tabindex="-1" autofocus>
+      <dl id="event-fields"></dl>
+      <div class="k-title">
+        <h3>JSON</h3>
+        <div class="k-toolbar"><button type="button" class="secondary" data-k-copy="event-json">Copy</button></div>
+      </div>
+      <pre><code id="event-json"></code></pre>
+    </div>
+    <footer><button type="button" class="secondary" id="event-close">Close</button></footer>
+  </dialog>
   <script type="module">
+    import { highlight } from "/_kigumi/ui/highlight.js";
     import { formatter } from "/_kigumi/ui/time.js";
     const MAX_ROWS = 200;
     await customElements.whenDefined("kigumi-shell");
@@ -81,11 +92,11 @@
     }
 
     const tf = formatter({ timeStyle: "medium" });
-    const dtf = formatter({ dateStyle: "medium", timeStyle: "medium" });
+    const dtf = formatter({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
     function when(iso, full) {
       const d = new Date(iso);
       if (isNaN(d)) return "";
-      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, (full ? dtf : tf).format(d));
+      return el("time", { class: "k-nowrap", datetime: d.toISOString(), title: dtf.format(d) }, (full ? dtf : tf).format(d));
     }
 
     async function get(url) {
@@ -136,15 +147,29 @@
     let src = null;
     const pending = [];
     function row(ev) {
-      const data = ev.data === undefined ? muted("None") : el("code", {}, JSON.stringify(ev.data));
+      // Sources, subjects and data can be any length: cut here, whole in the details.
+      const clip = (text, code, cls = "k-clip") => el("td", { class: cls, title: text || null }, text ? (code ? el("code", {}, text) : text) : muted("None"));
       return el("tr", {},
         el("td", {}, when(ev.time, false)),
-        el("td", {}, el("code", {}, String(ev.type))),
-        el("td", {}, String(ev.source)),
-        el("td", {}, ev.subject ? String(ev.subject) : muted("None")),
-        el("td", {}, data),
-        el("td", {}, el("code", { class: "k-meta" }, String(ev.resourceversion || ""))));
+        el("td", { class: "k-nowrap" }, el("code", {}, String(ev.type))),
+        clip(String(ev.source), false, "k-clip k-wide-only"),
+        clip(ev.subject ? String(ev.subject) : ""),
+        clip(ev.data === undefined ? "" : JSON.stringify(ev.data), true, "k-clip k-wide-only"),
+        el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => details(ev) }, "Details")));
     }
+
+    // One event in full: what it is, then as plugins receive it.
+    const dialog = $("event");
+    function details(ev) {
+      const fields = [["When", when(ev.time, true)], ["Type", el("code", {}, String(ev.type))], ["Source", String(ev.source)],
+        ["Subject", ev.subject ? String(ev.subject) : muted("None")],
+        ["Version", ev.resourceversion ? el("code", {}, String(ev.resourceversion)) : null]];
+      $("event-fields").replaceChildren(...fields.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+      $("event-json").replaceChildren(highlight(JSON.stringify(ev, null, 2), "json"));
+      dialog.showModal();
+    }
+    $("event-close").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
     function show(evs) {
       const body = $("tail").tBodies[0];
       body.prepend(...evs.map(row).reverse());

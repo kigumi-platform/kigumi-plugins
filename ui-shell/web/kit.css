@@ -630,6 +630,11 @@ a.k-card:hover {
   white-space: nowrap;
 }
 
+/* In a heading, a badge is centred on its capitals, not on its baseline. */
+h1 > .k-badge { vertical-align: 0.57em; }
+h2 > .k-badge { vertical-align: 0.33em; }
+h3 > .k-badge { vertical-align: 0.23em; }
+
 .k-muted {
   color: var(--k-muted);
 }
@@ -802,6 +807,19 @@ label.k-beside {
    one line; on a phone the table then scrolls in its .k-scroll box. */
 .k-roomy { min-width: 11rem; }
 .k-nowrap { white-space: nowrap; }
+
+/* A cell of text of any length, such as data: one line, cut with an ellipsis,
+   and never what widens the table. Such cells share what the others leave. */
+.k-clip {
+  width: 50%;
+  min-width: 9rem;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-clip > code { padding: 0; background: none; border: 0; }
 
 /* The icon of what a badge is about. */
 :where(.k-badge) > svg { width: 0.95em; height: 0.95em; margin-right: 0.35em; vertical-align: -0.12em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1462,6 +1480,11 @@ kigumi-picker[multiple] {
   border-radius: var(--k-radius);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 }
+
+/* The page behind a dialog stays where it is. One that had a scrollbar
+   (data-k-scrolls, from shell.js) keeps its room, so nothing moves. */
+:root:has(dialog:modal) { overflow: hidden; }
+:root[data-k-scrolls]:has(dialog:modal) { scrollbar-gutter: stable; }
 
 .k-dialog::backdrop {
   background: rgb(0 0 0 / 0.45);

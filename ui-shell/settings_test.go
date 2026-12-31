@@ -89,6 +89,33 @@ console.log(JSON.stringify(out));`
 	}
 }
 
+// The sidebar marks the item a page is in, and none for a page the user menu
+// links that only shares its path's start with one.
+func TestCurrentNavItem(t *testing.T) {
+	n := node(t)
+	b, err := os.ReadFile("web/shell.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := block(string(b), "function currentItem(items, pathname, me)")
+	if current == "" {
+		t.Fatal("shell.js has no currentItem")
+	}
+	script := `const isPath = (p) => typeof p === "string" && /^\/(?![\/\\\x00-\x20])/.test(p);
+function currentItem(items, pathname, me) {` + current + `}
+const items = ["/home/", "/catalog/", "/api-docs/"].map((path) => ({ path }));
+const me = { menu: [{ href: "/home/events" }, { href: "/home/status" }, { href: "/api-docs/" }, { href: "//evil.example/" }] };
+const at = (p, who) => currentItem(items, p, who)?.path ?? "-";
+console.log([...["/home/", "/home/events", "/home/status/x", "/home/eventsx", "/catalog/a/b", "/api-docs/", "/tokens/"].map((p) => at(p, me)), at("/home/events", null)].join(" "));`
+	out, err := exec.Command(n, "--input-type=module", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if want := "/home/ - - /home/ /catalog/ /api-docs/ - /home/"; strings.TrimSpace(string(out)) != want {
+		t.Errorf("got %s want %s", out, want)
+	}
+}
+
 // The scripts in the shell's own pages parse.
 func TestPageScriptsParse(t *testing.T) {
 	n := node(t)

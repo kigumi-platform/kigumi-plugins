@@ -104,6 +104,7 @@ While you load something again, set `aria-busy="true"` on it. It stays, faded, u
 | `.k-scroll` | A box around a wide table, so that it scrolls and the page doesn't. |
 | `.k-roomy` | On the cell with the most text: it keeps room for it on a phone. |
 | `.k-nowrap` | Text that stays on one line, such as a date. |
+| `.k-clip` | On the `th` and `td` of text that can be any length. It is cut to one line. Put the whole text in `title`, and show it in full somewhere. |
 
 For long lists, use [`pager.js`](plugin-pages.md#pagerjs). It draws `.k-pager` with its parts: `.k-pager-range`, `.k-pager-pages`, `.k-pager-gap` and, for pages that are links, `.k-pager-link`. The current page has `aria-current="page"`. Arrows that lead nowhere are disabled, not hidden.
 
@@ -139,7 +140,7 @@ Use a `<dialog class="k-dialog">`, and open it with `showModal()`. To ask only a
 
 - **A form** holds all parts of the dialog, as above. Don't close such a dialog when people click beside it.
 - **`<label class="k-check">`** inside a dialog asks one option. In a form, several of them in a `<fieldset>` with a `<legend>` ask what applies.
-- **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body">`, where long code scrolls. Do close this one on a click beside it (`e.target === dialog`).
+- **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body" tabindex="-1" autofocus>`, where long code scrolls. It takes the focus, so that no button in it looks chosen. Do close this one on a click beside it (`e.target === dialog`).
 
 ## Code colours
 

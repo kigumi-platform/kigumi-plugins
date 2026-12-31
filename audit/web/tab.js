@@ -46,6 +46,8 @@ class AuditTab extends HTMLElement {
     head.append(el("h2", "Event"));
     const body = details(item, this.kigumi, { get: (path) => this.#get(path), open: this.#open, entity: this.kigumi.entityRef });
     body.classList.add("k-dialog-body");
+    body.tabIndex = -1;
+    body.autofocus = true; // not the first button in it
     const foot = el("footer");
     const close = el("button", "Close", { type: "button", class: "secondary" });
     close.addEventListener("click", () => dialog.close());

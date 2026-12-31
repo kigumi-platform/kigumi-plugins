@@ -356,16 +356,26 @@ function settingsSection(me, pathname) {
 }
 
 // The nav item whose path (trailing "/" trimmed) is the longest prefix of
-// pathname at a segment boundary.
-function currentItem(items, pathname) {
+// pathname at a segment boundary. None when a link of the user menu is closer,
+// as Events, at /home/events, is not part of Home.
+function currentItem(items, pathname, me) {
+  const menu = Array.isArray(me?.menu) ? me.menu.filter((m) => isPath(m?.href)) : [];
   let best = null;
   let bestLen = -1;
-  for (const item of items) {
-    const p = item.path.replace(/\/+$/, "");
+  for (const [path, item] of [...items.map((i) => [i.path, i]), ...menu.map((m) => [m.href, null])]) {
+    const p = path.replace(/\/+$/, "");
     const hit = pathname === p || pathname.startsWith(p + "/");
     if (hit && p.length > bestLen) [best, bestLen] = [item, p.length];
   }
   return best;
+}
+
+// Before a dialog opens, notes whether the page has a scrollbar: kit.css stops
+// the page behind it from scrolling, and keeps the scrollbar's room if so.
+function onBeforeToggle(e) {
+  if (e.newState !== "open" || e.target?.localName !== "dialog" || document.querySelector("dialog:modal")) return;
+  const root = document.documentElement;
+  root.toggleAttribute("data-k-scrolls", root.scrollHeight > root.clientHeight);
 }
 
 const cleanNav = (n) => (Array.isArray(n) ? n.filter((i) => isPath(i?.path)) : []);
@@ -1176,6 +1186,7 @@ class KigumiShell extends HTMLElement {
     document.addEventListener("click", this.#onClick);
     document.addEventListener("change", this.#onChange);
     document.addEventListener("toggle", this.#onToggle, true);
+    document.addEventListener("beforetoggle", onBeforeToggle, true);
     darkQuery?.addEventListener?.("change", this.#onScheme);
     this.#syncTheme(); // the OS setting may have changed while disconnected
     if (this.#started) return; // moved in the DOM: keep the chrome and data
@@ -1225,6 +1236,7 @@ class KigumiShell extends HTMLElement {
     document.removeEventListener("click", this.#onClick);
     document.removeEventListener("change", this.#onChange);
     document.removeEventListener("toggle", this.#onToggle, true);
+    document.removeEventListener("beforetoggle", onBeforeToggle, true);
     darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
@@ -1370,8 +1382,9 @@ class KigumiShell extends HTMLElement {
     const navJSON = JSON.stringify(items);
     if (navJSON !== this.#shown.nav) {
       this.#shown.nav = navJSON;
-      this.#renderNav(items);
+      this.#renderNav(items, me);
     } else if (meJSON !== this.#shown.badgesFor) {
+      this.#markNav(items, me); // another user's menu
       navBadges.show(this.#root.nav, this.#sub); // another user's badges
     }
     this.#shown.badgesFor = meJSON;
@@ -1457,15 +1470,23 @@ class KigumiShell extends HTMLElement {
     document.head.append(script);
   }
 
-  #renderNav(items) {
-    // A Settings section belongs to no sidebar item, even one whose path it
-    // is below, such as the shell's own Home.
-    const current = this.#root.main.classList.contains("settings") ? null : currentItem(items, location.pathname);
+  #renderNav(items, me) {
     this.#root.nav.replaceChildren(...items.map((item) =>
-      h("a", { href: item.path, "aria-current": item === current ? "page" : null, "data-badge": badgeRef(item.badge) },
+      h("a", { href: item.path, "data-badge": badgeRef(item.badge) },
         navIcon(item), h("span", { class: "label" }, String(item.label ?? item.path)))), this.#root.ver);
+    this.#markNav(items, me);
     navBadges.show(this.#root.nav, this.#sub);
     this.#syncRail();
+  }
+
+  // Marks the sidebar item the page belongs to. A Settings section belongs to
+  // none, even one whose path it is below, such as the shell's own Home.
+  #markNav(items, me) {
+    const current = this.#root.main.classList.contains("settings") ? null : currentItem(items, location.pathname, me);
+    this.#root.nav.querySelectorAll("a").forEach((a, i) => {
+      if (current && items[i] === current) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
   }
 
   // Shows core's version at the foot of the sidebar when /_kigumi/me tells
@@ -1520,7 +1541,6 @@ class KigumiShell extends HTMLElement {
     const on = current !== null;
     main.classList.toggle("settings", on);
     snav.hidden = !on;
-    if (on) for (const a of this.#root.nav.querySelectorAll("a[aria-current]")) a.removeAttribute("aria-current");
     snav.replaceChildren(...(on ? [h("p", { class: "stitle" }, "Settings"), ...items.map((i) =>
       h("a", { href: i.href, "aria-current": i.href === current?.href ? "page" : null }, rowIcon(i.icon), h("span", {}, i.label)))] : []));
   }
