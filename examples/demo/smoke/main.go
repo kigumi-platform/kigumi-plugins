@@ -3011,7 +3011,7 @@ func endOfLife(alice *user) {
 		}
 	}
 	// An SBOM someone uploaded while they tried the demo would count.
-	alice.do(http.MethodDelete, "/api/software-source-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
+	alice.do(http.MethodDelete, "/api/scan-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
 	// Others end soon, have years left, or have no software list.
 	for name, level := range map[string]string{"notifications": "c", "invoices": "s", "payments": ""} {
 		p := "/api/_cap/scorecard.v1/entities/component/default/" + name + "/results"
@@ -3074,7 +3074,7 @@ spec:
 // image: with its own short-lived token, and only for what its team owns.
 // Afterwards payments is as before.
 func sentSBOM(alice *user) {
-	const sboms, card = "/api/software-source-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
+	const sboms, card = "/api/scan-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
 	b, err := os.ReadFile("../data/ci-request-token")
 	if err != nil {
 		failed("sent SBOM: no request token: " + err.Error())
@@ -3114,8 +3114,8 @@ func sentSBOM(alice *user) {
 	ci.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
 	until(`"sentBy":"serviceaccount:default/payments-ci"`)
 	// People upload one from the entity's menu, and see there who sent it.
-	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload SBOM</button>") {
-		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload SBOM in the menu")
+	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload scan results</button>") {
+		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload scan results in the menu")
 	}
 	if b := string(alice.get(sboms + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
 		fail(alice, http.MethodGet, sboms, "not who sent it: "+b)
@@ -3128,6 +3128,19 @@ func sentSBOM(alice *user) {
 	ci.get("/api/_cap/catalog.v1/entities", http.StatusForbidden) // the token's scopes are for sending only
 	ci.do(http.MethodDelete, sboms+"?entity=component:default/payments", "", nil, http.StatusNoContent)
 	until(`"reported":[]`)
+
+	// The same job sends what its scanner found.
+	const scans = "/api/scan-upload/scans"
+	scan := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": map[string]any{"tools": []any{map[string]any{"name": "smoke"}}},
+		"vulnerabilities": []any{map[string]any{"id": "CVE-2026-0001", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}}}}
+	if b := string(ci.postJSON(scans+"?entity=component:default/payments&category=smoke", scan, http.StatusCreated)); !strings.Contains(b, `"findings":1`) {
+		fail(ci, http.MethodPost, scans, "not one problem: "+b)
+	}
+	if b := string(alice.get(scans + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
+		fail(alice, http.MethodGet, scans, "not who sent it: "+b)
+	}
+	ci.postJSON(scans+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), scan, http.StatusForbidden)
+	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
 }
 
 // silences makes a silence for bob, extends it, changes what it mutes while

@@ -18,9 +18,9 @@ const (
 	uploadAsset  = "/assets/upload.js"
 )
 
-// uploadKinds are the kinds that run software, whose SBOM people can upload
-// from their page: those end-of-life reads software of.
-var uploadKinds = []string{"component", "instance", "resource"}
+// uploadKinds are the kinds from whose page people can upload a file: those
+// that run software, and Repositories, for scans of their code.
+var uploadKinds = []string{"component", "instance", "resource", "repository"}
 
 //go:embed web/upload.js
 var uploadJS []byte
@@ -49,26 +49,39 @@ func tagged(w http.ResponseWriter, r *http.Request, ctype, etag string, body []b
 // handleExtensions answers the item in the entity's menu.
 func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(map[string]any{"items": []any{
-		map[string]any{"id": uploadID, "title": "Upload SBOM", "placement": "menu", "icon": "upload", "module": uploadAsset, "element": defaultPluginName + "-form",
+		map[string]any{"id": uploadID, "title": "Upload scan results", "placement": "menu", "icon": "upload", "module": uploadAsset, "element": defaultPluginName + "-form",
 			"match": map[string]any{"kinds": uploadKinds}, "presence": true, "dialog": map[string]any{"size": "small", "form": true}},
 	}})
 	tagged(w, r, "application/json", etagOf(body), body)
 }
 
-// handlePresence says whether the person may upload one, so that others
-// don't get the item.
+// handlePresence says whether the person may upload an SBOM or a scan, so
+// that others don't get the item.
 func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
-	_, _, no := s.about(r)
-	if no != nil && no.status != http.StatusForbidden {
+	from, sub, no := s.about(r)
+	present := false
+	if no == nil {
+		perms := []string{s.permScan(), s.permSBOM()}
+		if sub.repo != nil {
+			perms = perms[:1] // code has no list of its own; what is built from it does
+		}
+		for _, perm := range perms {
+			if sub.repo != nil && sub.repo.Type != "git" || present || no != nil {
+				break
+			}
+			present, no = s.may(r.Context(), from, perm, []string{sub.name})
+		}
+	}
+	if no != nil {
 		s.answer(w, no)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{uploadID: map[string]bool{"present": no == nil}}})
+	writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{uploadID: map[string]bool{"present": present}}})
 }
 
-// about answers the entity r asks about, once the sender may send its SBOM.
-// It isn't an upload, so it doesn't count as one.
-func (s *server) about(r *http.Request) (sender, *subject, *refusal) {
+// about answers the entity r asks about, once the sender has perms on it. It
+// isn't an upload, so it doesn't count as one.
+func (s *server) about(r *http.Request, perms ...string) (sender, *subject, *refusal) {
 	from, no := s.sender(r)
 	if no != nil {
 		return from, nil, no
@@ -77,7 +90,7 @@ func (s *server) about(r *http.Request) (sender, *subject, *refusal) {
 	if q.Get("entity") == "" || len(q["entity"]) > 1 || q.Has("image") {
 		return from, nil, refuse(http.StatusBadRequest, "invalid", "bad_entity", "entity is an entity's ref, such as component:default/receipts, given once")
 	}
-	sub, no := s.entity(r.Context(), q.Get("entity"), from)
+	sub, no := s.entity(r.Context(), q.Get("entity"), from, perms)
 	if no != nil && no.status == http.StatusBadRequest {
 		no.code = "bad_entity"
 	}
@@ -86,7 +99,7 @@ func (s *server) about(r *http.Request) (sender, *subject, *refusal) {
 
 // handleSent tells what was sent for an entity, and by whom.
 func (s *server) handleSent(w http.ResponseWriter, r *http.Request) {
-	_, sub, no := s.about(r)
+	_, sub, no := s.about(r, s.permSBOM())
 	if no != nil {
 		s.answer(w, no)
 		return

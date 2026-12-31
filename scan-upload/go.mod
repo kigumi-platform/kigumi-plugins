@@ -1,4 +1,4 @@
-module kigumi.sadman.xyz/kigumi-plugins/software-source-upload
+module kigumi.sadman.xyz/kigumi-plugins/scan-upload
 
 go 1.27
 

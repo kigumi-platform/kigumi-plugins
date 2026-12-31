@@ -1,0 +1,15 @@
+# Scans the image a pipeline built and sends what was found, in GitLab CI. The
+# job signs in with GitLab's own token, so no secret is stored:
+# ../../auth-token/docs/ci-tokens.md tells how to let it.
+scan-image:
+  stage: test
+  rules: [{if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH}]
+  id_tokens:
+    KIGUMI_ID_TOKEN: {aud: https://kigumi.example.com}
+  variables:
+    KIGUMI: https://kigumi.example.com
+  script:   # with Trivy, crane, curl and the kigumi CLI in the job's image
+    - TOKEN=$(kigumi auth exchange --server "$KIGUMI" --token-env KIGUMI_ID_TOKEN --service-account serviceaccount:default/receipts-ci)
+    - IMAGE="$CI_REGISTRY_IMAGE@$(crane digest "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA")"
+    - trivy image --format cyclonedx --scanners vuln --output scan.json "$IMAGE"
+    - 'curl --fail-with-body --retry 5 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @scan.json "$KIGUMI/api/scan-upload/scans?image=$IMAGE&sbom=true"'

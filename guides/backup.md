@@ -42,7 +42,7 @@ Plugins that aren't listed here keep nothing.
 | `scm` | `store.db` | Webhooks taken and not yet made into events, the events of the last day, and how far core has them | Yes, while it runs | Changes taken and not yet published start no runs; `listEvents` starts empty; a webhook sent again may start runs twice |
 | `scorecards` | `store.db` | How each entity does on each scorecard, when that changed, the last facts, and what owners were told | Yes | Results are worked out again, the history is gone; owners may be told of near dates again |
 | `secrets` | `store.db` | What owners were told of their secrets, by name; never a value | No | Owners are told of open problems again |
-| `software-source-upload` | `store.db` | The list of software of each entity and image that was sent an SBOM, and who sent it | Yes | Their software is not known until CI sends the SBOMs again |
+| `scan-upload` | `store.db` | The SBOMs and scan results that were sent, and by whom | Yes | What was sent is not known until CI sends it again |
 | `workflows` | `store.db` | The runs, events and approvals that Workflow triggers follow or wait for, how far each plugin's events were read, and what triggers decided in the last week, with git host logins | Yes | What waited starts no runs; changes, pushes and events heard while it was lost start none either; pull requests from forks have to be updated to ask again; trigger activity starts empty |
 | `workflow-dagu` | `store.db` | Who paused each schedule, why and until when, and the runs already told of | Yes | Paused schedules stay paused in Dagu, without who or why; runs finished while it was lost may be told twice |
 

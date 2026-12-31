@@ -74,7 +74,7 @@ nav:
       - scorecards: scorecards/README.md
       - end-of-life: end-of-life/README.md
       - software-source-prometheus: software-source-prometheus/README.md
-      - software-source-upload: software-source-upload/README.md
+      - scan-upload: scan-upload/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

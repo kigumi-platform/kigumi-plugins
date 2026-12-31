@@ -1,9 +1,9 @@
 .PHONY: build test
 
 build:
-	go build -o bin/software-source-upload .
+	go build -o bin/scan-upload .
 	# The manifest next to the binary, for kigumi validate.
-	bin/software-source-upload --manifest > bin/plugin.yml
+	bin/scan-upload --manifest > bin/plugin.yml
 
 test:
 	go vet ./...

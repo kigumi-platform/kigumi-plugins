@@ -22,15 +22,22 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/imageref"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/sbom"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 )
 
-// An SBOM comes from outside and nothing in it is trusted. Who sends it, for
+// A file comes from outside and nothing in it is trusted. Who sends it, for
 // what, and how often is checked before any of it is read. It is read with
-// limits (sdk/go/sbom), only names, versions and paths of it are kept, and
+// limits (sdk/go/sbom and sdk/go/scanfile), never kept as it came, and
 // nothing in it is fetched, run or written to a file.
+
+// What people send, as permissions, audit events and metrics name it.
+const (
+	typeSBOM = "sbom"
+	typeScan = "scan"
+)
 
 const (
 	bodyFor   = time.Minute      // the longest an upload may take to arrive
@@ -60,7 +67,7 @@ func away(message string) *refusal {
 	return &refusal{http.StatusServiceUnavailable, "unavailable", "unavailable", message, 30}
 }
 
-// subject is what an SBOM is of.
+// subject is what a file is of.
 type subject struct {
 	name string // the entity's ref, or the image with its digest
 	// place is the entity, or the image without its digest.
@@ -69,14 +76,19 @@ type subject struct {
 	// entity is who has a say in it: the entity itself, or the Repository
 	// the image is in, "" for an image in none.
 	entity string
+	// repo is the entity itself, when it is a Repository.
+	repo *repository
 }
+
+// repository is what matters here of one.
+type repository struct{ Type, DefaultBranch string }
 
 // sender is who sends a request.
 type sender struct{ token, sub string }
 
 // handleSend takes the SBOM of an entity or image.
 func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
-	from, sub, no := s.admit(r)
+	from, sub, no := s.admit(r, s.permSBOM())
 	var sent *kept
 	data := map[string]any{}
 	if sub != nil {
@@ -86,13 +98,13 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		sent, no = s.receive(w, r, from, sub, data)
 	}
 	if no != nil {
-		s.m.uploads.WithLabelValues(no.result).Inc()
-		s.report(r, s.typeSend(), sub, no, data)
+		s.m.uploads.WithLabelValues(typeSBOM, no.result).Inc()
+		s.report(r, s.typeSend(typeSBOM), sub, no, data)
 		s.answer(w, no)
 		return
 	}
-	s.m.uploads.WithLabelValues("kept").Inc()
-	s.report(r, s.typeSend(), sub, nil, data)
+	s.m.uploads.WithLabelValues(typeSBOM, "kept").Inc()
+	s.report(r, s.typeSend(typeSBOM), sub, nil, data)
 	s.events.Publish(events.Event{Type: software.Changed, Subject: sub.name})
 	out := map[string]any{"subject": sub.name, "software": len(sent.contents.Software), "observedAt": sent.contents.ObservedAt.UTC(), "truncated": sent.contents.Truncated}
 	if sub.digest == "" {
@@ -103,7 +115,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 
 // handleRemove forgets what was sent for an entity or image.
 func (s *server) handleRemove(w http.ResponseWriter, r *http.Request) {
-	_, sub, no := s.admit(r)
+	_, sub, no := s.admit(r, s.permSBOM())
 	if no == nil {
 		n, err := s.db.Exec(r.Context(), `DELETE FROM sboms WHERE subject = ?`, sub.name)
 		switch {
@@ -118,7 +130,7 @@ func (s *server) handleRemove(w http.ResponseWriter, r *http.Request) {
 	if sub != nil {
 		data = map[string]any{"subject": sub.name}
 	}
-	s.report(r, s.typeRemove(), sub, no, data)
+	s.report(r, s.typeRemove(typeSBOM), sub, no, data)
 	if no != nil {
 		s.answer(w, no)
 		return
@@ -134,8 +146,9 @@ func (s *server) answer(w http.ResponseWriter, no *refusal) {
 	writeError(w, no.status, no.code, no.message)
 }
 
-// admit answers who sends r and what it is about, once they may.
-func (s *server) admit(r *http.Request) (sender, *subject, *refusal) {
+// admit answers who sends r and what it is about, once they have perms for
+// it.
+func (s *server) admit(r *http.Request, perms ...string) (sender, *subject, *refusal) {
 	from, no := s.sender(r)
 	if no != nil {
 		return from, nil, no
@@ -146,51 +159,74 @@ func (s *server) admit(r *http.Request) (sender, *subject, *refusal) {
 		no.retry = int(wait.Seconds()) + 1
 		return from, nil, no
 	}
-	sub, no := s.subject(r.Context(), r.URL.Query(), from)
+	sub, no := s.subject(r.Context(), r.URL.Query(), from, perms)
 	return from, sub, no
 }
 
-// subject reads what a request is about and checks that from may send its
-// SBOM. The subject is answered with a refusal too, once it is known.
-func (s *server) subject(ctx context.Context, q url.Values, from sender) (*subject, *refusal) {
+// subject reads what a request is about and checks that from has perms for
+// it. The subject is answered with a refusal too, once it is known.
+func (s *server) subject(ctx context.Context, q url.Values, from sender, perms []string) (*subject, *refusal) {
 	entity, image := q.Get("entity"), q.Get("image")
 	if (entity == "") == (image == "") || len(q["entity"]) > 1 || len(q["image"]) > 1 {
-		return nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "say what the SBOM is of: either entity or image, once")
+		return nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "say what it is of: either entity or image, once")
 	}
 	if entity != "" {
-		return s.entity(ctx, entity, from)
+		return s.entity(ctx, entity, from, perms)
 	}
 	ref, err := imageref.Parse(image)
 	if err != nil || ref.Digest == "" || len(ref.Pinned()) > 600 {
 		return nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "image is an image with its digest, such as ghcr.io/acme/receipts@sha256:...; a tag can move to another image")
 	}
-	return s.image(ctx, ref, from)
+	return s.image(ctx, ref, from, perms)
 }
 
-func (s *server) entity(ctx context.Context, ref string, from sender) (*subject, *refusal) {
+func (s *server) entity(ctx context.Context, ref string, from sender, perms []string) (*subject, *refusal) {
+	sub, no := s.find(ctx, ref, from)
+	if no != nil {
+		return sub, no
+	}
+	for _, perm := range perms {
+		ok, no := s.may(ctx, from, perm, []string{sub.name})
+		if no == nil && !ok {
+			no = refuse(http.StatusForbidden, "forbidden", "forbidden", from.sub+" needs "+perm+" on "+sub.name)
+		}
+		if no != nil {
+			return sub, no
+		}
+	}
+	return sub, nil
+}
+
+// find reads the entity as from.
+func (s *server) find(ctx context.Context, ref string, from sender) (*subject, *refusal) {
 	full, err := speccatalog.ParseRef(ref, "component")
 	if err != nil || len(full) > 512 {
 		return nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "entity is an entity's ref, such as component:default/receipts")
 	}
 	sub := &subject{name: full, place: full, entity: full}
-	switch _, err := s.catalog.ReadAs(ctx, full, from.token); {
+	raw, err := s.catalog.ReadAs(ctx, full, from.token)
+	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		return sub, refuse(http.StatusNotFound, "not_found", "not_found", full+" isn't in the catalog, or "+from.sub+" can't read it")
 	case err != nil:
-		slog.WarnContext(ctx, "can't read the entity of an SBOM", "entity", full, "err", err)
+		slog.WarnContext(ctx, "can't read the entity a file is of", "entity", full, "err", err)
 		return sub, away("the catalog can't be read right now; try again")
 	}
-	ok, no := s.may(ctx, from, []string{full})
-	if no == nil && !ok {
-		no = refuse(http.StatusForbidden, "forbidden", "forbidden", from.sub+" needs "+s.permSBOM()+" on "+full)
+	if strings.HasPrefix(full, "repository:") {
+		var e struct{ Spec repository }
+		if err := json.Unmarshal(raw, &e); err != nil {
+			slog.WarnContext(ctx, "can't read a Repository", "entity", full, "err", err)
+			return sub, away("the catalog can't be read right now; try again")
+		}
+		sub.repo = &e.Spec
 	}
-	return sub, no
+	return sub, nil
 }
 
 // image checks the Repositories that have the image. The plugin looks them
 // up itself, so that one the sender can't read still counts: a team that
 // lists another's image as its own gets no say in it.
-func (s *server) image(ctx context.Context, ref imageref.Ref, from sender) (*subject, *refusal) {
+func (s *server) image(ctx context.Context, ref imageref.Ref, from sender, perms []string) (*subject, *refusal) {
 	sub := &subject{name: ref.Pinned(), place: ref.Name(), digest: ref.Digest}
 	every, err := s.authz.Allowed(ctx, from.token, authz.Check{Permission: s.permImage()})
 	if err != nil {
@@ -223,27 +259,29 @@ func (s *server) image(ctx context.Context, ref imageref.Ref, from sender) (*sub
 		}
 	}
 	slices.Sort(repos)
-	ok, no := false, (*refusal)(nil)
-	if len(repos) > 0 {
-		ok, no = s.may(ctx, from, repos)
-	}
-	switch {
-	case no != nil:
-		return sub, no
-	case !ok:
-		// The same whether there is a Repository: which there are is not for
-		// everyone to know.
-		return sub, refuse(http.StatusForbidden, "forbidden", "forbidden", from.sub+" needs "+s.permSBOM()+" on every Repository in the catalog that has "+sub.place+", or "+s.permImage())
+	for _, perm := range perms {
+		ok, no := false, (*refusal)(nil)
+		if len(repos) > 0 {
+			ok, no = s.may(ctx, from, perm, repos)
+		}
+		switch {
+		case no != nil:
+			return sub, no
+		case !ok:
+			// The same whether there is a Repository: which there are is not
+			// for everyone to know.
+			return sub, refuse(http.StatusForbidden, "forbidden", "forbidden", from.sub+" needs "+perm+" on every Repository in the catalog that has "+sub.place+", or "+s.permImage())
+		}
 	}
 	sub.entity = repos[0]
 	return sub, nil
 }
 
-// may says whether from may send SBOMs about all of refs.
-func (s *server) may(ctx context.Context, from sender, refs []string) (bool, *refusal) {
+// may says whether from has perm on all of refs.
+func (s *server) may(ctx context.Context, from sender, perm string, refs []string) (bool, *refusal) {
 	var checks []authz.Check
 	for _, ref := range refs {
-		checks = append(checks, authz.Check{Permission: s.permSBOM(), Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
+		checks = append(checks, authz.Check{Permission: perm, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
 	}
 	allowed, err := s.authz.AllowedBatch(ctx, from.token, checks)
 	if err != nil {
@@ -255,15 +293,29 @@ func (s *server) may(ctx context.Context, from sender, refs []string) (bool, *re
 
 // receive reads the SBOM in r's body and keeps what it has.
 func (s *server) receive(w http.ResponseWriter, r *http.Request, from sender, sub *subject, data map[string]any) (*kept, *refusal) {
-	tooLarge := refuse(http.StatusRequestEntityTooLarge, "too_large", "too_large", "the SBOM is over "+strconv.Itoa(sbom.MaxBytes>>20)+" MiB")
-	if r.ContentLength > sbom.MaxBytes {
-		return nil, tooLarge
-	}
-	release, no := s.slots.take(r.Context(), from.sub)
+	body, release, no := s.body(w, r, from, data)
 	if no != nil {
 		return nil, no
 	}
 	defer release()
+	k, no := s.readSBOM(body, from, sub)
+	if no != nil {
+		return nil, no
+	}
+	data["parts"] = len(k.contents.Software)
+	_, no = s.store(r.Context(), sub, k, nil)
+	return k, no
+}
+
+// body reads r's body when it is from's turn. The turn ends with release.
+func (s *server) body(w http.ResponseWriter, r *http.Request, from sender, data map[string]any) (body []byte, release func(), no *refusal) {
+	if r.ContentLength > sbom.MaxBytes {
+		return nil, nil, tooLarge()
+	}
+	release, no = s.slots.take(r.Context(), from.sub)
+	if no != nil {
+		return nil, nil, no
+	}
 	// A sender that stalls gives its place to the next.
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyFor)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		slog.WarnContext(r.Context(), "can't limit how long an upload takes", "err", err)
@@ -272,22 +324,38 @@ func (s *server) receive(w http.ResponseWriter, r *http.Request, from sender, su
 	var over *http.MaxBytesError
 	switch {
 	case errors.As(err, &over):
-		return nil, tooLarge
+		release()
+		return nil, nil, tooLarge()
 	case err != nil:
-		return nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "the SBOM didn't arrive whole within "+bodyFor.String())
+		release()
+		return nil, nil, refuse(http.StatusBadRequest, "invalid", "bad_request", "the file didn't arrive whole within "+bodyFor.String())
 	}
 	sum := sha256.Sum256(body)
 	data["sha256"], data["bytes"] = hex.EncodeToString(sum[:]), len(body)
+	return body, release, nil
+}
+
+func tooLarge() *refusal {
+	return refuse(http.StatusRequestEntityTooLarge, "too_large", "too_large", "the file is over "+strconv.Itoa(sbom.MaxBytes>>20)+" MiB, unpacked")
+}
+
+// wrongImage is the refusal of a file about the image with the digest of.
+func wrongImage(of string) *refusal {
+	return refuse(http.StatusUnprocessableEntity, "wrong_image", "wrong_image", "the file is about another image, "+of)
+}
+
+// readSBOM reads the list of software in body.
+func (s *server) readSBOM(body []byte, from sender, sub *subject) (*kept, *refusal) {
 	doc, err := sbom.Read(body)
 	switch {
 	case errors.Is(err, sbom.ErrTooLarge):
-		return nil, tooLarge
+		return nil, tooLarge()
 	case err != nil:
 		return nil, refuse(http.StatusUnprocessableEntity, "invalid", "unreadable", "the body is "+sbom.ErrFormat.Error())
 	case doc.OS == nil && len(doc.Software) == 0:
 		return nil, refuse(http.StatusUnprocessableEntity, "invalid", "empty", "the SBOM has no software in it")
 	case sub.digest != "" && len(doc.Subjects) > 0 && !slices.Contains(doc.Subjects, sub.digest):
-		return nil, refuse(http.StatusUnprocessableEntity, "wrong_image", "wrong_image", "the attestation is about another image")
+		return nil, wrongImage(doc.Subjects[0])
 	}
 	now := s.now()
 	c := &software.Contents{OS: doc.OS, Software: doc.Software, Method: software.SBOM, Tool: doc.Tool, ObservedAt: doc.Created, SentBy: from.sub}
@@ -295,25 +363,32 @@ func (s *server) receive(w http.ResponseWriter, r *http.Request, from sender, su
 		c.ObservedAt = now
 	}
 	c.Tidy()
-	data["parts"] = len(c.Software)
-	k := &kept{contents: c, by: from.sub, at: now}
-	switch err := s.keep(r.Context(), sub, k); {
+	return &kept{contents: c, by: from.sub, at: now}, nil
+}
+
+// store keeps the software list and scans of sub, either of which can be
+// nil, and answers what the scans took the place of.
+func (s *server) store(ctx context.Context, sub *subject, k *kept, scans []*keptScan) ([]replaced, *refusal) {
+	before, err := s.keep(ctx, sub, k, scans)
+	switch {
+	case err == nil:
+		return before, nil
 	case errors.Is(err, errListTooLarge):
-		return nil, refuse(http.StatusRequestEntityTooLarge, "too_large", "too_large", "the list of its software is over "+strconv.Itoa(maxList>>20)+" MiB, compressed")
+		return nil, refuse(http.StatusRequestEntityTooLarge, "too_large", "too_large", "what is in the file is over "+strconv.Itoa(maxList>>20)+" MiB, compressed")
+	case errors.Is(err, errManyScans):
+		return nil, refuse(http.StatusUnprocessableEntity, "invalid", "too_many_scans", sub.name+" has "+strconv.Itoa(findings.MaxScans)+" scans, the most it may; remove some, or send again without category or path")
 	case errors.Is(err, errPlaceFull):
-		no := refuse(http.StatusTooManyRequests, "full", "full", "the SBOMs of "+sub.place+" take all the room they may; remove some, or ask an administrator for more")
+		no := refuse(http.StatusTooManyRequests, "full", "full", "the files of "+sub.place+" take all the room they may; remove some, or ask an administrator for more")
 		no.retry = fullRetry
 		return nil, no
 	case errors.Is(err, errFull):
-		slog.ErrorContext(r.Context(), "the software lists take all of maxKeptBytes; refusing more")
-		no := away("there is no room for more SBOMs; ask an administrator for more")
+		slog.ErrorContext(ctx, "what was sent takes all of maxKeptBytes; refusing more")
+		no := away("there is no room for more files; ask an administrator for more")
 		no.result, no.code, no.retry = "full", "full", fullRetry
 		return nil, no
-	case err != nil:
-		slog.ErrorContext(r.Context(), "can't keep an SBOM", "err", err)
-		return nil, away("the SBOM can't be kept right now; try again")
 	}
-	return k, nil
+	slog.ErrorContext(ctx, "can't keep a file", "err", err)
+	return nil, away("the file can't be kept right now; try again")
 }
 
 // report puts r in the audit trail.
@@ -343,12 +418,12 @@ type slots struct {
 
 // take waits for a slot and answers how to give it back.
 func (l *slots) take(ctx context.Context, sub string) (release func(), no *refusal) {
-	busy := away("many SBOMs are being read; try again")
+	busy := away("many files are being read; try again")
 	busy.retry = 5
 	l.mu.Lock()
 	if l.of[sub] >= uploadsPerSender {
 		l.mu.Unlock()
-		no := refuse(http.StatusTooManyRequests, "rate_limited", "rate_limited", "send at most "+strconv.Itoa(uploadsPerSender)+" SBOMs at once")
+		no := refuse(http.StatusTooManyRequests, "rate_limited", "rate_limited", "send at most "+strconv.Itoa(uploadsPerSender)+" files at once")
 		no.retry = 5
 		return nil, no
 	}

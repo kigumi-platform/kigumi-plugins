@@ -133,7 +133,7 @@ Use a `<dialog class="k-dialog">`, and open it with `showModal()`. To ask only a
 ```
 
 - **A form** holds all parts of the dialog, as above. Don't close such a dialog when people click beside it.
-- **`<label class="k-check">`** inside a dialog asks one option.
+- **`<label class="k-check">`** inside a dialog asks one option. In a form, several of them in a `<fieldset>` with a `<legend>` ask what applies.
 - **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body">`, where long code scrolls. Do close this one on a click beside it (`e.target === dialog`).
 
 ## Code colours

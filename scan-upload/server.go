@@ -24,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -39,8 +40,8 @@ import (
 // defaultPluginName is the plugin's name unless core configures another
 // (KIGUMI_PLUGIN_NAME).
 const (
-	defaultPluginName = "software-source-upload"
-	defaultPrefix     = "/software-source-upload"
+	defaultPluginName = "scan-upload"
+	defaultPrefix     = "/scan-upload"
 )
 
 const (
@@ -50,6 +51,7 @@ const (
 	leastKeptBytes   = 16 << 20
 	mostKeptBytes    = 16 << 30
 	defRenewDays     = 90
+	defScanDays      = 30
 	maxRenewDays     = 730
 	maxSenders       = 10000 // with a rate limit kept at once
 	forgetEvery      = time.Hour
@@ -70,10 +72,11 @@ type config struct {
 	UploadsPerMinute int   `json:"uploadsPerMinute"`
 	MaxKeptBytes     int64 `json:"maxKeptBytes"`
 	RenewDays        int   `json:"renewDays"`
+	ScanDays         int   `json:"scanDays"`
 }
 
 func parseConfig(raw []byte) (*config, error) {
-	c := &config{UploadsPerMinute: defPerMinute, MaxKeptBytes: defMaxKeptBytes, RenewDays: defRenewDays}
+	c := &config{UploadsPerMinute: defPerMinute, MaxKeptBytes: defMaxKeptBytes, RenewDays: defRenewDays, ScanDays: defScanDays}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(c); err != nil {
@@ -86,6 +89,8 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid config: maxKeptBytes is %d to %d", leastKeptBytes, int64(mostKeptBytes))
 	case c.RenewDays < 1 || c.RenewDays > maxRenewDays:
 		return nil, fmt.Errorf("invalid config: renewDays is 1 to %d", maxRenewDays)
+	case c.ScanDays < 1 || c.ScanDays > maxRenewDays:
+		return nil, fmt.Errorf("invalid config: scanDays is 1 to %d", maxRenewDays)
 	}
 	return c, nil
 }
@@ -122,8 +127,8 @@ func newServer(name, token, core string, db *store.DB) *server {
 	}
 	hc := &http.Client{Timeout: catalogTimeout, Transport: logs.Transport(nil)}
 	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
-	// Without a permission plugin nobody may send: a wrong SBOM hides what is
-	// out of support.
+	// Without a permission plugin nobody may send: a wrong file hides what is
+	// out of support or unsafe.
 	s.authz = &authz.Client{Core: core, Token: token, Required: true}
 	s.events = events.NewPublisher(core, token)
 	s.audit = audit.New(core, token)
@@ -133,12 +138,13 @@ func newServer(name, token, core string, db *store.DB) *server {
 	s.health.ReadyWhen(health.Configured)
 
 	r := metrics.New(defaultPluginName)
-	s.m.uploads = r.Counter("uploads_total", "SBOMs sent, by result: kept, forbidden, not_found, invalid, too_large, wrong_image, rate_limited, full or unavailable.", "result")
+	s.m.uploads = r.Counter("uploads_total", "Files sent, by type (sbom or scan) and result: kept, forbidden, not_found, invalid, too_large, wrong_image, rate_limited, full or unavailable.", "type", "result")
 	for _, x := range results {
-		s.m.uploads.WithLabelValues(x)
+		s.m.uploads.WithLabelValues(typeSBOM, x)
+		s.m.uploads.WithLabelValues(typeScan, x)
 	}
-	s.m.kept = r.Gauge("kept", "Software lists kept, by what they are of: image or entity.", "of")
-	s.m.bytes = r.Gauge("kept_bytes", "How many bytes the software lists take, of maxKeptBytes.").WithLabelValues()
+	s.m.kept = r.Gauge("kept", "Software lists and scans kept, by type (sbom or scan) and what they are of: image or entity.", "type", "of")
+	s.m.bytes = r.Gauge("kept_bytes", "How many bytes the software lists and scans take, of maxKeptBytes.").WithLabelValues()
 
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
@@ -146,6 +152,7 @@ func newServer(name, token, core string, db *store.DB) *server {
 	s.mux.Handle("GET /_kigumi/metrics", r.Handler())
 	s.mux.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
 	(&software.Source{Authz: &authz.Client{Core: core, Token: token}, Catalog: s.catalog, Images: s.images, Entities: s.entities}).Routes(s.mux)
+	(&findings.Source{Authz: &authz.Client{Core: core, Token: token}, Catalog: s.catalog, Images: s.scansOfImages, Entities: s.scansOfEntities}).Routes(s.mux)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("/", s.serveAPI)
@@ -205,7 +212,13 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleSend(w, r)
 	case path == "/sboms" && r.Method == http.MethodDelete:
 		s.handleRemove(w, r)
-	case path == "/sboms":
+	case path == "/scans" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		s.handleScans(w, r)
+	case path == "/scans" && r.Method == http.MethodPost:
+		s.handleSendScan(w, r)
+	case path == "/scans" && r.Method == http.MethodDelete:
+		s.handleRemoveScan(w, r)
+	case path == "/sboms", path == "/scans":
 		w.Header().Set("Allow", "GET, HEAD, POST, DELETE")
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET, POST or DELETE")
 	default:
@@ -257,60 +270,76 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 }
 
 func (s *server) permSBOM() string  { return s.name + ".sbom.create" }
+func (s *server) permScan() string  { return s.name + ".scan.create" }
 func (s *server) permImage() string { return s.name + ".image.create" }
-func (s *server) typeSend() string  { return s.name + ".sbom.create" }
-func (s *server) typeRemove() string {
-	return s.name + ".sbom.delete"
-}
+
+// typeSend and typeRemove are the audit events for what is sent, an SBOM or
+// a scan.
+func (s *server) typeSend(what string) string   { return s.name + "." + what + ".create" }
+func (s *server) typeRemove(what string) string { return s.name + "." + what + ".delete" }
 
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	text := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	number := func(d string) map[string]any { return map[string]any{"type": "integer", "description": d} }
+	subject := text("The entity's ref, or the image with its digest.")
 	about := map[string]any{
-		"subject": text("The entity's ref, or the image with its digest."),
+		"subject": subject,
 		"sha256":  text("The digest of the file as it was sent."),
 		"bytes":   number("The file's size."),
 		"parts":   number("How many pieces of software it has."),
+	}
+	aboutScan := map[string]any{
+		"subject":  subject,
+		"sha256":   about["sha256"],
+		"bytes":    about["bytes"],
+		"tools":    text("The tools that made it."),
+		"findings": number("How many problems it has."),
+		"before":   number("How many the scans it took the place of had. Left out when there were none."),
+	}
+	event := func(typ, activity, severity string, data map[string]any, description string) map[string]any {
+		return map[string]any{"type": typ, "class": "api_activity", "severity": severity, "activity": activity, "resource": "catalog-entity",
+			"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": data}, "description": description}
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     buildinfo.Version(),
-		"title":       "Sent SBOMs",
-		"description": "Takes SBOMs from CI and people for software that has none in a registry, and tells other plugins what is in them",
+		"title":       "Sent SBOMs and scans",
+		"description": "Takes SBOMs and the results of security scanners from CI and people, and tells other plugins what is in them",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"database":    true,
-		"provides":    []string{software.Capability, uiCapability},
+		"provides":    []string{software.Capability, findings.Capability, uiCapability},
 		"public":      []string{"/assets/"}, // the dialog's module, which the catalog loads without a session
 		"requires":    []string{"catalog.v1", "permission.v1"},
 		"whenDown":    map[string]string{"catalog.v1": "refuse", "permission.v1": "refuse"},
-		"mount":       defaultPrefix,
+		"mount":       "/" + s.name,
 		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"permissions": []map[string]any{
 			{"name": s.permSBOM(), "resource": "catalog-entity", "description": "Send SBOMs of an entity, or of the images in a Repository, and remove them"},
-			{"name": s.permImage(), "description": "Send SBOMs of any image, also one that no Repository has: for one job that scans every image, never for a team"},
+			{"name": s.permScan(), "resource": "catalog-entity", "description": "Send scan results of an entity, or of the images in a Repository, and remove them"},
+			{"name": s.permImage(), "description": "Send SBOMs and scan results of any image, also one that no Repository has: for one job that scans every image, never for a team"},
 		},
 		"audit": map[string]any{"types": []map[string]any{
-			{"type": s.typeSend(), "class": "api_activity", "severity": "low", "activity": "create", "resource": "catalog-entity",
-				"schema":      map[string]any{"type": "object", "additionalProperties": false, "properties": about},
-				"description": "Someone sent the SBOM of an entity or image, or was refused."},
-			{"type": s.typeRemove(), "class": "api_activity", "severity": "low", "activity": "delete", "resource": "catalog-entity",
-				"schema":      map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"subject": about["subject"]}},
-				"description": "Someone removed an SBOM that was sent, or was refused."},
+			event(s.typeSend(typeSBOM), "create", "low", about, "Someone sent the SBOM of an entity or image, or was refused."),
+			event(s.typeRemove(typeSBOM), "delete", "low", map[string]any{"subject": subject}, "Someone removed an SBOM that was sent, or was refused."),
+			event(s.typeSend(typeScan), "create", "low", aboutScan, "Someone sent scan results of an entity or image, or was refused."),
+			event(s.typeRemove(typeScan), "delete", "medium", map[string]any{"subject": subject, "tools": text("The tool whose results were removed. Left out for all.")}, "Someone removed scan results that were sent, or was refused."),
 		}},
-		"events": map[string]any{"provides": []string{software.Changed}}, // software-source.v1's own
+		"events": map[string]any{"provides": []string{software.Changed, findings.Changed}}, // the contracts' own
 		// What it may make the catalog do for whoever sends or asks.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"configSchema": map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
 				"uploadsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000, "default": defPerMinute,
-					"description": "SBOMs a minute from each sender; past it, 429 with Retry-After"},
+					"description": "Files a minute from each sender; past it, 429 with Retry-After"},
 				"maxKeptBytes": map[string]any{"type": "integer", "minimum": leastKeptBytes, "maximum": int64(mostKeptBytes), "default": defMaxKeptBytes,
-					"description": "How many bytes the software lists may take in the database, compressed. One entity, or the images of one name, may take a quarter. Past it, new ones are refused"},
+					"description": "How many bytes the software lists and scans may take in the database, compressed. One entity, or the images of one name, may take a quarter. Past it, new ones are refused"},
 				"renewDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxRenewDays, "default": defRenewDays,
 					"description": "For how many days an entity's SBOM counts. Send it again with each release or on a schedule. An image's counts for as long as something asks about the image"},
+				"scanDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxRenewDays, "default": defScanDays,
+					"description": "For how many days a scan counts, of images too: new problems are found in software that didn't change. After that, what it was of counts as not scanned"},
 			},
 		},
 	}

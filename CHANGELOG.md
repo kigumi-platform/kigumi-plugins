@@ -17,7 +17,7 @@ What changed in each version of the plugins, the Go SDK and the examples. kigumi
 - **Guides:** [End of life](guides/end-of-life.md) and [Turn on SBOMs](guides/sboms.md).
 - **registry:** tells other plugins what software an image contains, from the SBOM its registry keeps. It also finds the digest of a tag. See [Software in images](registry/docs/software.md).
 - **software-source-prometheus:** a new plugin that finds out which versions of databases, caches and clusters run, from the metrics you already have in Prometheus. The end-of-life plugin then tells for how long they are supported. PostgreSQL, MySQL, MariaDB, Redis, Valkey and Kubernetes are ready-made, and your own queries add others. See [its README](software-source-prometheus/README.md).
-- **software-source-upload:** a new plugin that takes SBOMs from CI, or uploaded from an entity's page, for services without an image and images without an SBOM in their registry. See [its README](software-source-upload/README.md).
+- **software-source-upload:** a new plugin that takes SBOMs from CI, or uploaded from an entity's page, for services without an image and images without an SBOM in their registry. See [its README](https://github.com/kigumi-platform/kigumi-plugins/blob/v0.1.0-alpha.7/software-source-upload/README.md).
 - **ui-shell:** two parts for plugin pages. `bar.js` draws a bar of what makes up a whole, with parts people can click, and `chart.js` draws numbers that change from day to day. See [Plugin pages](ui-shell/docs/plugin-pages.md).
 
 ### Changed

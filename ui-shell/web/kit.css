@@ -1437,17 +1437,34 @@ kigumi-picker[multiple] {
 }
 
 /* One option asked with the question: <label class="k-check"><input
-   type="checkbox"> Label</label>, between the text and the buttons. */
-.k-dialog > .k-check {
+   type="checkbox"> Label</label>, between the text and the buttons. In a
+   form, several of them in a <fieldset> ask what applies. */
+.k-dialog > .k-check,
+.k-form .k-check {
   display: flex;
   gap: 0.5rem;
   align-items: center;
   margin: 0;
-  padding: 0 1rem 1rem;
   font-weight: normal;
 }
 
-.k-dialog > .k-check > input {
+.k-dialog > .k-check { padding: 0 1rem 1rem; }
+
+.k-form fieldset:has(> .k-check) {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.k-form fieldset:has(> .k-check)[hidden] { display: none; }
+
+.k-form fieldset:has(> .k-check) > p { margin: 0; }
+.k-form fieldset:has(> .k-check) > legend { margin-bottom: 0.25rem; padding: 0; font-weight: 500; }
+
+.k-dialog > .k-check > input,
+.k-form .k-check > input {
   flex: none;
   width: 1rem;
   height: 1rem;

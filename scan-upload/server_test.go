@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/coretest"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
@@ -86,11 +87,13 @@ type rig struct {
 func (g *rig) allow(who, perm, ref string) bool {
 	switch who {
 	case "ci":
-		return perm == "software-source-upload.sbom.create" && (ref == receipts || ref == "repository:default/receipts")
+		return (perm == "scan-upload.sbom.create" || perm == "scan-upload.scan.create") && (ref == receipts || strings.HasPrefix(ref, "repository:default/receipts"))
 	case "scanner":
-		return perm == "software-source-upload.image.create"
+		return perm == "scan-upload.image.create"
 	case "eol":
-		return strings.HasPrefix(perm, "software-source.")
+		return strings.HasPrefix(perm, "software-source.") || strings.HasPrefix(perm, "security-source.")
+	case "lister":
+		return perm == "scan-upload.sbom.create"
 	}
 	return false
 }
@@ -172,6 +175,12 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 	case path == "cap/catalog.v1/entities/component/default/receipts", path == "cap/catalog.v1/entities/component/default/billing":
 		writeJSON(w, 200, map[string]any{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": map[string]any{"name": path[strings.LastIndex(path, "/")+1:], "namespace": "default"},
 			"spec": map[string]any{"type": "service", "owner": "group:default/dev"}})
+	case strings.HasPrefix(path, "cap/catalog.v1/entities/repository/default/receipts"):
+		spec := map[string]any{"type": "git", "url": "https://github.com/acme/receipts", "owner": "group:default/dev", "defaultBranch": "main"}
+		if strings.HasSuffix(path, "-image") {
+			spec = map[string]any{"type": "oci", "url": "oci://" + name, "owner": "group:default/dev"}
+		}
+		writeJSON(w, 200, map[string]any{"apiVersion": "kigumi/v1", "kind": "Repository", "metadata": map[string]any{"name": path[strings.LastIndex(path, "/")+1:], "namespace": "default"}, "spec": spec})
 	case path == "events":
 		var in struct{ Events []struct{ Subject string } }
 		json.NewDecoder(r.Body).Decode(&in)
@@ -199,7 +208,7 @@ func (g *rig) do(method, path, who, body string) *httptest.ResponseRecorder {
 }
 
 func about(k, v string) string {
-	return "/api/software-source-upload/sboms?" + url.Values{k: {v}}.Encode()
+	return "/api/scan-upload/sboms?" + url.Values{k: {v}}.Encode()
 }
 
 func (g *rig) send(who, k, v, body string, code int, says string) {
@@ -293,7 +302,7 @@ func TestWhoMaySend(t *testing.T) {
 	g.send("", "entity", receipts, doc, 401, "sign in")
 	g.send("bad", "entity", receipts, doc, 401, "not valid")
 	g.send("unsure", "entity", receipts, doc, 503, "try again")
-	g.send("ci", "entity", billing, doc, 403, "needs software-source-upload.sbom.create on "+billing)
+	g.send("ci", "entity", billing, doc, 403, "needs scan-upload.sbom.create on "+billing)
 	g.send("scanner", "entity", receipts, doc, 403, "")
 	g.send("ci", "entity", "component:default/gone", doc, 404, "isn't in the catalog")
 	g.send("ci", "image", image, doc, 201, "")
@@ -317,7 +326,7 @@ func TestWhoMaySend(t *testing.T) {
 		got[fmt.Sprint(e.Type, " ", e.Outcome, " ", e.Reason, " ", e.Data["subject"])] = true
 	}
 	for _, want := range []string{"success  " + image, "denied forbidden " + image, "denied forbidden " + billing, "denied unauthenticated <nil>", "failure not_found component:default/gone"} {
-		if !got["software-source-upload.sbom.create "+want] {
+		if !got["scan-upload.sbom.create "+want] {
 			t.Errorf("not audited: %s in %v", want, slices.Collect(maps.Keys(got)))
 		}
 	}
@@ -327,7 +336,7 @@ func TestRefused(t *testing.T) {
 	g := newRig(t, nil)
 	image := name + "@" + digest("a")
 	for _, q := range []string{"", "?entity=receipts&image=" + url.QueryEscape(image), "?image=" + name + ":1.0", "?entity=a&entity=b", "?entity=no%20such", "?image=" + strings.Repeat("a", 700)} {
-		if rec := g.do("POST", "/api/software-source-upload/sboms"+q, "ci", spdx("a 1")); rec.Code != 400 {
+		if rec := g.do("POST", "/api/scan-upload/sboms"+q, "ci", spdx("a 1")); rec.Code != 400 {
 			t.Errorf("%.80q: %d %s", q, rec.Code, rec.Body)
 		}
 	}
@@ -432,13 +441,13 @@ func TestNothingIsTrusted(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	for _, bad := range []string{`{"uploadsPerMinute": 0}`, `{"uploadsPerMinute": 10001}`, `{"maxKeptBytes": 1}`, `{"renewDays": 0}`, `{"renewDays": 731}`, `{"other": 1}`, `[]`} {
+	for _, bad := range []string{`{"uploadsPerMinute": 0}`, `{"uploadsPerMinute": 10001}`, `{"maxKeptBytes": 1}`, `{"renewDays": 0}`, `{"renewDays": 731}`, `{"scanDays": 0}`, `{"scanDays": 731}`, `{"other": 1}`, `[]`} {
 		if _, err := parseConfig([]byte(bad)); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
 	}
 	g := newRig(t, nil)
-	for path, code := range map[string]int{"/_kigumi/health": 200, "/_kigumi/metrics": 200, "/_kigumi/manifest": 200, "/api/software-source-upload/openapi.yml": 200, "/api/software-source-upload/other": 404, "/api/software-source-upload/sboms": 401} {
+	for path, code := range map[string]int{"/_kigumi/health": 200, "/_kigumi/metrics": 200, "/_kigumi/manifest": 200, "/api/scan-upload/openapi.yml": 200, "/api/scan-upload/other": 404, "/api/scan-upload/sboms": 401, "/api/scan-upload/scans": 401} {
 		if rec := g.do("GET", path, "", ""); rec.Code != code {
 			t.Errorf("%s: %d", path, rec.Code)
 		}
@@ -468,7 +477,8 @@ func TestOutages(t *testing.T) {
 }
 
 func FuzzSend(f *testing.F) {
-	for _, s := range []string{spdx("a 1"), zipped(spdx("a 1")), attested(digest("a"), spdx("a 1")), `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","components":[{"name":"b"}]}]}`} {
+	for _, s := range []string{spdx("a 1"), zipped(spdx("a 1")), attested(digest("a"), spdx("a 1")), `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","components":[{"name":"b"}]}]}`,
+		cdx("trivy", today, "CVE-2026-0001"), sarif("gosec", "G101")} {
 		f.Add([]byte(s))
 	}
 	db, err := store.Open(context.Background(), store.Options{DataDir: f.TempDir(), Migrations: migrations})
@@ -486,6 +496,12 @@ func FuzzSend(f *testing.F) {
 		}
 		if no != nil && no.status >= 500 {
 			t.Fatalf("%v", no)
+		}
+		// The same file as a scan, with its list of software.
+		r = httptest.NewRequest("POST", "/", bytes.NewReader(body))
+		got, no := s.receiveScan(httptest.NewRecorder(), r, sender{sub: "serviceaccount:default/ci"}, &subject{name: receipts, place: receipts, entity: receipts}, aboutScan{sbom: true, kinds: findings.Kinds}, map[string]any{})
+		if (got == nil) == (no == nil) || no != nil && no.status >= 500 {
+			t.Fatalf("as a scan: %v", no)
 		}
 	})
 }

@@ -1,0 +1,29 @@
+# Sends what scanners find in a repository's code, after each merge and each
+# night: rules get better, so old code can have new findings. The job signs in
+# with its own short-lived token, so no secret is stored:
+# ../../auth-token/docs/ci-tokens.md tells how to let it.
+name: scan-code
+on:
+  push: {branches: [main]}
+  schedule: [{cron: "41 3 * * *"}]
+permissions:
+  contents: read
+  id-token: write
+env:
+  KIGUMI: https://kigumi.example.com
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Scan   # install Semgrep, Gitleaks and the kigumi CLI in the runner first
+        run: |
+          semgrep scan --config p/default --sarif-output=semgrep.sarif
+          gitleaks dir . --report-format sarif --report-path gitleaks.sarif --exit-code 0
+      - name: Send
+        run: |
+          TOKEN=$(kigumi auth exchange --server "$KIGUMI" --github-actions --audience "$KIGUMI" --service-account serviceaccount:default/receipts-ci)
+          for file in semgrep.sarif gitleaks.sarif; do
+            curl --fail-with-body --retry 5 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              --data-binary "@$file" "$KIGUMI/api/scan-upload/scans?repository=repository:default/receipts&branch=$GITHUB_REF_NAME"
+          done

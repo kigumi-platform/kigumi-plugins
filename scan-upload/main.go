@@ -1,6 +1,6 @@
-// Command software-source-upload is a kigumi plugin that provides
-// software-source.v1 from SBOMs sent to it: for what a service runs that has
-// no image in a registry kigumi reads, or an image that has no SBOM there.
+// Command scan-upload is a kigumi plugin that takes files from CI and people:
+// SBOMs, which it provides as software-source.v1, and the results of security
+// scanners, as security-source.v1.
 package main
 
 import (
@@ -26,11 +26,11 @@ import (
 )
 
 const usage = `usage:
-  software-source-upload [--listen ADDR]   run the plugin server
-  software-source-upload --manifest        print the manifest as JSON (for kigumi validate)
-  software-source-upload db ...            look after the records: software-source-upload db -h
-  software-source-upload --probe           exit 0 if the plugin serving on its address is ready (container health checks)
-  software-source-upload -h                show this help
+  scan-upload [--listen ADDR]   run the plugin server
+  scan-upload --manifest        print the manifest as JSON (for kigumi validate)
+  scan-upload db ...            look after the records: scan-upload db -h
+  scan-upload --probe           exit 0 if the plugin serving on its address is ready (container health checks)
+  scan-upload -h                show this help
 
 Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (required), KIGUMI_LISTEN
 (unix:<path>, overrides --listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR.
@@ -44,7 +44,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if len(args) > 0 && args[0] == "db" {
 		return store.Command(context.Background(), args[1:], getenv, migrations, stdout, stderr)
 	}
-	flags := flag.NewFlagSet("software-source-upload", flag.ContinueOnError)
+	flags := flag.NewFlagSet("scan-upload", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
@@ -54,11 +54,11 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 			fmt.Fprint(stdout, usage)
 			return 0
 		}
-		fmt.Fprintf(stderr, "software-source-upload: %v\n\n%s", err, usage)
+		fmt.Fprintf(stderr, "scan-upload: %v\n\n%s", err, usage)
 		return 2
 	}
 	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "software-source-upload: unexpected argument %q\n\n%s", flags.Arg(0), usage)
+		fmt.Fprintf(stderr, "scan-upload: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
 	}
 	if *printManifest {
@@ -77,7 +77,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	}()
 	addr, err := listener.Address(*listen, getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "software-source-upload: %v\n", err)
+		fmt.Fprintf(stderr, "scan-upload: %v\n", err)
 		return 2
 	}
 	if *probe {
@@ -85,11 +85,11 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	}
 	records, err := store.FromEnv(getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "software-source-upload: %v\n", err)
+		fmt.Fprintf(stderr, "scan-upload: %v\n", err)
 		return 2
 	}
 	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), records, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
-		fmt.Fprintf(stderr, "software-source-upload: %v\n", err)
+		fmt.Fprintf(stderr, "scan-upload: %v\n", err)
 		return 1
 	}
 	return 0
@@ -151,7 +151,7 @@ func writeManifest(stdout, stderr io.Writer, name string) int {
 		s.name = name
 	}
 	if err := encode(stdout, s.manifest()); err != nil {
-		fmt.Fprintf(stderr, "software-source-upload: %v\n", err)
+		fmt.Fprintf(stderr, "scan-upload: %v\n", err)
 		return 1
 	}
 	return 0

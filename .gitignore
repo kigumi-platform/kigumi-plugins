@@ -13,7 +13,7 @@ bin/
 /*/scorecards
 /*/end-of-life
 /*/software-source-prometheus
-/*/software-source-upload
+/*/scan-upload
 /*/secrets
 /*/secret-store-vault
 /*/catalog-api-docs

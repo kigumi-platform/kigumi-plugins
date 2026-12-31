@@ -49,19 +49,19 @@ Many official images on Docker Hub have an SBOM already. For the rest, choose on
 
 - **Your registry makes them.** Harbor 2.11 and later does so for each push, once you turn on **SBOM generation** in the project.
 - **You mirror the images** into your own registry. Then scan and attest them there, as above.
-- **One job sends them.** When you can't write to the registry, a job scans the images and sends the lists to [software-source-upload](../software-source-upload/README.md). It needs the permission `software-source-upload.image.create`, so run it from a repository only the platform's owners can change. [An example job](../software-source-upload/examples/scan-images.yaml) does it each night.
+- **One job sends them.** When you can't write to the registry, a job scans the images and sends the results to [scan-upload](../scan-upload/README.md). It needs the permission `scan-upload.image.create`, so run it from a repository only the platform's owners can change. [An example job](../scan-upload/examples/scan-images.yaml) does it each night, and also sends the security problems it finds.
 
 ## Services without an image
 
-For a virtual machine, a function or a mobile app, scan the source or the build's output in CI. Then send the list to [software-source-upload](../software-source-upload/README.md):
+For a virtual machine, a function or a mobile app, scan the source or the build's output in CI. Then send the list to [scan-upload](../scan-upload/README.md):
 
 ```sh
 syft scan dir:. --output spdx-json=sbom.json
 curl --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  --data-binary @sbom.json "https://kigumi.example.com/api/software-source-upload/sboms?entity=component:default/receipts"
+  --data-binary @sbom.json "https://kigumi.example.com/api/scan-upload/sboms?entity=component:default/receipts"
 ```
 
-The job needs no stored secret: it [exchanges its own token](../auth-token/docs/ci-tokens.md) for one that lasts an hour. [A whole job](../software-source-upload/examples/github-actions.yaml) is ready to use.
+The job needs no stored secret: it [exchanges its own token](../auth-token/docs/ci-tokens.md) for one that lasts an hour. [A whole job](../scan-upload/examples/github-actions.yaml) is ready to use.
 
 Send the list again with each release. After 90 days without a new one, the service's software counts as not known.
 
@@ -70,9 +70,9 @@ Send the list again with each release. After 90 days without a new one, the serv
 A vendor can give you an SBOM as a file. Upload it once for each version you install:
 
 1. Open the software's page in the catalog.
-2. In the **⋮** menu, choose **Upload SBOM**, and pick the file. It is SPDX or CycloneDX in JSON, gzipped or not.
+2. In the **⋮** menu, choose **Upload scan results**, and pick the file. It is SPDX or CycloneDX in JSON, gzipped or not.
 
-You see the item when you have the permission `software-source-upload.sbom.create` on the entity.
+You see the item when you have the permission `scan-upload.sbom.create` on the entity.
 
 It counts for 90 days, like any other. Ask the vendor for a new one with each update.
 

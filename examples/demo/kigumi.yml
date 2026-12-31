@@ -343,8 +343,8 @@ plugins:
           labels: {service: "{name}"}
           limits: {namespace: ["{spec.owner|name}"]}   # a team's own databases only
 
-  - name: software-source-upload   # takes SBOMs from CI, as payments-ci's (git-catalog/payments-ci.yaml)
-    run: ../../software-source-upload/bin/software-source-upload
+  - name: scan-upload   # takes SBOMs and scans from CI, as payments-ci's (git-catalog/payments-ci.yaml)
+    run: ../../scan-upload/bin/scan-upload
     requires: [catalog.v1, permission.v1]
 
   - name: permission-rbac

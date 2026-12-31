@@ -26,6 +26,10 @@ func TestUploadItem(t *testing.T) {
 		{"ci", receipts, 200, `"present":true`},
 		{"ci", billing, 200, `"present":false`},
 		{"nobody", receipts, 200, `"present":false`},
+		{"lister", receipts, 200, `"present":true`},
+		{"ci", "repository:default/receipts", 200, `"present":true`},
+		{"lister", "repository:default/receipts", 200, `"present":false`}, // code has no SBOM here
+		{"ci", "repository:default/receipts-image", 200, `"present":false`},
 		{"ci", "component:default/gone", 404, "not_found"},
 		{"ci", "not a ref", 400, "bad_entity"},
 		{"unsure", receipts, 503, "unavailable"},
@@ -51,7 +55,7 @@ func TestSent(t *testing.T) {
 		}
 	}) {
 		t.Helper()
-		rec := g.do("GET", "/api/software-source-upload/sboms?"+query, who, "")
+		rec := g.do("GET", "/api/scan-upload/sboms?"+query, who, "")
 		if rec.Code != code {
 			t.Errorf("%s asks %s: %d %s, want %d", who, query, rec.Code, rec.Body, code)
 		}

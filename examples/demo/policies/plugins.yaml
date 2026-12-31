@@ -142,28 +142,28 @@ spec:
   plugins: [software-source-prometheus]
   resources: {types: [catalog-entity], kinds: [instance, group]}
 ---
-# Whose images an SBOM can be sent for, by their Repositories.
+# Whose images a file can be sent for, by their Repositories.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
-metadata: {name: software-source-upload-reads-repositories}
+metadata: {name: scan-upload-reads-repositories}
 spec:
   role: plugin-reader
-  plugins: [software-source-upload]
+  plugins: [scan-upload]
   resources: {types: [catalog-entity], kinds: [repository, group]}
 ---
-# payments' CI sends SBOMs of what its team owns.
+# payments' CI sends SBOMs and scans of what its team owns.
 apiVersion: rbac.kigumi/v1
 kind: Policy
-metadata: {name: payments-ci-sends-sboms}
+metadata: {name: payments-ci-sends-scans}
 spec:
   rules:
     - effect: allow
       subjects: [serviceaccount:default/payments-ci]
       permissions: [plugin.access]
-      resources: {types: [plugin], refs: [software-source-upload]}
+      resources: {types: [plugin], refs: [scan-upload]}
     - effect: allow
       subjects: [serviceaccount:default/payments-ci]
-      permissions: [catalog.entity.read, software-source-upload.sbom.create]
+      permissions: [catalog.entity.read, scan-upload.sbom.create, scan-upload.scan.create]
       resources: {types: [catalog-entity]}
       when: ownerDepth >= 0
 ---

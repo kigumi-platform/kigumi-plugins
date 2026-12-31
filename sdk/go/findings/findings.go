@@ -155,7 +155,9 @@ type Scan struct {
 	ObservedAt  time.Time `json:"observedAt"`
 	Platform    string    `json:"platform,omitempty"`
 	Version     string    `json:"version,omitempty"` // of the entity
-	URL         string    `json:"url,omitempty"`
+	// Path is the only folder of the Repository it looked at, "" for all.
+	Path string `json:"path,omitempty"`
+	URL  string `json:"url,omitempty"`
 	// SentBy is who sent it to the provider, a full ref; "" when the
 	// provider read it itself.
 	SentBy string `json:"sentBy,omitempty"`
@@ -348,6 +350,11 @@ func (it *Item) Tidy() {
 		}
 		s.ToolVersion, s.Platform, s.Version = subjects.Clip(s.ToolVersion, 64), subjects.Clip(s.Platform, 64), subjects.Clip(s.Version, 256)
 		s.URL, s.SentBy, s.ObservedAt = subjects.Link(s.URL), subjects.Clip(s.SentBy, 512), s.ObservedAt.UTC()
+		if s.Path != "" {
+			if s.Path = Path(s.Path); s.Path == "" {
+				continue // of an unknown part: it would seem to be of all
+			}
+		}
 		known[s.ID] = true
 		scans = append(scans, s)
 	}
