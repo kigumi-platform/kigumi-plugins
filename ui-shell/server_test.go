@@ -174,8 +174,30 @@ func TestConfigHeader(t *testing.T) {
 		t.Error("empty header dropped")
 	}
 	do(s, "PUT", "/_kigumi/config", `{}`)
-	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
+	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `const CONFIG = {"favicon":"/_kigumi/ui/logo","guide":"https://kigumi.sadman.xyz/docs/using-kigumi/","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
 		t.Error("unset header in the shell's config")
+	}
+}
+
+func TestConfigGuide(t *testing.T) {
+	s := newTestServer(t)
+	shell := func() string { return do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String() }
+	for _, to := range []string{"https://docs.example.com/portal?a=b", "http://wiki.example.com", "/docs/kigumi/"} {
+		if rec := do(s, "PUT", "/_kigumi/config", `{"guide":"`+to+`"}`); rec.Code != 204 {
+			t.Errorf("%s: %d %s", to, rec.Code, rec.Body)
+		}
+		if !strings.Contains(shell(), `"guide":"`+to+`"`) {
+			t.Errorf("%s is missing from the shell's config", to)
+		}
+	}
+	for _, bad := range []string{"javascript:alert(1)", "//evil.example.com", "/\\\\evil.example.com", "docs", "https://", "https://a:b@example.com"} {
+		if rec := do(s, "PUT", "/_kigumi/config", `{"guide":"`+bad+`"}`); rec.Code != 400 {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+	do(s, "PUT", "/_kigumi/config", `{"guide":""}`)
+	if strings.Contains(shell(), `"guide":"`) {
+		t.Error("an empty guide still has a link")
 	}
 }
 

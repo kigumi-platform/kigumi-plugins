@@ -367,10 +367,10 @@ func apiTokens(alice, bob, guest *user) {
 		}
 		return strings.Join(out, ",")
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/home/status"; menu(bob) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/api-docs/,help:/home/status"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/user-sessions,admin:/home/events,help:/home/status"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/user-sessions,admin:/home/events,help:/api-docs/,help:/home/status"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	// The account links are the sections of Settings, the shell's page.
@@ -4051,6 +4051,9 @@ func guestOnly(u *user) {
 
 	// kigumi's own docs and APIs, and nothing of anyone else's.
 	u.get("/api-docs/")
+	if b := u.get("/_kigumi/me"); !bytes.Contains(b, []byte(`"href":"/api-docs/"`)) {
+		fail(u, http.MethodGet, "/_kigumi/me", "no API reference under help")
+	}
 	var apis struct {
 		Items []struct {
 			Plugin string `json:"plugin"`

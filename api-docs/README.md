@@ -1,6 +1,8 @@
 # api-docs
 
-Interactive docs for kigumi's own APIs, at `/api-docs`. Developers find every API they can use in one place and try requests as themselves.
+Interactive docs for kigumi's own APIs, at `/api-docs`. People open them from the user menu, under **Help › API reference**. They find every API they can use in one place and try requests as themselves.
+
+For the APIs of your own services, use [catalog-api-docs](../catalog-api-docs/README.md).
 
 ## Features
 
@@ -18,7 +20,13 @@ plugins:
     run: ./kigumi-plugins/api-docs/bin/api-docs
 ```
 
-No configuration.
+No configuration. To have it in the sidebar too, give it a label there:
+
+```yaml
+  - name: api-docs
+    run: ./kigumi-plugins/api-docs/bin/api-docs
+    nav: {label: API reference, icon: code, order: 95}
+```
 
 ## Publish your plugin's API
 

@@ -22,6 +22,7 @@ const LOGO = CONFIG.logo;
 const LOGO_DARK = CONFIG.logoDark;
 const FAVICON = CONFIG.favicon;
 // Plugins' top bar items to show, as "plugin/id", in order; unset means all.
+const GUIDE = CONFIG.guide || null; // where User guide goes, checked by the plugin
 const HEADER = Array.isArray(CONFIG.header) ? CONFIG.header : null;
 const THEME_KEY = "kigumi.theme";
 // The user whose theme this browser last saved with core, or took from it.
@@ -441,6 +442,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop form { margin: 0; }
 .pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
 .pop .acts form { padding-top: 0; border-top: 0; }
+.pop .acts:first-child { padding-top: 0; border-top: 0; }
 .pop .acts a, .pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
 .pop .acts a { color: inherit; text-decoration: none; }
 .pop .acts a:hover, .pop .acts button:hover { background: var(--k-soft); }
@@ -1531,7 +1533,7 @@ class KigumiShell extends HTMLElement {
     const login = isPath(me.login) ? me.login : null;
     const u = me.user && typeof me.user === "object" ? me.user : null;
     if (!u || u.guest) {
-      if (u) box.append(h("span", { class: "guest" }, "Guest"));
+      if (u) this.#menuOf("Guest", me, h("span", { class: "guest" }, "Guest"));
       if (login) box.append(h("a", { class: "signin", href: signInURL(login) }, "Sign in"));
       return;
     }
@@ -1540,16 +1542,7 @@ class KigumiShell extends HTMLElement {
     const name = String(u.name || sub.split("/").pop());
     const groups = Array.isArray(u.groups) ? u.groups : [];
     const icon = rowIcon;
-    const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, icon("monitor"), "Match system theme");
-    // Plugins' links (/_kigumi/me menu), already filtered for this user.
-    const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
-    const links = (section) => menu.filter((m) => m.section === section && !(section === "account" && isPath(me.settings))).map((m) =>
-      h("a", { href: m.href, class: "ic" }, icon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
-    const group = (title, section) => {
-      const items = links(section);
-      return items.length ? h("div", { class: "acts", role: "group", "aria-label": title }, h("div", { class: "sect", "aria-hidden": "true" }, title), ...items) : null;
-    };
-    const pop = h("div", { class: "pop", id: "user-menu", hidden: true },
+    this.#menuOf(name, me, [avatar(name, u.picture), h("span", { class: "name" }, name)], (links, group, reset) => [
       h("div", { class: "who" },
         h("strong", {}, name),
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
@@ -1569,12 +1562,33 @@ class KigumiShell extends HTMLElement {
         reset,
         isPath(me.logout)
           ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit", class: "ic" }, icon("logout"), "Sign out"))
-          : null));
+          : null)]);
+  }
+
+  // The user menu under a button with face. A guest's has only help.
+  #menuOf(name, me, face, parts = (links, group, reset) => [group("Help", "help"), h("div", { class: "acts" }, reset)]) {
+    const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, rowIcon("monitor"), "Match system theme");
+    // Plugins' links (/_kigumi/me menu), already filtered for this user.
+    const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
+    const links = (section) => menu.filter((m) => m.section === section && !(section === "account" && isPath(me.settings))).map((m) =>
+      h("a", { href: m.href, class: "ic" }, rowIcon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
+    const group = (title, section) => {
+      const items = links(section);
+      if (section === "help" && GUIDE) {
+        const away = !isPath(GUIDE);
+        items.unshift(h("a", { href: GUIDE, class: "ic", target: away ? "_blank" : null, rel: away ? "noopener noreferrer" : null, title: away ? "Opens in a new tab" : null }, rowIcon("book"), "User guide"));
+      }
+      return items.length ? h("div", { class: "acts", role: "group", "aria-label": title }, h("div", { class: "sect", "aria-hidden": "true" }, title), ...items) : null;
+    };
+    const pop = h("div", { class: "pop", id: "user-menu", hidden: true }, ...parts(links, group, reset));
+    if (!pop.querySelector("a, form")) { // a guest, and no help to give
+      this.#root.user.append(...[face].flat());
+      return;
+    }
     const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
-      onclick: () => this.#userMenu(pop.hidden) },
-      avatar(name, u.picture), h("span", { class: "name" }, name), glyph("chevron"));
+      onclick: () => this.#userMenu(pop.hidden) }, ...[face].flat(), glyph("chevron"));
     Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
-    box.append(btn, pop);
+    this.#root.user.append(btn, pop);
     this.#syncTheme();
   }
 

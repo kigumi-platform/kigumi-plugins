@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -26,6 +27,9 @@ const (
 	capPath      = "/_kigumi/cap/ui.v1/"
 	// maxHeader is how many top bar items the header key may name.
 	maxHeader = 16
+	// defaultGuide is how to use kigumi, for everyone.
+	defaultGuide = "https://kigumi.sadman.xyz/docs/using-kigumi/"
+	maxGuide     = 2048
 )
 
 // headerRef is a top bar item as the header key names it: plugin/id.
@@ -43,12 +47,14 @@ type config struct {
 	// Header picks and orders plugins' top bar items ("plugin/id"); unset
 	// shows every item in the plugins' order.
 	Header []string `json:"header"`
+	// Guide is where the user menu's User guide goes; empty for none.
+	Guide string `json:"guide"`
 
 	logo, logoDark, favicon *brandImage
 	css                     []byte
 }
 
-func defaultConfig() config { return config{Title: "kigumi"} }
+func defaultConfig() config { return config{Title: "kigumi", Guide: defaultGuide} }
 
 // parseConfig decodes and validates a config document and reads the files it
 // names; absent keys take defaults.
@@ -80,6 +86,9 @@ func parseConfig(raw []byte) (config, error) {
 	if err := checkHeader(c.Header); err != nil {
 		return c, err
 	}
+	if err := checkGuide(c.Guide); err != nil {
+		return c, err
+	}
 	// Files last, so a config with a bad value does not touch the disk.
 	for _, img := range []struct {
 		key, path string
@@ -103,6 +112,19 @@ func parseConfig(raw []byte) (config, error) {
 		c.css = b
 	}
 	return c, nil
+}
+
+// checkGuide takes a page on the web or, from the root, one of kigumi's own.
+func checkGuide(to string) error {
+	if to == "" {
+		return nil
+	}
+	u, err := url.Parse(to)
+	if err != nil || len(to) > maxGuide || u.User != nil ||
+		!((u.Scheme == "https" || u.Scheme == "http") && u.Host != "" || u.Scheme == "" && u.Host == "" && strings.HasPrefix(to, "/") && !strings.ContainsAny(to, "\\\t\r\n")) {
+		return errors.New("invalid config: guide is an http or https URL, or a path such as /docs/")
+	}
+	return nil
 }
 
 func checkHeader(refs []string) error {
@@ -258,7 +280,7 @@ func (s *server) manifest() map[string]any {
 				// may be granted to everyone, to see whether a tool is down.
 				{"label": "Status", "path": "/status", "section": "help", "icon": "server", "order": 85, "permission": "core.status.read"},
 				{"label": "User sessions", "path": "/user-sessions", "section": "admin", "icon": "users", "order": 80, "permission": "core.sessions.manage"},
-				{"label": "Events", "path": "/events", "section": "admin", "icon": "chart", "order": 90, "permission": "core.events.watch"},
+				{"label": "Events", "path": "/events", "section": "admin", "icon": "rss", "order": 90, "permission": "core.events.watch"},
 			}},
 		"configSchema": map[string]any{
 			"type":                 "object",
@@ -274,6 +296,7 @@ func (s *server) manifest() map[string]any {
 				"header": map[string]any{"type": "array", "maxItems": maxHeader, "uniqueItems": true,
 					"items":       map[string]any{"type": "string", "pattern": headerRef.String()},
 					"description": "Plugins' top bar items to show, as plugin/id, in this order; default: all of them"},
+				"guide": map[string]any{"type": "string", "maxLength": maxGuide, "default": defaultGuide, "description": "Where User guide in the user menu goes: a URL, or a path such as /docs/; empty for no link"},
 			},
 		},
 	}

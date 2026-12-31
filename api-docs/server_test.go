@@ -42,13 +42,14 @@ func TestManifestConfigHealth(t *testing.T) {
 		Mount string
 		UI    struct {
 			Entry string
-			Nav   struct{ Label, Icon string }
+			Nav   any
+			Menu  []struct{ Label, Path, Section string }
 		}
 	}
 	if err := json.Unmarshal(call(s, "GET", "/_kigumi/manifest", "").Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Name != "api-docs" || m.Mount != "/api-docs" || m.UI.Entry != "/" || m.UI.Nav.Label != "API docs" || m.UI.Nav.Icon != "code" {
+	if m.Name != "api-docs" || m.Mount != "/api-docs" || m.UI.Entry != "/" || m.UI.Nav != nil || len(m.UI.Menu) != 1 || m.UI.Menu[0].Section != "help" || m.UI.Menu[0].Path != "/" {
 		t.Errorf("manifest = %+v", m)
 	}
 	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != 503 {

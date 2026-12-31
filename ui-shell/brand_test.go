@@ -390,7 +390,7 @@ func TestLogoAndFaviconServed(t *testing.T) {
 		}
 	}
 	js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
-	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/favicon","logo":"/_kigumi/ui/logo","logoDark":"/_kigumi/ui/logo-dark","title":"kigumi"};`) {
+	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/favicon","guide":"https://kigumi.sadman.xyz/docs/using-kigumi/","logo":"/_kigumi/ui/logo","logoDark":"/_kigumi/ui/logo-dark","title":"kigumi"};`) {
 		t.Errorf("shell.js config: %q", js[:200])
 	}
 	logoETag := do(s, "GET", "/_kigumi/cap/ui.v1/logo", "").Header().Get("ETag")
@@ -401,7 +401,7 @@ func TestLogoAndFaviconServed(t *testing.T) {
 		t.Fatalf("config2: %d %s", rec.Code, rec.Body)
 	}
 	js = do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
-	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
+	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","guide":"https://kigumi.sadman.xyz/docs/using-kigumi/","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
 		t.Errorf("shell.js config: %q", js[:200])
 	}
 	rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", "")
@@ -427,7 +427,7 @@ func TestLogoAndFaviconServed(t *testing.T) {
 	if rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", ""); rec.Code != 200 || rec.Body.String() != string(own) || rec.Header().Get("Content-Security-Policy") != svgCSP {
 		t.Errorf("logo without config: %d csp %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
 	}
-	if js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
+	if js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","guide":"https://kigumi.sadman.xyz/docs/using-kigumi/","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
 		t.Errorf("shell.js config without branding: %q", js[:200])
 	}
 }

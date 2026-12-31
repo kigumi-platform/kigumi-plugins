@@ -127,7 +127,7 @@ func TestShellJSSanity(t *testing.T) {
 	js := string((*set)["shell.js"].body)
 	for _, want := range []string{
 		`customElements.define("kigumi-shell"`, "/_kigumi/me", "/_kigumi/nav",
-		`const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`, `"kigumi.theme"`, "/_kigumi/ui/icons.svg",
+		`const CONFIG = {"favicon":"/_kigumi/ui/logo","guide":"https://kigumi.sadman.xyz/docs/using-kigumi/","logo":"/_kigumi/ui/logo","title":"kigumi"};`, `"kigumi.theme"`, "/_kigumi/ui/icons.svg",
 		"Couldn't load the navigation. The page still works; try reloading in a moment.",
 	} {
 		if !strings.Contains(js, want) {
