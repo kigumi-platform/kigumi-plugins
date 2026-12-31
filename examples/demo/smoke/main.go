@@ -3247,11 +3247,26 @@ func silences(bob *user) {
 }
 
 // supportNotices checks that a team was told what it runs without support.
+// They are told once, so on a demo that has run for a while it is pages back.
 func supportNotices(alice *user) {
 	const path = "/api/notifications/deliveries?scope=all&limit=200"
 	for deadline := time.Now().Add(100 * time.Second); ; time.Sleep(500 * time.Millisecond) {
-		if strings.Contains(string(alice.get(path)), "support-ended") {
-			return
+		for after := ""; ; {
+			var page struct {
+				Next  string
+				Items []struct{ Notification struct{ Topic string } }
+			}
+			if !alice.getJSON(path+"&after="+q(after), &page) {
+				return
+			}
+			for _, d := range page.Items {
+				if d.Notification.Topic == "support-ended" {
+					return
+				}
+			}
+			if after = page.Next; after == "" {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			fail(alice, http.MethodGet, path, "no team was told that its software is out of support")

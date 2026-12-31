@@ -100,7 +100,13 @@ func main() {
 	}
 	f.scmKey, f.regKey, f.regRead = readSecret(*scmSecret), readSecret(*regSecret), readSecret(*regRead)
 	f.seed()
-	f.seedImages()
+	// Dated by the certificate, which is kept: the same images each time the
+	// demo starts, since plugins remember which ones run.
+	st, err := os.Stat(cert)
+	if err != nil {
+		log.Fatal(err)
+	}
+	f.seedImages(st.ModTime())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{name}", f.repo(f.getRepo))
