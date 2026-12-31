@@ -35,17 +35,30 @@ export function shareBar(parts, { large = false } = {}) {
 
 // standOut fades the others while one with data-at is pointed at: from a
 // .k-counts, in every bar under root; from a part of a bar, in that bar and in
-// the .k-counts.
+// the .k-counts; from either, also in a chart that has it. Otherwise the one chosen, the link in the .k-counts with
+// aria-current, stands out in the bars and charts. Call it once: it sees when root is
+// drawn again.
 export function standOut(root) {
-  const show = (e) => {
-    const at = e.type === "pointerleave" || e.type === "focusout" ? null : e.target.closest?.("[data-at]");
+  const mark = (groups, at) => {
     for (const old of root.querySelectorAll(".k-out, .k-on")) old.classList.remove("k-out", "k-on");
-    if (!at) return;
-    const own = at.closest(".k-bar");
-    for (const group of own ? [own, root.querySelector(".k-counts")] : root.querySelectorAll(".k-bar, .k-counts")) {
+    if (at == null) return;
+    for (const group of [...groups, ...root.querySelectorAll(".k-chart")]) {
+      const own = group?.querySelectorAll(`[data-at="${CSS.escape(at)}"]`) ?? [];
+      // A chart shows some of the parts: without this one it stays as it is.
+      if (!own.length && group?.matches(".k-chart")) continue;
       group?.classList.add("k-out");
-      group?.querySelector(`[data-at="${CSS.escape(at.dataset.at)}"]`)?.classList.add("k-on");
+      for (const e of own) e.classList.add("k-on");
     }
   };
+  // The names stay readable: the chosen one has its outline.
+  const rest = () => mark(root.querySelectorAll(".k-bar"), root.querySelector(".k-counts [data-at][aria-current]")?.dataset.at);
+  const show = (e) => {
+    const at = e.type === "pointerleave" || e.type === "focusout" ? null : e.target.closest?.("[data-at]");
+    if (!at) return rest();
+    const own = at.closest(".k-bar");
+    mark(own ? [own, root.querySelector(".k-counts")] : root.querySelectorAll(".k-bar, .k-counts"), at.dataset.at);
+  };
   for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) root.addEventListener(type, show);
+  new MutationObserver(rest).observe(root, { childList: true });
+  rest();
 }

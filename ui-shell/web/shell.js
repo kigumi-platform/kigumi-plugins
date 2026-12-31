@@ -1662,7 +1662,10 @@ class KigumiShell extends HTMLElement {
   #pageClick(e) {
     const t = e.target instanceof Element ? e.target : null;
     for (const m of document.querySelectorAll("details.k-menu[open]")) {
-      if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
+      if (t && m.contains(t) && !t.closest(".k-menu > div > :is(a, button)")) continue;
+      // Its button has the focus next, not nothing.
+      if (m.contains(document.activeElement)) m.querySelector("summary")?.focus({ preventScroll: true });
+      m.open = false;
     }
     // Opened here, not by the browser: its toggle event comes after the menu
     // is drawn, and placing it then would show it jump.

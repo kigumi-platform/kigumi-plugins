@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// picker.js, pager.js, chart.js, bar.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, dev.js, icons.svg, logo.svg and the fonts, either at its root or
+// picker.js, pager.js, chart.js, bar.js, redraw.js, time.js, highlight.js, popups.js, badges.js, tabs.js, telemetry.js, dev.js, icons.svg, logo.svg and the fonts, either at its root or
 // under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
@@ -143,6 +143,10 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	redraw, err := read("redraw.js")
+	if err != nil {
+		return nil, err
+	}
 	timejs, err := read("time.js")
 	if err != nil {
 		return nil, err
@@ -182,6 +186,8 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 		"chart.js": newAsset(chart, "text/javascript; charset=utf-8"),
 		// The kit's bar of what makes up a whole, imported by plugin pages.
 		"bar.js": newAsset(bar, "text/javascript; charset=utf-8"),
+		// Draws a page again in place, for plugin pages.
+		"redraw.js": newAsset(redraw, "text/javascript; charset=utf-8"),
 		// The zone pages show times in, and formatters in it.
 		"time.js": newAsset(timejs, "text/javascript; charset=utf-8"),
 		// JSON and YAML highlighting, for shell.js and plugin pages.

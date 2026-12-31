@@ -45,6 +45,12 @@ function fit(nav) {
   const layout = (force) => {
     if (!force && nav.clientWidth === width) return;
     width = nav.clientWidth;
+    // A link that moves loses the keyboard's focus.
+    const focused = nav.contains(doc.activeElement) ? doc.activeElement : null;
+    place();
+    if (focused && doc.activeElement !== focused) (panel.contains(focused) ? summary : focused).focus({ preventScroll: true });
+  };
+  const place = () => {
     more.open = false;
     const all = links();
     for (const a of all) nav.insertBefore(a, more);

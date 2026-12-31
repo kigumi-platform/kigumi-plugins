@@ -935,7 +935,8 @@ span.k-pager-link[aria-disabled="true"] {
 .k-chart-plot text { fill: var(--k-muted); font-size: 0.75rem; }
 .k-chart-grid { stroke: var(--k-line); }
 .k-chart-cross { stroke: var(--k-muted); }
-.k-chart-line { fill: none; stroke: var(--k-fill, var(--k-tone, var(--k-primary))); stroke-width: 2; stroke-linejoin: round; }
+.k-chart-line { fill: none; stroke: var(--k-fill, var(--k-tone, var(--k-primary))); stroke-width: 2; stroke-linejoin: round; pointer-events: none; transition: opacity 0.12s; }
+@media (prefers-reduced-motion: reduce) { .k-chart-line { transition: none; } }
 .k-chart-dot { fill: var(--k-fill, var(--k-tone, var(--k-primary))); stroke: var(--k-bg); stroke-width: 2; }
 .k-chart-tip {
   position: absolute;
@@ -968,8 +969,11 @@ span.k-pager-link[aria-disabled="true"] {
 .k-bar > span:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
 @media (prefers-reduced-motion: reduce) { .k-bar > span { transition: none; } }
 .k-bar > .k-pick { cursor: pointer; }
-/* Pointed at (bar.js): the others fade. */
+/* Pointed at or chosen (bar.js): the others fade. */
 .k-out [data-at]:not(.k-on) { opacity: 0.3; }
+/* In a chart's legend only the colour does: its numbers are still read. */
+.k-out .k-chart-legend [data-at]:not(.k-on) { opacity: 1; }
+.k-out .k-chart-legend [data-at]:not(.k-on)::before { opacity: 0.3; }
 
 /* A hint in a bubble above what is pointed at: class="k-tip" data-tip="…".
    In the page's colours the other way round, to stand out on anything. */

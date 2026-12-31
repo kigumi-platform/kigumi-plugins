@@ -4,6 +4,7 @@
 import { shareBar, standOut } from "/_kigumi/ui/bar.js";
 import { format, formatDate } from "/_kigumi/ui/time.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
+import { redraw } from "/_kigumi/ui/redraw.js";
 
 await customElements.whenDefined("kigumi-shell");
 
@@ -106,7 +107,7 @@ function levels(d) {
     if (!s.entities && s.state !== "rated") return null;
     const [word, cls] = standing(card, s);
     const on = s.level ? q.get("level") === s.level : q.get("state") === s.state;
-    return el("li", {}, link(to(levelIs(s, !on)), { class: cls, "data-at": i, "aria-current": on && "true", title: on ? "Show every level in the list" : "Show only these in the list" },
+    return el("li", {}, link(to(levelIs(s, !on)), { class: cls, "data-at": i, "data-keep": `level-${i}`, "aria-current": on && "true", title: on ? "Show every level in the list" : "Show only these in the list" },
       el("strong", {}, number(s.entities)), word, el("span", { class: "k-meta" }, `${Math.round((s.entities / d.entities) * 100)}%`)));
   });
   return el("section", { class: "k-card", "aria-label": card.title },
@@ -144,7 +145,7 @@ function fixes(d) {
       const k = d.scorecard.checks.find((x) => x.id === c.id);
       const on = q.get("check") === c.id;
       const said = [c.failing ? `${number(c.failing)} fail` : "", c.unknown ? `${number(c.unknown)} unknown` : ""].filter(Boolean).join(", ");
-      return el("li", {}, el("div", { class: "k-title" }, link(to({ check: on ? "" : c.id }), { "aria-current": on && "true" }, k.title), el("span", { class: "k-meta k-num" }, said)),
+      return el("li", {}, el("div", { class: "k-title" }, link(to({ check: on ? "" : c.id }), { "data-keep": `check-${c.id}`, "aria-current": on && "true" }, k.title), el("span", { class: "k-meta k-num" }, said)),
         el("span", { class: "k-meta" }, k.message));
     })) : el("p", { class: "k-muted" }, "Every check passes."));
 }
@@ -153,7 +154,7 @@ function groups(d) {
   const { by, items, total } = d.groups;
   const [, none] = BY[by];
   const tabs = el("nav", { class: "k-tabs", "aria-label": "Group by" },
-    ...Object.entries(BY).map(([k, [word]]) => link(to({ by: k === "system" ? "" : k }), { "aria-current": k === by && "page" }, `By ${word.toLowerCase()}`)));
+    ...Object.entries(BY).map(([k, [word]]) => link(to({ by: k === "system" ? "" : k }), { "data-keep": `by-${k}`, "aria-current": k === by && "page" }, `By ${word.toLowerCase()}`)));
   const rows = (allGroups ? items : items.slice(0, GROUPS)).map((g) => {
     const name = g.ref ? link(to(by === "owner" ? { owner: g.ref } : { within: g.ref }), { title: "Show only these" }, g.title ?? nameOf(g.ref)) : el("span", { class: "k-muted" }, none);
     return el("tr", {}, el("td", {}, name), el("td", { class: "sc-wide" }, bar(d.scorecard, d.standings, g.counts, { narrow: g.ref ? { [by === "owner" ? "owner" : "within"]: g.ref } : null })), el("td", { class: "k-num" }, number(g.entities)));
@@ -311,7 +312,7 @@ function draw(d) {
     if (!d.complete) parts.push(el("p", { class: "k-banner k-tone-info" }, "Results are still being worked out, so some can be missing."));
     parts.push(levels(d), el("div", { class: "k-grid k-grid-wide sc-cards" }, ...[goals(d), fixes(d)].filter(Boolean)), groups(d), list(d));
   }
-  page.replaceChildren(...parts);
+  redraw(page, ...parts);
 }
 
 async function load() {

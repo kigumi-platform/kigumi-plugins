@@ -291,7 +291,7 @@ func TestTrend(t *testing.T) {
 	p.step()
 	p.step()
 	got := ask[overview](p, "/api/end-of-life/overview").Trend
-	want := []trendDay{{"2026-12-30", 1, 0, 1, 2}, {"2026-12-31", 1, 0, 1, 2}, {"2027-01-01", 0, 0, 1, 2}}
+	want := []trendDay{{Day: "2026-12-30", Ended: 1, Unknown: 1, All: 2}, {Day: "2026-12-31", Ended: 1, Unknown: 1, All: 2}, {Day: "2027-01-01", Unknown: 1, All: 2, Security: 1}}
 	if !slices.Equal(got, want) {
 		t.Errorf("%+v", got)
 	}
