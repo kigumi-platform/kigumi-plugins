@@ -6,9 +6,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestAddress(t *testing.T) {
@@ -117,5 +120,48 @@ func TestProbe(t *testing.T) {
 	out.Reset()
 	if Probe("unix:"+filepath.Join(t.TempDir(), "none.sock"), "tok", &out) != 1 || out.Len() == 0 {
 		t.Errorf("nothing listening: %q", out.String())
+	}
+}
+
+// TestServeForStop is not a test of its own: it is the plugin
+// TestStopsWithCore starts.
+func TestServeForStop(t *testing.T) {
+	if os.Getenv(StopEnv) == "" {
+		t.Skip("run by TestStopsWithCore")
+	}
+	if _, _, err := Open("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Second)
+}
+
+// A plugin whose standard input ends, as when core is killed, gets the
+// SIGTERM it stops on.
+func TestStopsWithCore(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeForStop$")
+	cmd.Env = append(os.Environ(), StopEnv+"=true")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		t.Fatalf("ended while core runs: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	in.Close()
+	select {
+	case <-ended:
+		if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || st.Signal() != syscall.SIGTERM {
+			t.Errorf("ended with %v, want SIGTERM", cmd.ProcessState)
+		}
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("still runs without core")
 	}
 }
