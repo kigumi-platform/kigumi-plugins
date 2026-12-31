@@ -18,7 +18,7 @@
 | `notifications.admin.deliveries.read` | Helpdesk, auditors | See every delivery, and its message |
 | `notifications.admin.deliveries.manage` | Administrators | Also try anyone's failed delivery again |
 | `notifications.admin.silences.read` | Helpdesk, auditors | See everyone's silences |
-| `notifications.admin.silences.manage` | Administrators | Also silence for everyone, any group or any person, and end any silence |
+| `notifications.admin.silences.manage` | Administrators | Also silence for everyone, any group or any person, and change or end any silence |
 
 - **Manage includes read.**
 - **You see a tab** if you have its read or manage permission. **Group routing** shows with either read permission.
@@ -58,17 +58,17 @@ A policy that can't be read isn't listed. It is logged, and its group has the de
 
 ## Silences
 
-Everyone's silences. You can end any of them, and make one for:
+Everyone's silences. You can [change, end or repeat](using.md#change-end-or-repeat-a-silence) any of them, and make one for:
 
 | For | Use it for | Good to know |
 |---|---|---|
 | Everyone | Incidents and drills | It holds back required topics too, which is logged as a warning. |
 | A group | A team's maintenance, on their behalf | Its members are told. |
-| A person | Someone who asks for it | They are told, and can end it. Required topics still reach them. |
+| A person | Someone who asks for it | They are told, and can change or end it. Required topics still reach them. |
 
 To stop everything to one person, such as someone who has left, silence for everyone with a Recipient matcher.
 
-Ended silences stay listed for `silenceHistoryDays`, 7 by default, such as for an incident review. The [audit log](#audit) keeps a record of all of them.
+Ended silences stay under **Past silences** for `silenceHistoryDays`, 7 by default, such as for an incident review. The [audit log](#audit) keeps a record of all of them.
 
 ## The delivery record
 
@@ -165,6 +165,7 @@ These log lines have `audit=true`, for your log pipeline or SIEM:
 |---|---|
 | A notification is sent | Sender, topic, `to`, number of recipients, `dedupeKey` |
 | A silence is made or ended | Who, its scope, owner, matchers, times and comment |
+| A silence is changed | The same, with the values before (`oldEndsAt` and so on). `newSilence` is the one that took over, if any. |
 | A silence for everyone holds back a required topic | The silence, topic and recipient. A warning. |
 | A delivery fails for good | The delivery, channel, recipient and error. A warning. |
 | Someone tries a delivery again | Who, and which |

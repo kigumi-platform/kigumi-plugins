@@ -283,6 +283,16 @@ type trendDay struct {
 	Soon    int    `json:"endingSoon"`
 	Unknown int    `json:"unknown"`
 	All     int    `json:"entities"`
+
+	Supported int `json:"supported"`
+	Security  int `json:"securityOnly"`
+	NoEnd     int `json:"noEndAnnounced"`
+}
+
+// of is d's number for state, or nil for one that isn't a state.
+func (d *trendDay) of(state string) *int {
+	return map[string]*int{stateEnded: &d.Ended, stateSoon: &d.Soon, stateUnknown: &d.Unknown,
+		stateSupported: &d.Supported, stateSecurity: &d.Security, stateNoEnd: &d.NoEnd}[state]
 }
 
 // trend is how the units stood on each day, from the first one noted, at
@@ -303,13 +313,8 @@ func (s *server) trend(units []*unit, today string) []trendDay {
 	add := func(i int, state string, n int) {
 		d := &days[i]
 		d.All += n
-		switch state {
-		case stateEnded:
-			d.Ended += n
-		case stateSoon:
-			d.Soon += n
-		case stateUnknown:
-			d.Unknown += n
+		if of := d.of(state); of != nil {
+			*of += n
 		}
 	}
 	s.recMu.Lock()
@@ -333,7 +338,10 @@ func (s *server) trend(units []*unit, today string) []trendDay {
 	}
 	for i := 1; i < trendDays; i++ {
 		a, b := &days[i-1], &days[i]
-		b.All, b.Ended, b.Soon, b.Unknown = b.All+a.All, b.Ended+a.Ended, b.Soon+a.Soon, b.Unknown+a.Unknown
+		b.All += a.All
+		for _, state := range []string{stateEnded, stateSoon, stateUnknown, stateSupported, stateSecurity, stateNoEnd} {
+			*b.of(state) += *a.of(state)
+		}
 	}
 	return days[first:]
 }

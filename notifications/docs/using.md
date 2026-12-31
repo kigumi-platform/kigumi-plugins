@@ -57,7 +57,7 @@ This shows where each group's notifications go, and what is let through. It is r
 
 A silence holds back matching notifications for a while, for example during maintenance or a holiday. It is like a silence in [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/#silences).
 
-Every silence needs a reason and an end, at most 90 days away. You can end it sooner.
+Every silence needs a reason and an end, at most 90 days away. It starts now, or at a time you choose. You can [change it](#change-end-or-repeat-a-silence) or end it sooner.
 
 ### Silence one like this
 
@@ -69,14 +69,14 @@ It holds back every copy, the email too. To stop only the emails, add the matche
 
 ### Whose it is: For
 
-| For | Holds back | Who can see it | Who can end it |
+| For | Holds back | Who can see it | Who can change and end it |
 |---|---|---|---|
 | Just me | What would reach you | You | You |
 | A group of yours | What reaches the group: members' copies, its email and its destinations | Its members | Its members who may silence for it |
 | A person (administrators) | What would reach them | They | They |
 | Everyone (administrators) | Anything | Everyone | Administrators |
 
-Administrators can see and end all of them.
+Administrators can see, change and end all of them.
 
 **Required topics get through,** except with a silence for everyone.
 
@@ -114,15 +114,28 @@ Regular expressions ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)) mu
 
 **Recipient** picks out some people within a silence for a group or for everyone, such as someone who has left. It isn't offered for a silence that is just for you.
 
+### Change, end or repeat a silence
+
+| Select | To |
+|---|---|
+| **Edit** | Change when it ends, why, and what it mutes. Before it starts, also when it starts. |
+| **End** | Let matching notifications through again, from now |
+| **Silence again**, under **Past silences** | Make a new one like it. Nothing is muted until you save the form. |
+
+- **The 90 days count from your change,** so you can keep extending a silence that is still needed.
+- **What an active silence mutes** can change too. That silence then ends and a new one takes over at once, so past silences show what was muted when.
+- **Whom it is for** can't change. Make a new one instead.
+- **When two people edit one at once,** the second is asked to reload, so that nobody's change is lost.
+
 ### How silences behave
 
-- **Others are told.** Members hear about a silence for their group, and a person about one an administrator made for them: who made it, until when, what it holds back and why. The group's own channels get it too.
+- **Others are told.** Members hear about a silence for their group, and a person about one an administrator made for them: who made it, until when, what it holds back and why. They hear about changes too. The group's own channels get it too.
 - **Nobody is told** about a silence just for yourself, or for everyone.
 - **You can turn that notice off.** Its topic is **Silence made for you or your group**.
 - **Another way in stays open.** If a notification reaches you in two ways and one is silenced, you still get it.
 - **What was held back** is listed as **Silenced** in [Deliveries](#deliveries), with the silence's name.
-- **Ended silences** stay listed for a week by default.
-- **Making and ending a silence is logged.**
+- **Past silences** stay listed for a week by default.
+- **Making, changing and ending a silence is logged.**
 
 ## Deliveries
 
@@ -136,5 +149,5 @@ Regular expressions ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)) mu
 | **Silenced** | A silence or a group's mute held it back. |
 
 - **Hover over the status** for the number of tries and the last error.
-- **Details** shows the message as it was sent. Its **details** toggle shows the rest, such as why it was sent and the mail server's reply.
+- **Details** shows the message as it was sent. **More details** in it shows the rest, such as why it was sent and the mail server's reply.
 - **Try again** sends a failed one again, with all its tries. See [Retries](administration.md#retries).

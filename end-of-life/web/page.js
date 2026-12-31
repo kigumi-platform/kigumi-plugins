@@ -4,6 +4,7 @@
 import { shareBar, standOut } from "/_kigumi/ui/bar.js";
 import { lineChart } from "/_kigumi/ui/chart.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
+import { redraw } from "/_kigumi/ui/redraw.js";
 import { format } from "/_kigumi/ui/time.js";
 import { badge, company, count, dayText, el, left, nameOf, number, STATES, title } from "./states.js";
 
@@ -71,7 +72,7 @@ function summary(d) {
     const only = (state) => to({ show: "entities", state, software: "", release: "" });
     parts.push({ at: s.state, word, cls, count: s.entities, pick: () => go(only(s.state)).then(toList) });
     const on = q.get("state") === s.state && q.get("show") === "entities";
-    items.push(el("li", {}, link(only(on ? "" : s.state), { class: cls, "data-at": s.state, "aria-current": on && "true", title: on ? "Show every status in the list" : "Show only these in the list" },
+    items.push(el("li", {}, link(only(on ? "" : s.state), { class: cls, "data-at": s.state, "data-keep": `state-${s.state}`, "aria-current": on && "true", title: on ? "Show every status in the list" : "Show only these in the list" },
       el("strong", {}, number(s.entities)), word, el("span", { class: "k-meta" }, share))));
   }
   const dates = { off: "Only your company's own dates", file: "Dates from a file", url: "Public dates" }[d.dates.source];
@@ -83,10 +84,15 @@ function summary(d) {
 function trend(d) {
   const head = el("h2", { class: "k-subhead" }, "Over time");
   if (d.trend.length < 2) return el("section", { class: "k-card" }, head, el("p", { class: "k-muted" }, "The first day is being counted. The chart starts tomorrow."));
+  // One that is chosen has the chart, and its scale, to itself: beside many
+  // supported ones a few that ended are a flat line.
+  const q = query();
+  const chosen = q.get("show") === "entities" && STATES[q.get("state")] ? q.get("state") : "";
+  const shown = Object.entries(STATES).filter(([state]) => (chosen ? state === chosen : d.trend.some((p) => p[state])));
   return el("section", { class: "k-card" }, head, lineChart({
-    label: "Entities with software out of support, or soon",
+    label: "Entities by status",
     points: d.trend,
-    series: [{ key: "ended", name: "Out of support", cls: "k-tone-danger" }, { key: "endingSoon", name: "Ending soon", cls: "k-tone-warning" }],
+    series: shown.map(([key, [name, cls]]) => ({ key, at: key, name, cls })),
   }));
 }
 
@@ -138,7 +144,7 @@ function list(d) {
   const q = query();
   const now = show === "software" ? "" : show;
   const tabs = el("nav", { class: "k-tabs", "aria-label": "List" }, ...Object.entries(SHOW).map(([k, word]) =>
-    link(to({ show: k, state: "", software: "", release: "" }), { "aria-current": k === now && "page" }, word)));
+    link(to({ show: k, state: "", software: "", release: "" }), { "data-keep": `show-${k}`, "aria-current": k === now && "page" }, word)));
   const narrowed = [];
   if (q.get("state")) narrowed.push(STATES[q.get("state")]?.[0] ?? q.get("state"));
   if (q.get("software")) narrowed.push(items[0]?.items?.[0] && !q.get("release") ? items[0].items[0].title : items[0]?.items?.[0] ? title(items[0].items[0]) : `${q.get("software")} ${q.get("release") ?? ""}`.trim());
@@ -221,7 +227,7 @@ function draw(d) {
     if (!d.complete) parts.push(el("p", { class: "k-banner k-tone-info" }, "Some services are still being looked at, so some results can be missing."));
     parts.push(summary(d), trend(d), list(d));
   }
-  page.replaceChildren(...parts);
+  redraw(page, ...parts);
 }
 
 let shown = "";

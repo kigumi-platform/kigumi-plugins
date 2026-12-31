@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,6 +106,8 @@ func (s *server) serveSettings(w http.ResponseWriter, r *http.Request, what, res
 		s.listSilences(w, r, v)
 	case what == "silences" && rest == "" && r.Method == http.MethodPost:
 		s.createSilence(w, r, v)
+	case what == "silences" && strings.Count(rest, "/") == 1 && r.Method == http.MethodPut:
+		s.changeSilence(w, r, v, rest[1:])
 	case what == "silences" && strings.Count(rest, "/") == 1 && r.Method == http.MethodDelete:
 		s.endSilence(w, r, v, rest[1:])
 	case what == "deliveries" && rest == "" && get:
@@ -298,7 +301,7 @@ type silenceItem struct {
 	CanEnd bool   `json:"canEnd"`
 }
 
-// canEnd reports whether v can end (or, owning it, see) silence x: their
+// canEnd reports whether v can change and end (or, owning it, see) silence x: their
 // own, their groups' when they may change them, any with admin.silences.manage.
 func (v viewer) canEnd(x *silence) bool {
 	switch {
@@ -331,17 +334,55 @@ func (s *server) listSilences(w http.ResponseWriter, r *http.Request, v viewer) 
 	if !ok {
 		return
 	}
+	q := r.URL.Query()
+	state := q.Get("state")
+	if state != "" && state != "current" && state != "expired" {
+		writeError(w, http.StatusBadRequest, "bad_request", "state is current or expired")
+		return
+	}
+	limit, skip, ok := page(w, q, 0)
+	if !ok {
+		return
+	}
 	now := s.now()
 	items := []silenceItem{}
-	visible, err := s.silences.visible(r.Context(), func(x *silence) bool { return all || v.sees(x) })
+	visible, err := s.silences.visible(r.Context(), state, now, func(x *silence) bool { return all || v.sees(x) })
 	if err != nil {
 		writeStoreError(w, r, err)
 		return
 	}
+	total := len(visible)
+	visible = visible[min(skip, total):]
+	if limit > 0 {
+		visible = visible[:min(limit, len(visible))]
+	}
 	for _, x := range visible {
 		items = append(items, silenceItem{x, x.state(now), v.canEnd(&x) && x.state(now) != "expired"})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// page reads limit, def when it is left out, and offset; or writes what is
+// wrong with them.
+func page(w http.ResponseWriter, q url.Values, def int) (limit, skip int, ok bool) {
+	limit = def
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > maxPage {
+			writeError(w, http.StatusBadRequest, "bad_request", "limit is 1 to "+strconv.Itoa(maxPage))
+			return 0, 0, false
+		}
+		limit = n
+	}
+	if o := q.Get("offset"); o != "" {
+		n, err := strconv.Atoi(o)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "offset is a number from 0")
+			return 0, 0, false
+		}
+		skip = n
+	}
+	return limit, skip, true
 }
 
 func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -401,8 +442,61 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 	}
 	slog.InfoContext(r.Context(), "silence created", "audit", true, "silence", x.ID, "scope", x.Scope, "owner", x.Owner, "by", v.Sub,
 		"startsAt", x.Starts, "endsAt", x.Ends, "matchers", x.Matchers, "comment", x.Comment)
-	s.tellSilenced(r.Context(), mountPrefix(r), x)
+	s.tellSilenced(r.Context(), mountPrefix(r), x, nil, v.Sub)
 	writeJSON(w, http.StatusCreated, silenceItem{*x, x.state(now), true})
+}
+
+// changeSilence changes a silence in force or to come. Whose it is stays:
+// for someone else, one makes a new silence.
+func (s *server) changeSilence(w http.ResponseWriter, r *http.Request, v viewer, id string) {
+	var in struct {
+		Matchers []matcher `json:"matchers"`
+		Starts   time.Time `json:"startsAt"`
+		Ends     time.Time `json:"endsAt"`
+		Comment  string    `json:"comment"`
+		Revision *int      `json:"revision"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	if in.Revision == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "revision is that of the silence you changed")
+		return
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	was, x, err := s.silences.change(r.Context(), id, newID(), v.Sub, silenceChange{Matchers: in.Matchers, Starts: in.Starts.UTC(), Ends: in.Ends.UTC(),
+		Comment: strings.TrimSpace(in.Comment), Revision: *in.Revision}, now, v.canEnd)
+	var invalid invalidSilence
+	switch {
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusBadRequest, "bad_request", invalid.Error())
+		return
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such silence")
+		return
+	case errors.Is(err, errEnded):
+		writeError(w, http.StatusConflict, "ended", "This silence has ended. Make a new one.")
+		return
+	case errors.Is(err, errChanged):
+		writeError(w, http.StatusConflict, "changed", "This silence was changed. Reload to see it.")
+		return
+	case err != nil:
+		writeStoreError(w, r, err)
+		return
+	}
+	slog.InfoContext(r.Context(), "silence changed", "audit", true, "silence", id, "scope", x.Scope, "owner", x.Owner, "by", v.Sub,
+		"startsAt", x.Starts, "endsAt", x.Ends, "matchers", x.Matchers, "comment", x.Comment,
+		"oldStartsAt", was.Starts, "oldEndsAt", was.Ends, "oldMatchers", was.Matchers, "oldComment", was.Comment, "newSilence", newOf(x.ID, id))
+	s.tellSilenced(r.Context(), mountPrefix(r), &x, &was, v.Sub)
+	writeJSON(w, http.StatusOK, silenceItem{x, x.state(now), true})
+}
+
+// newOf is the silence that took over from id, "" when it is still id.
+func newOf(now, id string) string {
+	if now == id {
+		return ""
+	}
+	return now
 }
 
 func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id string) {
@@ -425,7 +519,8 @@ func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id
 
 // ---- the delivery record ----
 
-const maxDeliveryPage = 200
+// maxPage is the most a page of deliveries or silences holds.
+const maxPage = 200
 
 // Whose a delivery is, to the viewer.
 const (
@@ -493,27 +588,13 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	q := r.URL.Query()
-	limit := 50
-	if l := q.Get("limit"); l != "" {
-		n, err := strconv.Atoi(l)
-		if err != nil || n < 1 || n > maxDeliveryPage {
-			writeError(w, http.StatusBadRequest, "bad_request", "limit is 1 to "+strconv.Itoa(maxDeliveryPage))
-			return
-		}
-		limit = n
+	limit, skip, ok := page(w, q, 50)
+	if !ok {
+		return
 	}
-	skip := 0
-	if o := q.Get("offset"); o != "" {
-		n, err := strconv.Atoi(o)
-		if err != nil || n < 0 {
-			writeError(w, http.StatusBadRequest, "bad_request", "offset is a number from 0")
-			return
-		}
-		if q.Get("after") != "" {
-			writeError(w, http.StatusBadRequest, "bad_request", "give after or offset, not both")
-			return
-		}
-		skip = n
+	if q.Get("offset") != "" && q.Get("after") != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "give after or offset, not both")
+		return
 	}
 	f := deliveryFilter{Status: q.Get("status"), Channel: q.Get("channel"), To: q.Get("to"), Notification: q.Get("notification")}
 	if !all {

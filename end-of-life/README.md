@@ -197,7 +197,7 @@ The page has everything a person can read, most urgent first. Filter it by team,
 | **Not known** | What has no result, and why |
 | **Allowed longer** | What your company supports for longer than its vendor does |
 
-**Over time** has how many entities were out of support, or close to it, on each of the last 90 days. It starts on the day you add the plugin. An entity's team and system are those of today.
+**Over time** has how many entities had each status on each of the last 90 days. Choose a status above it to see its line alone. It starts on the day you add the plugin. An entity's team and system are those of today.
 
 **Download CSV** has every row of the tab you are on, with the same filters.
 

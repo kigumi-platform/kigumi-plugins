@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -102,8 +103,17 @@ func TestKindStylesGroups(t *testing.T) {
 		ks.style("pipe.notify.kigumi").Icon != "/_kigumi/ui/icons.svg#i-bell" || ks.style("role.rbac.kigumi").Icon != "/_kigumi/ui/icons.svg#i-key" {
 		t.Errorf("overrides: %+v", ks.by)
 	}
-	if len(ks.clashes) != 1 || !strings.Contains(ks.clashes[0], "rbac.kigumi and validation.kigumi share the tone clay") {
-		t.Errorf("clashes %q", ks.clashes)
+	if len(ks.clashes) != 0 {
+		t.Errorf("groups sharing a tone clash: %q", ks.clashes)
+	}
+
+	// More groups than tones have to share, which nobody has to fix.
+	var many []string
+	for i := range len(groupTones) + 1 {
+		many = append(many, fmt.Sprintf("x-kigumi-kind: Thing\nx-kigumi-api-version: g%d.kigumi/v1\nx-kigumi-icon: key", i))
+	}
+	if ks, err := newKindStyles(styleKinds(t, many...), nil); err != nil || len(ks.clashes) != 0 {
+		t.Errorf("%d groups: %v, %v", len(many), ks, err)
 	}
 
 	for over, want := range map[string]styleOverride{

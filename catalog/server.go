@@ -379,7 +379,7 @@ func (s *server) applyConfig(raw []byte) error {
 	if len(c.Styles.clashes) > 0 {
 		s.health.Set("KindStyles", false, "Clashes", strings.Join(c.Styles.clashes, "; "))
 	} else {
-		s.health.Set("KindStyles", true, "Distinct", "Every kind of another group has its own icon, and every group its own tone")
+		s.health.Set("KindStyles", true, "Distinct", "Every kind of another group has its own icon in its group")
 	}
 	if s.core != "" {
 		s.decisions.reset()

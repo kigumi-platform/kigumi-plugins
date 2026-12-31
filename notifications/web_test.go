@@ -24,7 +24,8 @@ var jsBuiltins = strings.Fields(`
 	replaceChildren replaceState round search set setAttribute shiftKey size
 	slice some split startsWith stringify target textContent toISOString trim
 	whenDefined ceil min parseInt searchParams scrollIntoView
-	desktopNotifications enable disable permissions`)
+	desktopNotifications enable disable permissions
+	activeElement ends isConnected page reset toUpperCase`)
 
 // TestPagesReadDocumentedFields fails when a page reads a property that is
 // neither a field openapi.yml documents, a form control of the pages nor a

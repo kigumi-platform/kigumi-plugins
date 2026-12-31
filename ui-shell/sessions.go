@@ -11,7 +11,24 @@ import (
 //go:embed web/sessions.html
 var sessionsHTML string
 
-var sessionsTmpl = template.Must(template.New("sessions").Parse(sessionsHTML))
+//go:embed web/user-sessions.html
+var userSessionsHTML string
+
+// sessionsTableHTML is the script both pages of sessions share.
+//
+//go:embed web/sessions-table.html
+var sessionsTableHTML string
+
+var (
+	sessionsTmpl     = sessionsPage("sessions", sessionsHTML)
+	userSessionsTmpl = sessionsPage("user-sessions", userSessionsHTML)
+)
+
+func sessionsPage(name, html string) *template.Template {
+	t := template.Must(template.New(name).Parse(html))
+	template.Must(t.New("sessions-table").Parse(sessionsTableHTML))
+	return t
+}
 
 //go:embed web/settings.html
 var settingsHTML string
@@ -29,11 +46,17 @@ var statusHTML string
 var statusTmpl = template.Must(template.New("status").Parse(statusHTML))
 
 // renderSessions serves the signed-in devices page at <mount>/sessions: the
-// user's sessions from core's /_kigumi/sessions, each with a sign-out, and
-// for users who may manage sessions, another user's. /_kigumi/me links it
-// from the user menu when core keeps sessions.
+// user's own sessions from core's /_kigumi/sessions, each with a sign-out.
+// /_kigumi/me links it from the user menu when core keeps sessions.
 func (s *server) renderSessions(w http.ResponseWriter, r *http.Request) {
 	s.renderAdmin(w, r, sessionsTmpl, "sessions")
+}
+
+// renderUserSessions serves another user's sessions at
+// <mount>/user-sessions, for users with core.sessions.manage, whom the user
+// menu links it for. Core checks the permission again.
+func (s *server) renderUserSessions(w http.ResponseWriter, r *http.Request) {
+	s.renderAdmin(w, r, userSessionsTmpl, "user-sessions")
 }
 
 // renderSettings serves the General section of a person's Settings at

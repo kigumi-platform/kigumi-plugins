@@ -23,9 +23,9 @@ Fonts and icons are included, so nothing loads from other sites. The plugin is o
 
 | Page | Who can open it | What it shows |
 |---|---|---|
-| **Status** (user menu, help) | `core.status.read`: administrators by default | Each plugin's status, conditions, restarts and circuit breaker, every 5 seconds. `core.plugins.restart` adds a Restart button. |
+| **Status** (user menu, help) | `core.status.read`: administrators by default | Each plugin's status, conditions, restarts and circuit breaker, every 5 seconds. **Needs attention** marks a plugin that works but reports a problem. Click a count to see only those. `core.plugins.restart` adds a Restart button. |
 | **Events** (user menu, admin) | `core.events.watch` | Live events with their data, who is listening and how far behind, and the types plugins publish. |
-| **Signed-in devices** of anyone | `core.sessions.manage` | Where a person is signed in, with a way to sign them out. |
+| **User sessions** (user menu, admin) | `core.sessions.manage` | Where a person is signed in, with a way to sign them out of one device or all. |
 
 Signed-in users see kigumi's version at the foot of the sidebar, for when they ask for help. Guests never do. `server.hideVersion` in kigumi.yml hides it from users. Administrators still see it on the Status page.
 

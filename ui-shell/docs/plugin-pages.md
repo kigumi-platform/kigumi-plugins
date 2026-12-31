@@ -182,6 +182,23 @@ The key names the list and its filters. With it, a reload or Back shows the same
 - **A list you have whole** is paged the same way, with its length as `total`.
 - **Some lists need none:** the latest few with a link to all, a picker's suggestions, a run's logs or a live stream.
 
+## Draw a page again
+
+### `redraw.js`
+
+When a tab, a filter or a timer changes what your page shows, replace its content with `redraw`:
+
+```js
+import { redraw } from "/_kigumi/ui/redraw.js";
+
+redraw(page, filters(d), summary(d), list(d));
+```
+
+It is like `replaceChildren`, but people keep their place:
+
+- **The page stays scrolled where it was,** also when the new content is shorter.
+- **The keyboard's focus stays.** Give links that you draw again, such as tabs, a `data-keep` that is the same each time. An `id` or `aria-label` works too.
+
 ## Charts
 
 ### `bar.js`
@@ -198,7 +215,7 @@ standOut(page);
 ```
 
 - **`pick`** runs when someone clicks the part, which then has the class `.k-pick` and a pointer cursor. A bar can't be used with a keyboard, so put the same choices beside it as links in a `.k-counts`.
-- **`standOut(root)`** fades the others while people point at one. Give the links in the `.k-counts` the same `data-at` as the parts. Call it once for the page. It sets `.k-out` on each group and `.k-on` on what is pointed at.
+- **`standOut(root)`** fades the others while people point at one. Give the links in the `.k-counts` the same `data-at` as the parts. The link with `aria-current` is the one chosen: the bars keep showing it after people point elsewhere. Call `standOut` once for the page, also when you draw the page again. It sets `.k-out` on each group and `.k-on` on the one that stands out.
 
 ### `chart.js`
 
@@ -222,7 +239,9 @@ box.replaceChildren(lineChart({
 
 Give it a point for every day, the oldest first. `cls` is a [tone or a named colour](styles.md#text-and-badges). People can point at a day to read it, use the arrow keys, or open the same numbers as a table.
 
-Use up to four lines. It draws `.k-chart` with its parts: `.k-chart-legend`, `.k-chart-plot`, `.k-chart-tip` and `.k-chart-table`, and in the picture `.k-chart-line`, `.k-chart-dot`, `.k-chart-cross` and `.k-chart-grid`.
+Use few lines, the most important first: it is on top where lines meet. It draws `.k-chart` with its parts: `.k-chart-legend`, `.k-chart-plot`, `.k-chart-tip` and `.k-chart-table`, and in the picture `.k-chart-line`, `.k-chart-dot`, `.k-chart-cross` and `.k-chart-grid`.
+
+On a page with a bar, give a series the same `at` as its part. With [`standOut`](#barjs), the other lines fade when people choose or point at that part. A chart without the part stays as it is.
 
 To show what makes up a whole, use a [bar](styles.md#bars-and-hints).
 

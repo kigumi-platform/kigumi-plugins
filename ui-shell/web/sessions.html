@@ -12,8 +12,6 @@
   [hidden] { display: none !important; }
   /* Rows are one line high: centre the text on the row's button. */
   td time { white-space: nowrap; }
-  #admin { margin-top: 2.5rem; }
-  #theirs-title .ref { margin-left: 0.5rem; font-size: 0.85rem; font-weight: 400; }
 </style>
 </head>
 <body>
@@ -28,111 +26,8 @@
     <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
     <tbody></tbody>
   </table>
-
-  <section id="admin" hidden>
-    <h2>Another user's sessions</h2>
-    <form class="k-toolbar" id="find" method="get">
-      <kigumi-picker name="user"><input type="search" name="user" placeholder="Find a user by name, email or ref" aria-label="User" required autocomplete="off"></kigumi-picker>
-      <button type="submit" class="secondary">Show sessions</button>
-    </form>
-    <div id="theirs" hidden>
-      <div class="k-title">
-        <h3 id="theirs-title"></h3>
-        <button type="button" class="danger" id="everywhere">Sign out everywhere</button>
-      </div>
-      <p class="k-muted" id="theirs-status" role="status"></p>
-      <table id="theirs-table" class="k-middle" hidden>
-        <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </section>
   <script type="module">
-    import { formatter } from "/_kigumi/ui/time.js";
-    const API = "/_kigumi/sessions";
-    await customElements.whenDefined("kigumi-shell");
-    const shell = document.querySelector("kigumi-shell");
-    const $ = (id) => document.getElementById(id);
-
-    function el(tag, attrs = {}, ...kids) {
-      const n = document.createElement(tag);
-      for (const [k, v] of Object.entries(attrs)) {
-        if (v == null) continue;
-        if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-        else n.setAttribute(k, v);
-      }
-      n.append(...kids.filter((k) => k != null));
-      return n;
-    }
-
-    // A short name for a browser from its user agent: enough to recognise a
-    // device, not to fingerprint it.
-    function device(ua) {
-      ua = String(ua || "");
-      if (!ua) return "Unknown device";
-      const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox"
-        : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /^curl\//.test(ua) ? "curl"
-        : ua.split(/[\/ ]/)[0] || "Unknown browser";
-      const os = /Android/.test(ua) ? "Android" : /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Windows/.test(ua) ? "Windows"
-        : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "";
-      return os ? browser + " on " + os : browser;
-    }
-
-    const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-    const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
-    function when(iso, relative) {
-      const d = new Date(iso);
-      if (isNaN(d)) return "";
-      let text = dtf.format(d);
-      if (relative) {
-        const s = (d.getTime() - Date.now()) / 1000;
-        const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
-        const [unit, size] = units.find(([, n]) => Math.abs(s) >= n) || ["minute", 60];
-        text = Math.abs(s) < 120 ? "Just now" : rtf.format(Math.round(s / size), unit);
-      }
-      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, text);
-    }
-
-    async function api(method, query) {
-      const res = await fetch(API + query, { method, headers: { Accept: "application/json" }, credentials: "same-origin" });
-      let body = null;
-      try { body = await res.json(); } catch { /* 204, or not JSON */ }
-      return { status: res.status, body };
-    }
-
-    function failed(r) {
-      const msg = r.body?.error?.message;
-      shell.notify(msg ? String(msg) : "Something went wrong (HTTP " + r.status + "). Try again.", "error");
-    }
-
-    async function end(id, label) {
-      const r = await api("DELETE", "/" + encodeURIComponent(id));
-      if (r.status !== 204 && r.status !== 404) { failed(r); return false; }
-      shell.notify("Signed out " + label + ".", "ok");
-      return true;
-    }
-
-    function rows(tbody, items, onEnded) {
-      tbody.replaceChildren(...items.map((it) => {
-        const name = device(it.userAgent);
-        const action = it.current
-          ? el("span", { class: "k-badge k-tone-ok" }, "This device")
-          : el("button", { type: "button", class: "secondary", onclick: async (ev) => {
-              const btn = ev.currentTarget;
-              btn.disabled = true;
-              if (await end(it.id, name)) onEnded();
-              else btn.disabled = false;
-            } }, "Sign out");
-        return el("tr", {},
-          el("td", {}, el("strong", { title: it.userAgent ? String(it.userAgent) : null }, name)),
-          el("td", {}, String(it.providerLabel || it.provider || "")),
-          el("td", {}, when(it.lastSeen, true)),
-          el("td", {}, when(it.created, false)),
-          el("td", {}, String(it.ip || "")),
-          el("td", { class: "k-actions" }, action));
-      }));
-    }
-
+{{template "sessions-table"}}
     async function loadMine() {
       const r = await api("GET", "");
       const status = $("status");
@@ -153,76 +48,7 @@
         btn.disabled = false;
         loadMine();
       };
-      if (r.body.manage) {
-        $("admin").hidden = false;
-        loadTheirs();
-      }
     }
-
-    const isPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
-
-    // catalogUser is the catalog's User entity for a full ref, or null when
-    // there is no catalog, no such user, or the signed-in user may not read it.
-    async function catalogUser(ref) {
-      const m = /^user:([^/]+)\/(.+)$/.exec(ref);
-      if (!m) return null;
-      try {
-        const res = await fetch("/api/_cap/catalog.v1/entities/user/" + encodeURIComponent(m[1]) + "/" + encodeURIComponent(m[2]),
-          { headers: { Accept: "application/json" }, credentials: "same-origin" });
-        return res.ok ? await res.json() : null;
-      } catch {
-        return null;
-      }
-    }
-
-    async function loadTheirs() {
-      const user = new URLSearchParams(location.search).get("user");
-      if (!user) return;
-      const input = $("find").elements.user;
-      input.value = user;
-      const r = await api("GET", "?user=" + encodeURIComponent(user));
-      const box = $("theirs"), status = $("theirs-status"), table = $("theirs-table");
-      box.hidden = false;
-      if (r.status !== 200 || !Array.isArray(r.body?.items)) {
-        $("theirs-title").textContent = user;
-        $("everywhere").hidden = true;
-        table.hidden = true;
-        status.textContent = r.body?.error?.message ? String(r.body.error.message) : "Sessions are unavailable.";
-        return;
-      }
-      const ref = String(r.body.user);
-      // The user as the catalog has them, read as the signed-in user, so
-      // only when they may see that user: the display name, and whether the
-      // profile page core names exists.
-      const entity = await catalogUser(ref);
-      const name = String(entity?.spec?.profile?.displayName || r.body.name || "");
-      const label = name || ref;
-      const profile = entity && isPath(r.body.profile) ? r.body.profile : null;
-      $("theirs-title").replaceChildren(...[profile ? el("a", { href: profile }, label) : label,
-        name ? el("span", { class: "k-muted ref" }, ref) : null].filter(Boolean));
-      const items = r.body.items;
-      status.textContent = items.length ? "" : "No sessions.";
-      table.hidden = !items.length;
-      rows(table.querySelector("tbody"), items, () => { loadTheirs(); loadMine(); });
-      const all = $("everywhere");
-      all.hidden = !items.length;
-      all.onclick = async () => {
-        const ok = await shell.confirm({ title: "Sign " + label + " out everywhere?",
-          message: "This ends " + (items.length === 1 ? "their only session" : "all " + items.length + " of their sessions") + ". They can sign in again.",
-          confirm: "Sign out everywhere", tone: "danger" });
-        if (!ok) return;
-        all.disabled = true;
-        const res = await api("DELETE", "?user=" + encodeURIComponent(ref));
-        all.disabled = false;
-        if (res.status !== 200) { failed(res); return; }
-        shell.notify("Signed " + label + " out on " + res.body.ended + " device" + (res.body.ended === 1 ? "" : "s") + ".", "ok");
-        loadTheirs();
-        loadMine();
-      };
-    }
-
-    // Picking a user is the whole choice: show their sessions straight away.
-    $("find").addEventListener("kigumi:pick", () => $("find").requestSubmit());
 
     loadMine();
   </script>

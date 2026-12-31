@@ -149,6 +149,7 @@ Use kigumi's variables, so that your page follows the theme and the [branding](b
 - **Page:** `--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`
 - **Main colour:** `--k-primary`, `--k-primary-fg`
 - **Meaning:** `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`
+- **Warning as a filled shape:** `--k-warning-fill`, such as for a dot. `--k-warning` is dark in the light theme, for text.
 
 `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` are there only when the operator set them, so give a fallback. The [token table](branding.md#tokens-and-stylesheet) has them all.
 

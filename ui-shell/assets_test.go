@@ -67,6 +67,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 			"web/pager.js":             {Data: []byte("export {};\n")},
 			"web/chart.js":             {Data: []byte("export {};\n")},
 			"web/bar.js":               {Data: []byte("export {};\n")},
+			"web/redraw.js":            {Data: []byte("export {};\n")},
 			"web/time.js":              {Data: []byte("export {};\n")},
 			"web/highlight.js":         {Data: []byte("export {};\n")},
 			"web/badges.js":            {Data: []byte("export {};\n")},

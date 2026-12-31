@@ -122,7 +122,7 @@ func node(t *testing.T) string {
 func TestScriptsParse(t *testing.T) {
 	n := node(t)
 	dir := t.TempDir()
-	for _, f := range []string{"picker.js", "pager.js", "chart.js", "bar.js", "time.js", "highlight.js", "popups.js", "badges.js", "shell.js"} {
+	for _, f := range []string{"picker.js", "pager.js", "chart.js", "bar.js", "redraw.js", "time.js", "highlight.js", "popups.js", "badges.js", "shell.js"} {
 		b, err := os.ReadFile(filepath.Join("web", f))
 		if err != nil {
 			t.Fatal(err)
@@ -164,6 +164,11 @@ assert.deepEqual(p.markParts("Team Alpha", "alp"), [{ text: "Team ", hit: false 
 assert.deepEqual(p.markParts("abc", ""), [{ text: "abc", hit: false }]);
 assert.deepEqual(p.markParts("a<b>c", "<b>"), [{ text: "a", hit: false }, { text: "<b>", hit: true }, { text: "c", hit: false }]);
 assert.equal(p.markParts("foo bar", "bar foo").filter((x) => x.hit).map((x) => x.text).join("|"), "foo|bar");
+assert.equal(p.shownName("group:default/dev", "Dev"), "Dev");
+assert.equal(p.shownName("group:payments/dev", "Dev"), "Dev (payments/dev)");
+assert.equal(p.shownName("notificationpolicy.notify.kigumi:payments/dev", "payments/dev"), "payments/dev");
+assert.equal(p.shownName("https://example.com/a", "A"), "A");
+assert.equal(p.shownName("ap-northeast-1", "Tokyo"), "Tokyo");
 assert.equal(p.kindIcon("Component"), "box");
 assert.equal(p.kindIcon("Groups"), "users");
 assert.equal(p.kindIcon("Recent"), "");

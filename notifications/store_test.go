@@ -236,6 +236,29 @@ func TestChoicesAndSilences(t *testing.T) {
 		if got, err := ss.end(ctx, "s1", "v", now.Add(2*time.Minute), yes); !errors.Is(err, errEnded) || got.EndedBy != "u" {
 			t.Errorf("ended twice: %+v %v", got, err)
 		}
+		// A change in force: the end in place, what it matches in a new one.
+		x = &silence{ID: "s2", Scope: scopeGlobal, Matchers: []matcher{{Name: "plugin", Op: "=", Value: "a"}}, Starts: now, Ends: now.Add(time.Hour), Created: now, Comment: "c", By: "u"}
+		if err := ss.add(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+		c := silenceChange{Matchers: x.Matchers, Ends: now.Add(30 * time.Minute), Comment: "d"}
+		if was, got, err := ss.change(ctx, "s2", "s3", "v", c, now, yes); err != nil || got.ID != "s2" || got.Revision != 1 || got.ChangedBy != "v" || got.By != "u" || was.Comment != "c" {
+			t.Errorf("changed: %+v %+v %v", was, got, err)
+		}
+		if _, _, err := ss.change(ctx, "s2", "s3", "w", c, now, yes); !errors.Is(err, errChanged) {
+			t.Errorf("from an old revision: %v", err)
+		}
+		c.Revision, c.Matchers = 1, []matcher{{Name: "plugin", Op: "=~", Value: "b.*"}}
+		if _, got, err := ss.change(ctx, "s2", "s3", "v", c, now.Add(time.Minute), yes); err != nil || got.ID != "s3" || got.By != "v" || !got.Starts.Equal(now.Add(time.Minute)) {
+			t.Errorf("replaced: %+v %v", got, err)
+		}
+		at := now.Add(2 * time.Minute)
+		if all, err = ss.all(ctx); err != nil || silencedBy(all, &subject{Plugin: "a"}, at) != "" || silencedBy(all, &subject{Plugin: "bc"}, at) != "s3" {
+			t.Errorf("after: %v %v", all, err)
+		}
+		if past, err := ss.visible(ctx, "expired", at, yes); err != nil || len(past) != 2 || past[0].ID != "s1" && past[0].ID != "s2" || past[0].Ends.Before(past[1].Ends) {
+			t.Errorf("past: %+v %v", past, err)
+		}
 		if err := ss.prune(ctx, now.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}

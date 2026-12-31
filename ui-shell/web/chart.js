@@ -8,7 +8,8 @@
 //   }));
 //
 // Pointing at it, or the arrow keys, read out a day. The same numbers are in
-// a table under it. It draws plain markup with kit classes (.k-chart).
+// a table under it. A series with an at stands out with it (bar.js standOut).
+// It draws plain markup with kit classes (.k-chart).
 
 import { formatDate } from "/_kigumi/ui/time.js";
 
@@ -30,6 +31,7 @@ function svg(tag, attrs, text) {
   return e;
 }
 
+const where = (s) => (s.at == null ? {} : { "data-at": s.at });
 const number = (n) => n.toLocaleString("en-US");
 // A day alone is that day everywhere, so it is read at noon.
 const dayText = (day) => formatDate(new Date(`${day}T12:00:00`));
@@ -47,7 +49,7 @@ export function ticks(max) {
 
 export function lineChart({ label, points, series }) {
   const last = points.at(-1);
-  const legend = el("ul", { class: "k-chart-legend" }, ...series.map((s) => el("li", { class: s.cls }, `${s.name} `, el("strong", {}, number(last[s.key])))));
+  const legend = el("ul", { class: "k-chart-legend" }, ...series.map((s) => el("li", { class: s.cls, ...where(s) }, `${s.name} `, el("strong", {}, number(last[s.key])))));
   const plot = el("div", { class: "k-chart-plot" });
   const tip = el("div", { class: "k-chart-tip", role: "status" });
   tip.hidden = true;
@@ -74,8 +76,11 @@ export function lineChart({ label, points, series }) {
         svg("text", { x: left - 6, y: y(n) + 4, "text-anchor": "end" }, number(n)));
     }
     root.append(svg("text", { x: left, y: HEIGHT - 6 }, dayText(points[0].day)), svg("text", { x: width - PAD.right, y: HEIGHT - 6, "text-anchor": "end" }, dayText(last.day)));
-    for (const s of series) {
-      root.append(svg("polyline", { class: `k-chart-line ${s.cls}`, points: points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(" ") }));
+    // The first series is drawn last: it is on top where lines meet.
+    for (const [i, s] of [...series.entries()].reverse()) {
+      // Drawn again for another width, the one that stands out still does.
+      const on = legend.children[i].classList.contains("k-on") ? " k-on" : "";
+      root.append(svg("polyline", { class: `k-chart-line ${s.cls}${on}`, ...where(s), points: points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(" ") }));
     }
     const mark = svg("g", { visibility: "hidden" });
     root.append(mark);
@@ -83,7 +88,7 @@ export function lineChart({ label, points, series }) {
       at = Math.max(0, Math.min(points.length - 1, i));
       const p = points[at];
       mark.replaceChildren(svg("line", { class: "k-chart-cross", x1: x(at), x2: x(at), y1: PAD.top, y2: HEIGHT - PAD.bottom }),
-        ...series.map((s) => svg("circle", { class: `k-chart-dot ${s.cls}`, cx: x(at), cy: y(p[s.key]), r: 4 })));
+        ...series.toReversed().map((s) => svg("circle", { class: `k-chart-dot ${s.cls}`, cx: x(at), cy: y(p[s.key]), r: 4 })));
       mark.setAttribute("visibility", "visible");
       tip.replaceChildren(el("strong", {}, dayText(p.day)), ...series.map((s) => el("div", { class: s.cls }, `${s.name} `, el("strong", {}, number(p[s.key])))));
       tip.hidden = false;

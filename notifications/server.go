@@ -446,7 +446,7 @@ func (s *server) manifest() map[string]any {
 // permission; manage includes read.
 var areas = []struct{ id, read, manage string }{
 	{"deliveries", "See every delivery, not only your own and your groups'", "Try anyone's failed delivery again"},
-	{"silences", "See everyone's silences", "Make silences for everyone, any group or any person, and end anyone's"},
+	{"silences", "See everyone's silences", "Make silences for everyone, any group or any person, and change or end anyone's"},
 }
 
 // myGroupsPermission lets members make silences for their own groups and

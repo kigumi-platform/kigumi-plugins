@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -243,7 +244,7 @@ func TestSessionsPage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"<title>Signed-in devices · Acme &lt;Platform&gt;</title>", "<kigumi-shell>", `"/_kigumi/sessions"`,
-		`id="mine"`, `id="admin" hidden`, `api("DELETE"`, "Sign out all other devices", "Sign out everywhere",
+		`id="mine"`, `api("DELETE"`, "Sign out all other devices",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sessions page lacks %q", want)
@@ -251,6 +252,11 @@ func TestSessionsPage(t *testing.T) {
 	}
 	if strings.Contains(body, "innerHTML") {
 		t.Error("sessions page uses innerHTML")
+	}
+	for _, other := range []string{"kigumi-picker", "?user=", "Sign out everywhere"} {
+		if strings.Contains(body, other) {
+			t.Errorf("a person's own devices page has %q, for other people's", other)
+		}
 	}
 	if rec := do(s, "GET", "/sso/sessions", "", "X-Forwarded-Prefix", "/sso"); rec.Code != 200 {
 		t.Errorf("under another mount: %d", rec.Code)
@@ -265,6 +271,29 @@ func TestSessionsPage(t *testing.T) {
 	}
 	if !strings.Contains(js, `...(isPath(me.sessions) ? [{ label: "Signed-in devices", href: me.sessions, icon: "shield" }] : [])`) {
 		t.Error("Settings does not link the sessions page")
+	}
+}
+
+// Other people's sessions are an admin page of their own.
+func TestUserSessionsPage(t *testing.T) {
+	s := newTestServer(t)
+	rec := do(s, "GET", "/home/user-sessions", "", "X-Forwarded-Prefix", "/home")
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("user sessions: %d %v", rec.Code, rec.Header())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<title>User sessions · kigumi</title>", "<kigumi-shell admin>", `"/_kigumi/sessions"`, `api("GET", "?user="`,
+		`api("DELETE", "?user="`, "r.body?.manage", "core.sessions.manage", "Sign out everywhere"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("user sessions page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "innerHTML") {
+		t.Error("user sessions page uses innerHTML")
+	}
+	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
+	if menu[1]["path"] != "/user-sessions" || menu[1]["permission"] != "core.sessions.manage" || menu[1]["section"] != "admin" {
+		t.Errorf("menu %v", menu)
 	}
 }
 
@@ -288,7 +317,7 @@ func TestEventsPage(t *testing.T) {
 	}
 	// The user menu links it for holders of core.events.watch.
 	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
-	if len(menu) != 2 || menu[1]["path"] != "/events" || menu[1]["permission"] != "core.events.watch" || menu[1]["section"] != "admin" {
+	if len(menu) != 3 || menu[2]["path"] != "/events" || menu[2]["permission"] != "core.events.watch" || menu[2]["section"] != "admin" {
 		t.Errorf("menu %v", menu)
 	}
 }
@@ -314,6 +343,42 @@ func TestStatusPage(t *testing.T) {
 	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
 	if menu[0]["path"] != "/status" || menu[0]["permission"] != "core.status.read" || menu[0]["section"] != "help" {
 		t.Errorf("menu %v", menu)
+	}
+}
+
+// What needs a person comes first on the Status page, and keeps its place
+// until Refresh: a plugin that is down, then one that works but reports a
+// problem. A condition of severity Info is no problem.
+func TestStatusOrder(t *testing.T) {
+	n := node(t)
+	part := func(from, to string) string {
+		_, rest, ok := strings.Cut(statusHTML, from)
+		out, _, ok2 := strings.Cut(rest, to)
+		if !ok || !ok2 {
+			t.Fatalf("status.html has no %q before %q", from, to)
+		}
+		return from + out
+	}
+	script := `const badge = (text, tone) => text + "/" + tone;
+` + part("const falseTones", "// Those that are met fold") + part("let order = null;", "// The counts above") + part("const kindOf =", "const picked") + `
+const c = (severity) => [{ type: "X", status: "False", severity }, { type: "Y", status: "True" }];
+const items = [
+  { name: "a", status: "ready" }, { name: "b", status: "ready", conditions: c("Info") }, { name: "c", status: "ready", conditions: c("Warning") },
+  { name: "d", status: "unhealthy" }, { name: "e", status: "ready", conditions: c() }];
+const names = (list) => inOrder(list).map((p) => p.name).join("");
+const out = [names(items)];
+items[0].status = "stopped";
+out.push(names([...items, { name: "new", status: "stopped" }]));
+order = null;
+out.push(names(items));
+out.push(...items.slice(1).map((p) => String(attention(condsOf(p)))));
+console.log(out.join(" "));`
+	out, err := exec.Command(n, "--input-type=module", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if want := "dceab dceabnew adceb null Needs attention/warning null Needs attention/danger"; strings.TrimSpace(string(out)) != want {
+		t.Errorf("got %s want %s", out, want)
 	}
 }
 

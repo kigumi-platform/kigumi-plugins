@@ -26,10 +26,17 @@
   .matcher > select:nth-of-type(2) { flex: 0 1 10rem; }
   .matcher .value { flex: 1 1 10rem; }
   .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
-  .chips { display: flex; flex-wrap: wrap; gap: .25rem; }
+  #new kigumi-picker { color: var(--k-fg); }
+  .until { white-space: nowrap; }
+  #new h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
+  #new #who { display: contents; }
+  #new .row2:has(> #who[hidden]) { display: none; }
+  .when { display: grid; gap: .4rem; align-content: start; }
+  #new form p { margin: 0; }
+  #past > summary { width: fit-content; margin-bottom: .75rem; font-weight: 600; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: .25rem; min-width: 13rem; }
   .chip { font-family: var(--k-mono, monospace); font-size: .75rem; padding: .1rem .4rem; border: 1px solid var(--k-line); border-radius: .3rem; overflow-wrap: anywhere; }
   td { vertical-align: top; }
-  tr.expired { opacity: .65; }
 </style>
 </head>
 <body>
@@ -41,21 +48,35 @@
     </div>
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
     <section id="new" class="k-card" hidden>
+      <h2 id="form-title">New silence</h2>
       <form id="form">
+        <p id="whose" hidden></p>
         <div class="row2">
+          <fieldset id="who" aria-label="Whose">
           <label>For <select name="scope"></select></label>
           <label id="pick-group" hidden>Group <kigumi-picker name="group"><input type="search" name="group" placeholder="Find a group" autocomplete="off"></kigumi-picker></label>
           <label id="pick-mine" hidden>Group <kigumi-picker source="catalog/entity" kind="group" relation="hasMember:me"><input type="search" name="mygroup" placeholder="Find one of your groups" autocomplete="off"></kigumi-picker></label>
           <label id="pick-user" hidden>Person <kigumi-picker name="user"><input type="search" name="user" placeholder="Find a person" autocomplete="off"></kigumi-picker></label>
-          <label>For how long <select name="for">
-            <option value="1">1 hour</option>
-            <option value="4">4 hours</option>
-            <option value="24" selected>1 day</option>
-            <option value="168">1 week</option>
-            <option value="720">30 days</option>
-            <option value="2160">90 days</option>
-          </select></label>
+          </fieldset>
         </div>
+        <div class="row2">
+          <div class="when" id="pick-starts"><label>Starts <select name="starts">
+            <option value="" selected>Now</option>
+            <option value="at">At a time</option>
+          </select></label>
+          <input type="datetime-local" name="startsAt" aria-label="Start" hidden></div>
+          <div class="when"><label>Ends <select name="for">
+            <option value="1">In 1 hour</option>
+            <option value="4">In 4 hours</option>
+            <option value="24" selected>In 1 day</option>
+            <option value="168">In 1 week</option>
+            <option value="720">In 30 days</option>
+            <option value="2160">In 90 days</option>
+            <option value="at">At a time</option>
+          </select></label>
+          <input type="datetime-local" name="endsAt" aria-label="End" hidden></div>
+        </div>
+        <p class="k-muted" id="zone" hidden></p>
         <fieldset>
           <legend>What it mutes: all of these must match. Regular expressions match the whole value.</legend>
           <div id="matchers"></div>
@@ -63,7 +84,8 @@
         </fieldset>
         <label>Why <input name="comment" required maxlength="500" placeholder="Such as: the receipts deploy is noisy during the migration"></label>
         <p class="k-muted" id="note" hidden></p>
-        <div class="actions"><button type="submit">Silence</button><button type="button" class="secondary" id="cancel">Cancel</button></div>
+        <p class="k-muted" id="takeover" hidden>If you change what it mutes, this silence ends and a new one takes over at once.</p>
+        <div class="actions"><button type="submit" id="save">Silence</button><button type="button" class="secondary" id="cancel">Cancel</button></div>
       </form>
     </section>
     <section>
@@ -72,8 +94,16 @@
         <thead><tr><th>State</th><th>For</th><th>Matches</th><th>Until</th><th>Why</th><th class="k-actions"></th></tr></thead>
         <tbody id="list"></tbody>
       </table>
-      <p class="k-muted" id="empty" hidden>No silences.</p>
+      <p class="k-muted" id="empty" hidden>No silences now.</p>
     </section>
+    <details id="past" hidden>
+      <summary>Past silences (<span id="past-count"></span>)</summary>
+      <table>
+        <thead><tr><th>For</th><th>Matches</th><th>Ended</th><th>Why</th><th class="k-actions"></th></tr></thead>
+        <tbody id="past-list"></tbody>
+      </table>
+      <div id="past-pager"></div>
+    </details>
   </main>
 </kigumi-shell>
 </body>

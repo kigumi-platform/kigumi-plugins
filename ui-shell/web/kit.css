@@ -40,6 +40,7 @@
   --k-danger-fg: #ffffff;
   --k-ok: #1a7f4b;
   --k-warning: #b45309;
+  --k-warning-fill: #f0b429; /* --k-warning is dark here, to be read as text */
   --k-info: #0b6bcb;
   /* Code highlighting groups (.k-hl-*), GitHub's colours. */
   --k-hl-keyword: #cf222e;
@@ -90,6 +91,7 @@
     --k-danger-fg: #0c0c0e;
     --k-ok: #4cc38a;
     --k-warning: #f0b429;
+    --k-warning-fill: var(--k-warning);
     --k-info: #6cb6ff;
     --k-hl-keyword: #ff7b72;
     --k-hl-string: #a5d6ff;
@@ -120,6 +122,7 @@
   --k-danger-fg: #0c0c0e;
   --k-ok: #4cc38a;
   --k-warning: #f0b429;
+  --k-warning-fill: var(--k-warning);
   --k-info: #6cb6ff;
   --k-hl-keyword: #ff7b72;
   --k-hl-string: #a5d6ff;
@@ -780,24 +783,29 @@ span.k-pager-link[aria-disabled="true"] {
    it. */
 .k-tone-info {
   --k-tone: var(--k-info);
+  --k-fill: initial; /* not that of something around it */
 }
 
 .k-tone-ok {
   --k-tone: var(--k-ok);
+  --k-fill: initial;
 }
 
 .k-tone-warning {
   --k-tone: var(--k-warning);
+  --k-fill: var(--k-warning-fill);
 }
 
 .k-tone-danger {
   --k-tone: var(--k-danger);
+  --k-fill: initial;
 }
 
 /* Named colours, for levels and the like, where a tone would say good or bad:
    each a shade that reads well in its theme. Always show the name too. */
 /* Some are dark in light mode, to be read as text: --k-fill is the colour
    itself, for what has no text of that colour on it. */
+[class*="k-color-"] { --k-fill: initial; }
 .k-color-gray { --k-tone: light-dark(#5f6b7a, #a3adba); }
 .k-color-red { --k-tone: light-dark(#c62828, #ff7b72); }
 .k-color-orange { --k-tone: light-dark(#c2500a, #ff9d5c); }
@@ -919,7 +927,7 @@ span.k-pager-link[aria-disabled="true"] {
   height: 0.2rem;
   margin-inline-end: 0.45rem;
   vertical-align: middle;
-  background: var(--k-tone, var(--k-primary));
+  background: var(--k-fill, var(--k-tone, var(--k-primary)));
   border-radius: 999px;
 }
 .k-chart-plot { position: relative; min-height: 180px; }
@@ -927,8 +935,9 @@ span.k-pager-link[aria-disabled="true"] {
 .k-chart-plot text { fill: var(--k-muted); font-size: 0.75rem; }
 .k-chart-grid { stroke: var(--k-line); }
 .k-chart-cross { stroke: var(--k-muted); }
-.k-chart-line { fill: none; stroke: var(--k-tone, var(--k-primary)); stroke-width: 2; stroke-linejoin: round; }
-.k-chart-dot { fill: var(--k-tone, var(--k-primary)); stroke: var(--k-bg); stroke-width: 2; }
+.k-chart-line { fill: none; stroke: var(--k-fill, var(--k-tone, var(--k-primary))); stroke-width: 2; stroke-linejoin: round; pointer-events: none; transition: opacity 0.12s; }
+@media (prefers-reduced-motion: reduce) { .k-chart-line { transition: none; } }
+.k-chart-dot { fill: var(--k-fill, var(--k-tone, var(--k-primary))); stroke: var(--k-bg); stroke-width: 2; }
 .k-chart-tip {
   position: absolute;
   top: 0;
@@ -960,8 +969,11 @@ span.k-pager-link[aria-disabled="true"] {
 .k-bar > span:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
 @media (prefers-reduced-motion: reduce) { .k-bar > span { transition: none; } }
 .k-bar > .k-pick { cursor: pointer; }
-/* Pointed at (bar.js): the others fade. */
+/* Pointed at or chosen (bar.js): the others fade. */
 .k-out [data-at]:not(.k-on) { opacity: 0.3; }
+/* In a chart's legend only the colour does: its numbers are still read. */
+.k-out .k-chart-legend [data-at]:not(.k-on) { opacity: 1; }
+.k-out .k-chart-legend [data-at]:not(.k-on)::before { opacity: 0.3; }
 
 /* A hint in a bubble above what is pointed at: class="k-tip" data-tip="…".
    In the page's colours the other way round, to stand out on anything. */

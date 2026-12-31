@@ -242,7 +242,7 @@ The Status page shows these conditions:
 | `SourcesListed` | The sources are listed, and each has answered once, even with an error. Needed for traffic. |
 | `Complete` | Every source and defaults provider has answered well once. |
 | `Loaded` | No document failed to load. The message counts entities, warnings and errors. |
-| `KindStyles` | No two groups share a tone, and no two kinds of a group share an icon. |
+| `KindStyles` | No two kinds of a group share an icon. |
 
 ## Metrics
 
@@ -315,7 +315,7 @@ config:
 - **`tone`:** `slate`, `sage`, `clay`, `plum`, `sand` or `pine`.
 - **`icon`:** one of [kigumi's icons](../ui-shell/docs/plugin-pages.md#icons).
 
-Without it, up to six groups each get their own tone, the same in every catalog with those groups. When two kinds of a group share an icon, or two groups a tone, the `KindStyles` condition names them. Set one apart here. Built-in kinds keep their own colour and icon.
+Without it, the first six groups each get their own tone, and further groups share them. The same groups get the same tones in every catalog. When two kinds of a group share an icon, the `KindStyles` condition names them. Give one another icon here. Built-in kinds keep their own colour and icon.
 
 ### Global namespaces
 

@@ -55,13 +55,16 @@ paths:
                     description: "How many entities stood where on each day in UTC, the oldest first, from the first day noted and at most 90. Only entities that are still there count."
                     items:
                       type: object
-                      required: [day, entities, ended, endingSoon, unknown]
+                      required: [day, entities, ended, endingSoon, unknown, supported, securityOnly, noEndAnnounced]
                       properties:
                         day: { type: string, format: date }
                         entities: { type: integer }
                         ended: { type: integer }
                         endingSoon: { type: integer }
                         unknown: { type: integer }
+                        supported: { type: integer }
+                        securityOnly: { type: integer }
+                        noEndAnnounced: { type: integer }
                   list:
                     type: object
                     required: [show, items, total]

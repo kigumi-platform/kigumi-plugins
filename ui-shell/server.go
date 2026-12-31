@@ -257,6 +257,7 @@ func (s *server) manifest() map[string]any {
 				// Status is under help, not admin: core.status.read only reads, and
 				// may be granted to everyone, to see whether a tool is down.
 				{"label": "Status", "path": "/status", "section": "help", "icon": "server", "order": 85, "permission": "core.status.read"},
+				{"label": "User sessions", "path": "/user-sessions", "section": "admin", "icon": "users", "order": 80, "permission": "core.sessions.manage"},
 				{"label": "Events", "path": "/events", "section": "admin", "icon": "chart", "order": 90, "permission": "core.events.watch"},
 			}},
 		"configSchema": map[string]any{
