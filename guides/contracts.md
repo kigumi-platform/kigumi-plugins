@@ -58,7 +58,7 @@ flowchart TB
 ```mermaid
 flowchart TB
     p_catalog("<b>catalog</b>"):::plugin
-    p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>end-of-life<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>scorecards<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
+    p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_security_workflow_dagu_workflows("auth-token<br/>catalog-validation<br/>end-of-life<br/>event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>scorecards<br/>secrets<br/>security<br/>workflow-dagu<br/>workflows"):::plugin
     p_scorecards("<b>scorecards</b>"):::plugin
     p_catalog_deployments_docs_end_of_life_security_workflows("catalog<br/>deployments<br/>docs<br/>end-of-life<br/>security<br/>workflows"):::plugin
     browser("<b>Browser,<br/>API clients</b>"):::user
@@ -67,7 +67,7 @@ flowchart TB
     p_end_of_life("<b>end-of-life</b>"):::plugin
     p_registry_scan_upload_software_source_prometheus("registry<br/>scan-upload<br/>software-source-prometheus"):::plugin
 
-    p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_workflow_dagu_workflows
+    p_catalog -- "entity-validator.v1" --> p_auth_token_catalog_validation_end_of_life_event_intake_notifications_notify_webhook_permission_rbac_scorecards_secrets_security_workflow_dagu_workflows
     p_scorecards -- "fact-source.v1" --> p_catalog_deployments_docs_end_of_life_security_workflows
     browser -- "scorecard.v1" --> p_scorecards
     p_security -- "security-source.v1" --> p_scan_upload
@@ -84,7 +84,7 @@ flowchart TB
 | `catalog.v1` | [catalog](../catalog/README.md) | Core and most plugins |
 | `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
 | `entity-status.v1` | [catalog](../catalog/README.md) | [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
-| `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
+| `entity-validator.v1` | [auth-token](../auth-token/README.md), [catalog-validation](../catalog-validation/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notifications](../notifications/README.md), [notify-webhook](../notify-webhook/README.md), [permission-rbac](../permission-rbac/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [security](../security/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md) |
 | `fact-source.v1` | [catalog](../catalog/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [end-of-life](../end-of-life/README.md), [security](../security/README.md), [workflows](../workflows/README.md) | [scorecards](../scorecards/README.md) |
 | `scorecard.v1` | [scorecards](../scorecards/README.md) | Pages and API clients |
 | `security-source.v1` | [scan-upload](../scan-upload/README.md) | [security](../security/README.md) |
@@ -291,7 +291,7 @@ What each plugin gives and takes. It is degraded without what it **needs**. What
 | [scorecards](../scorecards/README.md) | `badge.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `scorecard.v1` | `catalog.v1` | `fact-source.v1`, `notify.v1`, `permission.v1` |
 | [secret-store-vault](../secret-store-vault/README.md) | `secret-store.v1` | `catalog.v1` | — |
 | [secrets](../secrets/README.md) | `catalog-entity-ui.v1`, `entity-validator.v1`, `picker.v1`, `secrets.v1` | `catalog.v1` | `entity-status.v1`, `notify.v1`, `permission.v1`, `secret-store.v1` |
-| [security](../security/README.md) | `fact-source.v1` | `catalog.v1` | `deployment-source.v1`, `registry.v1`, `security-source.v1` |
+| [security](../security/README.md) | `entity-validator.v1`, `fact-source.v1` | `catalog.v1` | `deployment-source.v1`, `permission.v1`, `registry.v1`, `security-source.v1` |
 | [software-source-prometheus](../software-source-prometheus/README.md) | `software-source.v1` | `catalog.v1` | `permission.v1` |
 | [ui-shell](../ui-shell/README.md) | `ui.v1` | — | — |
 | [workflow-dagu](../workflow-dagu/README.md) | `entity-validator.v1`, `workflow.v1` | `catalog.v1` | `catalog-entity-ui.v1`, `entity-status.v1`, `notify.v1`, `permission.v1`, `picker.v1`, `secrets.v1` |

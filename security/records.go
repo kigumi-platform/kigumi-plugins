@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"slices"
@@ -31,6 +32,8 @@ const historyDays = 400
 // problems in files that are no service's.
 type kept struct {
 	entity, parent, environment string
+	owners                      []string
+	folders                     []running.Folder
 	how                         string
 	uses                        []running.Use
 	message                     string
@@ -89,10 +92,11 @@ type change struct {
 	about    map[string]about
 	clocks   map[string][]byte // by place, nil to drop it
 	days     []stood
+	accepted map[string]*acceptance // by ref, nil to drop it
 }
 
 func (c *change) empty() bool {
-	return len(c.entities)+len(c.subjects)+len(c.blobs)+len(c.about)+len(c.clocks)+len(c.days) == 0
+	return len(c.entities)+len(c.subjects)+len(c.blobs)+len(c.about)+len(c.clocks)+len(c.days)+len(c.accepted) == 0
 }
 
 // stood is how an entity stood on a day.
@@ -188,14 +192,16 @@ func (s *server) save(ctx context.Context, c *change) error {
 		for _, k := range c.entities {
 			uses, _ := json.Marshal(k.uses)
 			since, _ := json.Marshal(k.since)
+			owners, _ := json.Marshal(k.owners)
+			folders, _ := json.Marshal(k.folders)
 			var stands []byte
 			if k.standing != nil {
 				stands, _ = json.Marshal(k.standing)
 			}
-			if _, err := tx.Exec(`INSERT INTO entities (entity, parent, environment, how, uses, message, since, standing, looked_at, next_at, tries, gone, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (entity) DO UPDATE SET parent = excluded.parent, environment = excluded.environment, how = excluded.how, uses = excluded.uses, message = excluded.message, since = excluded.since,
+			if _, err := tx.Exec(`INSERT INTO entities (entity, parent, environment, owners, folders, how, uses, message, since, standing, looked_at, next_at, tries, gone, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (entity) DO UPDATE SET parent = excluded.parent, environment = excluded.environment, owners = excluded.owners, folders = excluded.folders, how = excluded.how, uses = excluded.uses, message = excluded.message, since = excluded.since,
 				standing = excluded.standing, looked_at = excluded.looked_at, next_at = excluded.next_at, tries = excluded.tries, gone = excluded.gone, rev = excluded.rev`,
-				k.entity, k.parent, k.environment, k.how, string(uses), k.message, string(since), string(stands), store.Nanos(k.looked), store.Nanos(k.next), k.tries, bit(k.gone), rev); err != nil {
+				k.entity, k.parent, k.environment, string(owners), string(folders), k.how, string(uses), k.message, string(since), string(stands), store.Nanos(k.looked), store.Nanos(k.next), k.tries, bit(k.gone), rev); err != nil {
 				return err
 			}
 		}
@@ -261,6 +267,18 @@ func (s *server) save(ctx context.Context, c *change) error {
 				_, err = tx.Exec(`DELETE FROM clocks WHERE place = ?`, place)
 			} else {
 				_, err = tx.Exec(`INSERT INTO clocks (place, body) VALUES (?, ?) ON CONFLICT (place) DO UPDATE SET body = excluded.body`, place, body)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for ref, a := range c.accepted {
+			var err error
+			if a == nil {
+				_, err = tx.Exec(`DELETE FROM acceptances WHERE ref = ?`, ref)
+			} else {
+				body, _ := json.Marshal(a)
+				_, err = tx.Exec(`INSERT INTO acceptances (ref, body) VALUES (?, ?) ON CONFLICT (ref) DO UPDATE SET body = excluded.body`, ref, string(body))
 			}
 			if err != nil {
 				return err
@@ -332,11 +350,11 @@ func (s *server) follow(ctx context.Context) error {
 		have, after = records{entities: map[string]*kept{}, subjects: map[string]*subject{}}, -1
 	}
 	var es []*kept
-	err := s.db.Each(ctx, `SELECT entity, parent, environment, how, uses, message, since, standing, looked_at, next_at, tries, gone FROM entities WHERE rev > ? AND rev <= ?`, []any{after, rev}, func(scan func(...any) error) error {
+	err := s.db.Each(ctx, `SELECT entity, parent, environment, owners, folders, how, uses, message, since, standing, looked_at, next_at, tries, gone FROM entities WHERE rev > ? AND rev <= ?`, []any{after, rev}, func(scan func(...any) error) error {
 		k := &kept{}
-		var uses, since, stands string
+		var owners, folders, uses, since, stands string
 		var looked, next, gone int64
-		if err := scan(&k.entity, &k.parent, &k.environment, &k.how, &uses, &k.message, &since, &stands, &looked, &next, &k.tries, &gone); err != nil {
+		if err := scan(&k.entity, &k.parent, &k.environment, &owners, &folders, &k.how, &uses, &k.message, &since, &stands, &looked, &next, &k.tries, &gone); err != nil {
 			return err
 		}
 		k.looked, k.next, k.gone = store.Time(looked), store.Time(next), gone == 1
@@ -347,6 +365,9 @@ func (s *server) follow(ctx context.Context) error {
 			}
 		}
 		if err := json.Unmarshal([]byte(since), &k.since); err != nil {
+			return err
+		}
+		if err := errors.Join(json.Unmarshal([]byte(owners), &k.owners), json.Unmarshal([]byte(folders), &k.folders)); err != nil {
 			return err
 		}
 		return json.Unmarshal([]byte(uses), &k.uses)
@@ -391,6 +412,43 @@ func (s *server) follow(ctx context.Context) error {
 	have.rev = rev
 	s.records = have
 	return nil
+}
+
+// acceptances are the RiskAcceptances that are applied, by ref.
+func (s *server) acceptances(ctx context.Context) (map[string]*acceptance, error) {
+	out := map[string]*acceptance{}
+	err := s.db.Each(ctx, `SELECT body FROM acceptances`, nil, func(scan func(...any) error) error {
+		var body string
+		if err := scan(&body); err != nil {
+			return err
+		}
+		a := &acceptance{}
+		if err := json.Unmarshal([]byte(body), a); err != nil {
+			return err
+		}
+		out[a.Ref] = a
+		return nil
+	})
+	return out, err
+}
+
+// asMap is what the catalog had when the replica that works last looked.
+func (r *records) asMap() *running.Map {
+	m := &running.Map{Targets: map[string]*running.Target{}, Repositories: map[string]*running.Repository{}, Complete: true}
+	for name := range r.subjects {
+		if strings.HasPrefix(name, "repository:") {
+			m.Repositories[name] = &running.Repository{Ref: name}
+		}
+	}
+	for ref, k := range r.entities {
+		kind, _, _ := strings.Cut(ref, ":")
+		if kind == "repository" {
+			m.Repositories[ref] = &running.Repository{Ref: ref, Owners: k.owners}
+			continue
+		}
+		m.Targets[ref] = &running.Target{Ref: ref, Kind: kind, Parent: k.parent, Environment: k.environment, Folders: k.folders, Owners: k.owners}
+	}
+	return m
 }
 
 // problems are those of k, each once.

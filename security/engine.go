@@ -105,6 +105,10 @@ type engine struct {
 	// What has to be worked out again: places first, then families.
 	places, families map[string]bool
 	basis            basis
+
+	accepted map[string]*acceptance // nil before they were read
+	seen     acceptedFrom
+	groups   *catalog.Outline
 }
 
 // basis is what all standings go by. With another one all are worked out
@@ -219,7 +223,7 @@ func (e *engine) work(ctx context.Context) error {
 	if err != nil {
 		return again(err)
 	}
-	errs := []error{e.entities(ctx, have, h.Runs, now)}
+	errs := []error{e.accept(ctx, now), e.entities(ctx, have, h.Runs, now)}
 	if have, err = s.snapshot(ctx); err != nil {
 		return again(err)
 	}
@@ -280,6 +284,10 @@ func (e *engine) entities(ctx context.Context, have records, urgent map[string]b
 		was := have.entities[ref]
 		if urgent[ref] || was == nil || !was.next.After(now) || e.looked[ref].Before(e.missedAt) {
 			jobs = append(jobs, job{t, was, urgent[ref] || was == nil})
+		} else if !slices.Equal(was.owners, t.Owners) || !slices.Equal(was.folders, t.Folders) {
+			n := *was
+			n.owners, n.folders = t.Owners, t.Folders
+			c.entities = append(c.entities, &n)
 		}
 	}
 	// Nothing goes until the catalog has listed everything.
@@ -333,7 +341,7 @@ func (e *engine) entities(ctx context.Context, have records, urgent map[string]b
 			k.looked, k.next = now, now.Add(running.Spread(lookEvery))
 			s.metrics.looks.WithLabelValues(cmp.Or(k.how, "none")).Inc()
 		}
-		k.parent, k.environment = j.t.Parent, j.t.Environment
+		k.parent, k.environment, k.owners, k.folders = j.t.Parent, j.t.Environment, j.t.Owners, j.t.Folders
 		done[i] = k
 	})
 	if ctx.Err() != nil {
@@ -670,7 +678,7 @@ func (e *engine) stand(ctx context.Context, have records, now time.Time) error {
 	if len(e.places)+len(e.families) == 0 && b == e.basis {
 		return nil
 	}
-	w := newWorld(have, &e.what, tiers, b.config, b.lists, now)
+	w := newWorld(have, &e.what, tiers, e.accepted, b.config, b.lists, now)
 	if b != e.basis {
 		for place := range w.places {
 			e.places[place] = true
@@ -726,6 +734,7 @@ func (e *engine) stand(ctx context.Context, have records, now time.Time) error {
 		return err
 	}
 	s.metrics.results(have, dayOf(now))
+	s.metrics.applied.WithLabelValues().Set(float64(len(e.accepted)))
 	return nil
 }
 

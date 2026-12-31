@@ -1,0 +1,89 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kigumi-kind: RiskAcceptance
+x-kigumi-api-version: security.kigumi/v1
+x-kigumi-icon: shield
+title: RiskAcceptance spec
+description: >
+  Why a security problem doesn't have to be fixed in some services: the risk
+  is taken until a day, the problem can't be used there, or the tool is
+  wrong. The problem then no longer counts for them, and people see who
+  decided and why. Read by the security plugin; the catalog loads it with
+  extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, problem, appliesTo, decision, reason]
+properties:
+  owner:
+    description: Who answers for the decision, a group or a user (`user:<name>`). It has to own what the decision applies to, or be a parent group of its owner.
+    type: string
+    minLength: 1
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
+  problem:
+    description: The one problem it is about, a CVE such as `CVE-2027-1234` or the id of a tool's rule. There is no wildcard.
+    type: string
+    pattern: "^[^*\\s]([^*]{0,254}[^*\\s])?$"
+  packages:
+    description: Only in these packages, as package URLs without a version, such as `pkg:deb/debian/xz-utils`. Left out, in any.
+    type: array
+    minItems: 1
+    maxItems: 50
+    uniqueItems: true
+    items: { type: string, maxLength: 300, pattern: "^pkg:[^@?#*]+/[^@?#*]+$" }
+  files:
+    description: Only in these files, from the root of the Repository. One that ends in `/` is a folder. Needed for a problem in code, so that the same mistake elsewhere still counts.
+    type: array
+    minItems: 1
+    maxItems: 50
+    uniqueItems: true
+    items: { type: string, minLength: 2, maxLength: 1024, pattern: "^[^/*][^*]*$" }
+  appliesTo:
+    description: What the decision is for, by name or with a selector.
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    maxProperties: 1
+    properties:
+      entities:
+        description: Components, Instances, Resources and Repositories. A Component stands for all its Instances.
+        type: array
+        minItems: 1
+        maxItems: 50
+        uniqueItems: true
+        items: { type: string, minLength: 1 }
+        x-kigumi-default-kind: component
+        x-kigumi-allowed-kinds: [component, instance, resource, repository]
+        x-kigumi-relation: acceptsRiskFor
+        x-kigumi-inverse-relation: riskAcceptedBy
+      match:
+        description: >
+          An entity selector with `kinds`. Of what it selects, the decision
+          is only for what the owner owns. `me` and `my-groups` are not
+          allowed.
+        $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+        required: [kinds]
+        properties:
+          kinds:
+            description: Kinds, such as `component`.
+            type: array
+            minItems: 1
+            items: { enum: [component, instance, resource, repository] }
+  decision:
+    description: "`acceptRisk` takes the risk until a day. `notAffected`: the problem can't be used there. `falsePositive`: the tool is wrong."
+    enum: [acceptRisk, notAffected, falsePositive]
+  reason:
+    description: Why, for whoever looks at it later.
+    type: string
+    minLength: 1
+    maxLength: 500
+  until:
+    description: The last day it counts, such as `2027-03-31`. Needed for `acceptRisk`.
+    type: string
+    format: date
+  link:
+    description: A page with more, such as the entry in your risk register.
+    type: string
+    maxLength: 500
+    pattern: "^https://"

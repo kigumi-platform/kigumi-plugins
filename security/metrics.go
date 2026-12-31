@@ -22,6 +22,9 @@ type securityMetrics struct {
 	late        *prometheus.GaugeVec
 	images      *prometheus.GaugeVec
 	waiting     *prometheus.GaugeVec
+	decided     *prometheus.GaugeVec
+	applied     *prometheus.GaugeVec
+	validations *prometheus.CounterVec
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -38,10 +41,16 @@ func (s *server) initMetrics() {
 		open:        r.Gauge("open_problems", "Open problems of all components, resources and repositories, by level: fixNow, fixSoon, plan or later. One that several have counts for each. Only the replica that does the work has it.", "level"),
 		late:        r.Gauge("late_problems", "Those of them past their due date. Only the replica that does the work has it."),
 		images:      r.Gauge("images", "Images that run, by whether a source has a scan of them: true or false. Only the replica that does the work has it.", "scanned"),
+		decided:     r.Gauge("decided_problems", "Problems that don't count because somebody decided so, by where: acceptance (a RiskAcceptance) or tool. Only the replica that does the work has it.", "by"),
+		applied:     r.Gauge("acceptances", "RiskAcceptances that are applied. Only the replica that does the work has it."),
+		validations: r.Counter("validations_total", "entity-validator.v1 validate requests with a RiskAcceptance, by mode: load (the catalog, as it loads) or check (a proposed change).", "mode"),
 		waiting:     r.Gauge("waiting", "What is due but has to wait for the next step, by what: entities, subjects (images and entities to ask sources about), places (whose dates to bring up to date) or standings.", "what"),
 	}
 	for _, x := range []string{running.Deployed, running.Newest, "none", "error"} {
 		m.looks.WithLabelValues(x)
+	}
+	for _, mode := range []string{"load", "check"} {
+		m.validations.WithLabelValues(mode)
 	}
 	for _, name := range listNames {
 		for _, x := range []string{"new", "unchanged", "refused", "error"} {
@@ -54,7 +63,7 @@ func (s *server) initMetrics() {
 
 // forget drops what only the replica that works has.
 func (m *securityMetrics) forget() {
-	for _, g := range []*prometheus.GaugeVec{m.open, m.late, m.images, m.waiting} {
+	for _, g := range []*prometheus.GaugeVec{m.open, m.late, m.images, m.waiting, m.decided, m.applied} {
 		g.Reset()
 	}
 }
@@ -83,12 +92,16 @@ func (m *securityMetrics) results(have records, today day) {
 		n.FixSoon += k.standing.FixSoon
 		n.Plan += k.standing.Plan
 		n.Later += k.standing.Later
+		n.Accepted += k.standing.Accepted
+		n.InTools += k.standing.InTools
 		l, _ := k.standing.late(today)
 		late += l
 	}
 	for l, c := range map[level]int{fixNow: n.FixNow, fixSoon: n.FixSoon, plan: n.Plan, later: n.Later} {
 		m.open.WithLabelValues(l.String()).Set(float64(c))
 	}
+	m.decided.WithLabelValues("acceptance").Set(float64(n.Accepted))
+	m.decided.WithLabelValues("tool").Set(float64(n.InTools))
 	m.late.WithLabelValues().Set(float64(late))
 	scanned := 0
 	for _, ok := range images {

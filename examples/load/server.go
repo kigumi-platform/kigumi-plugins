@@ -62,7 +62,7 @@ plugins:
     run: %[4]s/catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [%[4]s/permission-rbac/schemas, %[4]s/notify-webhook/schemas, %[4]s/notifications/schemas, %[4]s/catalog-validation/schemas, %[4]s/scorecards/schemas, %[4]s/catalog-defaults/schemas, %[4]s/end-of-life/schemas]
+      extraKindSchemas: [%[4]s/permission-rbac/schemas, %[4]s/notify-webhook/schemas, %[4]s/notifications/schemas, %[4]s/catalog-validation/schemas, %[4]s/scorecards/schemas, %[4]s/catalog-defaults/schemas, %[4]s/end-of-life/schemas, %[4]s/security/schemas]
       globalNamespaces: [kigumi-system]
       entityPage:
         layouts:
@@ -74,7 +74,7 @@ plugins:
   - {name: catalog-validation, run: %[4]s/catalog-validation/bin/catalog-validation, requires: [catalog.v1]}
   - {name: scorecards, run: %[4]s/scorecards/bin/scorecards, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system]}}
   - {name: end-of-life, run: %[4]s/end-of-life/bin/end-of-life, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system], dates: {source: file, file: {path: company/dates.json}}}}
-  - {name: security, run: %[4]s/security/bin/security, requires: [catalog.v1], config: {kev: {source: off}, epss: {source: off}}}
+  - {name: security, run: %[4]s/security/bin/security, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system], kev: {source: off}, epss: {source: off}}}
   - {name: catalog-api-docs, run: %[4]s/catalog-api-docs/bin/catalog-api-docs, config: {entityTab: {match: {kinds: [component, system]}}}}
   - {name: api-docs, run: %[4]s/api-docs/bin/api-docs}
   - {name: docs, run: %[4]s/docs/bin/docs, config: {index: {refresh: 10s}}}

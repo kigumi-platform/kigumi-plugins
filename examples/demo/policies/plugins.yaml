@@ -133,14 +133,15 @@ spec:
       permissions: [software-source.software.read]
       resources: {types: [catalog-entity], kinds: [component, instance, resource]}
 ---
-# What runs where, and which environments are production.
+# What runs where, whose it is, which environments are production, and which
+# risks are accepted.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: security-reads-services}
 spec:
   role: plugin-reader
   plugins: [security]
-  resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment]}
+  resources: {types: [catalog-entity], kinds: [component, instance, resource, repository, environment, group, riskacceptance.security.kigumi]}
 ---
 # It reads what is deployed, the tags and digests of images, and what was
 # found in images, services and code.

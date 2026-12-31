@@ -35,9 +35,13 @@ type standing struct {
 	// Due are how many problems are due on each day, so that who is late can
 	// be told on any later day.
 	Due map[day]int `json:"due,omitempty"`
+	// Outcomes are what became of the RiskAcceptances that are about one of
+	// its problems, by ref.
+	Outcomes map[string]outcome `json:"outcomes,omitempty"`
 }
 
-// counts are the problems by what matters of them.
+// counts are the open problems by what matters of them, and how many don't
+// count because somebody decided so.
 type counts struct {
 	FixNow   int `json:"fixNow,omitempty"`
 	FixSoon  int `json:"fixSoon,omitempty"`
@@ -46,6 +50,8 @@ type counts struct {
 	Critical int `json:"critical,omitempty"`
 	High     int `json:"high,omitempty"`
 	Secrets  int `json:"secrets,omitempty"`
+	Accepted int `json:"accepted,omitempty"` // by a RiskAcceptance
+	InTools  int `json:"inTools,omitempty"`  // decided in the tool that found it
 }
 
 // late is how many problems are past their due day, and by how many days at
@@ -77,15 +83,22 @@ type stands struct {
 	*problem
 	level level
 	due   day
+	by    string // who decided that it needs no fix: a RiskAcceptance's ref or inTool, "" for nobody
 }
+
+const inTool = "tool"
 
 type judged map[string]*stands
 
-// add adds a problem, or what is worse of it when it is there.
-func (j judged) add(p *problem, l level, due day) {
+// add adds a problem, or what is worse of it when it is there. One that is
+// open somewhere is open.
+func (j judged) add(p *problem, l level, due day, by string) {
 	was := j[p.Key]
-	if was == nil {
-		j[p.Key] = &stands{p, l, due}
+	if was == nil || was.by != "" && by == "" {
+		j[p.Key] = &stands{p, l, due, by}
+		return
+	}
+	if was.by == "" && by != "" {
 		return
 	}
 	n := *was
@@ -102,6 +115,13 @@ func (j judged) add(p *problem, l level, due day) {
 func (j judged) count(to *standing) {
 	to.Due = map[day]int{}
 	for _, p := range j {
+		if p.by == inTool {
+			to.InTools++
+			continue
+		} else if p.by != "" {
+			to.Accepted++
+			continue
+		}
 		switch p.level {
 		case fixNow:
 			to.FixNow++
@@ -185,6 +205,7 @@ type world struct {
 	places   map[string]map[string]bool // the subjects of each place
 	usedBy   map[string]map[string]bool // the families that have what is in a place
 	tiers    map[string]string
+	accepted map[string][]*acceptance // those for each entity
 	owners   map[string]func(string) []string
 	config   *config
 	lists    *lists
@@ -202,9 +223,16 @@ func put(m map[string]map[string]bool, at, what string) {
 }
 
 // newWorld finds who has what in it.
-func newWorld(have records, what *running.Map, tiers map[string]string, c *config, l *lists, now time.Time) *world {
+func newWorld(have records, what *running.Map, tiers map[string]string, accepted map[string]*acceptance, c *config, l *lists, now time.Time) *world {
 	w := &world{records: have, what: what, inside: map[string][]string{}, places: map[string]map[string]bool{}, usedBy: map[string]map[string]bool{},
-		tiers: tiers, owners: map[string]func(string) []string{}, config: c, lists: l, today: dayOf(now), now: now}
+		tiers: tiers, accepted: map[string][]*acceptance{}, owners: map[string]func(string) []string{}, config: c, lists: l, today: dayOf(now), now: now}
+	for _, name := range slices.Sorted(maps.Keys(accepted)) {
+		if a := accepted[name]; !a.over(w.today) {
+			for _, ref := range a.Entities {
+				w.accepted[ref] = append(w.accepted[ref], a)
+			}
+		}
+	}
 	for ref, k := range have.entities {
 		if strings.HasPrefix(ref, "repository:") {
 			continue
@@ -261,7 +289,8 @@ type member struct {
 	images judged // what is in the images it runs
 	own    judged // what was found in itself, or its code
 	stands standing
-	lost   bool // nobody could tell for too long what it runs
+	all    map[string]outcome // of its RiskAcceptances
+	lost   bool               // nobody could tell for too long what it runs
 	// ownScan is the newest scan of itself for vulnerabilities.
 	ownScan time.Time
 	// searched says that all its code was scanned for secrets.
@@ -304,8 +333,28 @@ func (w *world) searched(k *subject, folder string) bool {
 	return false
 }
 
-// judgeAll adds what k has to j, as it is for an entity that has it since.
-func (w *world) judgeAll(ctx context.Context, j judged, k *subject, place string, from since, at where, only func(*problem) bool) error {
+// decide tells who decided that p needs no fix in the entity of k, "" for
+// nobody, and notes what became of each RiskAcceptance about it.
+func (w *world) decide(k *kept, all map[string]outcome, p *problem, l level, reached day) (by string) {
+	for _, a := range slices.Concat(w.accepted[k.entity], w.accepted[k.parent]) {
+		if !a.about(p) {
+			continue
+		}
+		o := a.counts(p, l, reached, w.today, w.config)
+		note(all, a.Ref, o)
+		if o.Why == "" && by == "" {
+			by = a.Ref
+		}
+	}
+	if by == "" && p.Decision != nil && w.config.byTool(l) {
+		return inTool
+	}
+	return by
+}
+
+// judgeAll adds what k has to j, as it is for the entity of, that has it
+// since.
+func (w *world) judgeAll(ctx context.Context, of *kept, all map[string]outcome, j judged, k *subject, place string, from since, at where, only func(*problem) bool) error {
 	if k == nil {
 		return nil
 	}
@@ -327,7 +376,7 @@ func (w *world) judgeAll(ctx context.Context, j judged, k *subject, place string
 			c.see(marksOf(p, w.lists, w.config), w.today)
 		}
 		l, due := judge(c, &from, at, w.config.within())
-		j.add(p, l, due)
+		j.add(p, l, due, w.decide(of, all, p, l, reached(c, &from, at, l)))
 	}
 	return nil
 }
@@ -362,7 +411,7 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 		if k == nil {
 			continue
 		}
-		m := &member{k: k, since: maps.Clone(k.since), images: judged{}, own: judged{}, scans: map[string]time.Time{}}
+		m := &member{k: k, since: maps.Clone(k.since), images: judged{}, own: judged{}, all: map[string]outcome{}, scans: map[string]time.Time{}}
 		if m.since == nil {
 			m.since = map[string]since{}
 		}
@@ -381,7 +430,7 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 			for _, u := range k.uses {
 				image := w.subjects[u.Pinned()]
 				m.scans[cmp.Or(u.Pinned(), u.Image)] = w.newestScan(image)
-				if err := w.judgeAll(ctx, m.images, image, u.Name(), here(u.Name()), at, nil); err != nil {
+				if err := w.judgeAll(ctx, k, m.all, m.images, image, u.Name(), here(u.Name()), at, nil); err != nil {
 					return nil, err
 				}
 			}
@@ -389,7 +438,7 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 		}
 		itself := w.subjects[r]
 		m.ownScan = w.newestScan(itself)
-		if err := w.judgeAll(ctx, m.own, itself, r, own, at, nil); err != nil {
+		if err := w.judgeAll(ctx, k, m.all, m.own, itself, r, own, at, nil); err != nil {
 			return nil, err
 		}
 		m.searched = w.searched(itself, "")
@@ -402,7 +451,7 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 					continue
 				}
 				done[f.Repository] = true
-				err := w.judgeAll(ctx, m.own, code, f.Repository, here(f.Repository), at, func(p *problem) bool { return slices.Contains(owners(fileOf(p, code)), r) })
+				err := w.judgeAll(ctx, k, m.all, m.own, code, f.Repository, here(f.Repository), at, func(p *problem) bool { return slices.Contains(owners(fileOf(p, code)), r) })
 				if err != nil {
 					return nil, err
 				}
@@ -431,14 +480,18 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 // the newest image in a registry only while nothing is.
 func (w *world) settle(ms []*member, m *member) *standing {
 	st := &standing{At: w.now, Searched: m.searched}
+	st.Outcomes = map[string]outcome{}
 	all, scans := judged{}, map[string]time.Time{}
 	deployed := slices.ContainsFunc(ms, func(m *member) bool { return m.stands.How == running.Deployed })
 	lost := false
 	for _, x := range ms {
 		lost = lost || x.lost
+		for ref, o := range x.all {
+			note(st.Outcomes, ref, o)
+		}
 		if x == m || x.stands.How != running.Newest {
 			for _, p := range x.own {
-				all.add(p.problem, p.level, p.due)
+				all.add(p.problem, p.level, p.due, p.by)
 			}
 		}
 		if deployed && x.stands.How != running.Deployed || !deployed && x != m {
@@ -447,7 +500,7 @@ func (w *world) settle(ms []*member, m *member) *standing {
 		st.How = x.stands.How
 		maps.Copy(scans, x.scans)
 		for _, p := range x.images {
-			all.add(p.problem, p.level, p.due)
+			all.add(p.problem, p.level, p.due, p.by)
 		}
 	}
 	if len(scans) == 0 && !m.ownScan.IsZero() {
@@ -484,14 +537,17 @@ func (w *world) repository(ctx context.Context, ref string) ([]*kept, error) {
 	if k != nil {
 		*n = *k
 	}
+	if r := w.what.Repositories[ref]; r != nil {
+		n.owners = r.Owners
+	}
 	from := n.since[""]
 	from.at(inProduction, w.today)
 	n.since = map[string]since{"": from}
-	j := judged{}
-	if err := w.judgeAll(ctx, j, code, ref, from, inProduction, func(p *problem) bool { return len(owners(fileOf(p, code))) == 0 }); err != nil {
+	j, all := judged{}, map[string]outcome{}
+	if err := w.judgeAll(ctx, n, all, j, code, ref, from, inProduction, func(p *problem) bool { return len(owners(fileOf(p, code))) == 0 }); err != nil {
 		return nil, err
 	}
-	n.standing = &standing{At: w.now, Oldest: w.newestScan(code)}
+	n.standing = &standing{Outcomes: all, At: w.now, Oldest: w.newestScan(code)}
 	n.standing.Scanned = !n.standing.Oldest.IsZero()
 	n.standing.Searched = w.searched(code, "")
 	j.count(n.standing)

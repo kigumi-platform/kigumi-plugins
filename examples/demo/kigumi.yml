@@ -232,7 +232,7 @@ plugins:
     run: ../../catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas, ../../end-of-life/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook; SoftwareSupport
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../scorecards/schemas, ../../catalog-defaults/schemas, ../../event-intake/schemas, ../../end-of-life/schemas, ../../security/schemas]   # Role, RoleBinding, Policy; Webhook, EventSubscription; NotificationPolicy; ValidationRule; Scorecard, RatingScale, ScorecardExemption; DefaultRule; IncomingWebhook; SoftwareSupport; RiskAcceptance
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:
@@ -333,6 +333,7 @@ plugins:
     run: ../../security/bin/security
     requires: [catalog.v1]
     config:
+      globalNamespaces: [kigumi-system]   # RiskAcceptances here can be for anything
       kev: {source: off}         # the demo needs no internet; leave both out for the public lists
       epss: {source: off}
 

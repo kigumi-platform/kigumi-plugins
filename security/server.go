@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
@@ -46,6 +49,9 @@ type server struct {
 	api        *http.ServeMux
 	now        func() time.Time
 	tiers      *catalog.Cache[map[string]string] // of the Environments
+	accepts    *catalog.Cache[*acceptances]
+	audit      *audit.Recorder
+	authz      *authz.Client
 
 	lists      atomic.Pointer[lists] // never nil
 	usedLists  map[string]int64      // their read_at in the database, -1 when off; only takeLists uses it
@@ -70,6 +76,9 @@ func newServer(token string, db *store.DB) *server {
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	s.lists.Store(&lists{})
 	s.tiers = &catalog.Cache[map[string]string]{What: "Environments", TTL: time.Minute, Now: func() time.Time { return s.now() }, Fetch: s.fetchTiers}
+	s.accepts = &catalog.Cache[*acceptances]{What: "RiskAcceptances", TTL: acceptancesTTL, Now: func() time.Time { return s.now() }, Fetch: s.fetchAcceptances}
+	s.audit = audit.New("", token)
+	s.authz = &authz.Client{Token: token, HTTP: s.catalog.HTTP}
 	s.health.SetSeverity(condLists, health.SeverityWarning)
 	s.health.SetSeverity(condSources, health.SeverityWarning)
 	s.health.ReadyWhen(health.Configured)
@@ -78,6 +87,8 @@ func newServer(token string, db *store.DB) *server {
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", health.TakeConfig(s.handleConfig))
+	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
+	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	(&facts.Source{Facts: offeredFacts, Read: s.readFacts}).Routes(s.api)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -86,7 +97,10 @@ func newServer(token string, db *store.DB) *server {
 }
 
 // setCore points the plugin at core.
-func (s *server) setCore(url string) { s.catalog.Core = url }
+func (s *server) setCore(url string) {
+	s.catalog.Core = url
+	s.audit, s.authz.Core = audit.New(url, s.catalog.Token), url
+}
 
 // run does the plugin's work besides answering until ctx ends.
 func (s *server) run(ctx context.Context) {
@@ -94,6 +108,7 @@ func (s *server) run(ctx context.Context) {
 	if s.catalog.Core != "" {
 		w := catalog.NewWatcher(s.catalog.Core, s.catalog.Token, catalog.WatcherOptions{})
 		s.tiers.Watch(w, "environment")
+		s.accepts.Watch(w, acceptanceKind)
 		s.events = events.NewPublisher(s.catalog.Core, s.catalog.Token)
 		s.hear(ctx, w, &wg)
 		wg.Go(func() { s.events.Run(ctx) })
@@ -241,21 +256,55 @@ func (s *server) manifest() map[string]any {
 	days := func(most int, d string) map[string]any {
 		return map[string]any{"type": "integer", "minimum": 1, "maximum": most, "description": d}
 	}
+	text := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+	event := func(what, activity, description string, more map[string]any) map[string]any {
+		data := map[string]any{
+			"problem":  text("The CVE, or the id of a tool's rule."),
+			"decision": text("acceptRisk, notAffected or falsePositive."),
+			"owner":    text("Who answers for it."),
+			"entities": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "What it is for, up to 100 of them."},
+			"total":    map[string]any{"type": "integer", "description": "How many it is for."},
+			"until":    text("The last day it counts. Left out when it has none."),
+			"link":     text("The page it links to."),
+		}
+		maps.Copy(data, more)
+		return map[string]any{"type": s.auditType(what), "class": "api_activity", "severity": "medium", "activity": activity, "resource": "catalog-entity",
+			"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": data}, "description": description}
+	}
 	return map[string]any{
+		"audit": map[string]any{"types": []map[string]any{
+			event(typeAccepted, "create", "A RiskAcceptance began to count.", nil),
+			event(typeChanged, "update", "A RiskAcceptance, or what it is for, changed.", nil),
+			event(typeEnded, "delete", "A RiskAcceptance no longer counts.", map[string]any{"why": text("expired, removed, or invalid when it can't be applied any more.")}),
+		}},
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     buildinfo.Version(),
 		"title":       "Security",
 		"description": "Tells which security problems to fix first in what each team runs, and by when, from what scanners and other tools found",
-		"provides":    []string{facts.Capability},
+		"provides":    []string{validatorCapability, facts.Capability},
 		"requires":    []string{"catalog.v1"},
-		"optional":    []string{running.Deployments, running.Registry, findings.Capability},
-		"whenDown":    map[string]string{"catalog.v1": "stale", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale"},
+		"permissions": []map[string]any{{"name": s.permRead(), "resource": "catalog-entity", "description": "See the security problems of an entity"}},
+		"optional":    []string{"permission.v1", running.Deployments, running.Registry, findings.Capability},
+		"whenDown":    map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale"},
 		"delegation":  map[string][]string{"catalog.v1": {}, running.Deployments: {}, running.Registry: {}, findings.Capability: {}},
 		"database":    true,
 		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged, running.DeploymentChanged, running.ImagePushed, findings.Changed}, "provides": []string{facts.Changed}},
 		"configSchema": object("", map[string]any{
+			"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()},
+				"description": "Namespaces whose RiskAcceptances can be for anything, and at any level. Let only the people who run kigumi write there; default is refused"},
+			"acceptance": object("Which decisions about problems count", map[string]any{
+				"maxDays": object("For how many days a risk can be accepted at most, by how urgent the problem is", map[string]any{
+					"fixNow":  days(maxAcceptFor, "At Fix now; unset, 14"),
+					"fixSoon": days(maxAcceptFor, "At Fix soon; unset, 90"),
+					"plan":    days(maxAcceptFor, "At Plan; unset, 365"),
+					"later":   days(maxAcceptFor, "At Later; unset, 365"),
+				}),
+				"platformOnly":    map[string]any{"type": "array", "uniqueItems": true, "items": map[string]any{"type": "string", "enum": levelNames[:]}, "description": "At which levels only RiskAcceptances in globalNamespaces count; unset, only fixNow. Empty for none"},
+				"fromTools":       map[string]any{"type": "boolean", "description": "Whether what somebody decided in the tool that found a problem counts; unset, true"},
+				"fromToolsFixNow": map[string]any{"type": "boolean", "description": "Whether it also counts for what is Fix now; unset, false, since nobody has to review it"},
+			}),
 			listKEV:      list("CISA's list of vulnerabilities that are known to be attacked", publicKEV),
 			listEPSS:     list("FIRST's list of how likely each vulnerability is to be attacked", publicEPSS),
 			"scanWithin": days(maxScanWithin, "For how many days a scan counts; after that the image counts as not scanned"),

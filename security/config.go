@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/download"
@@ -21,9 +22,29 @@ const (
 	defFixSoon    = 30
 	defPlan       = 90
 	maxFixWithin  = 730
+	maxAcceptFor  = 3650
+	maxGlobal     = 50
+)
+
+var (
+	namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	// defAcceptFor is for how many days a risk is accepted at most, by level.
+	defAcceptFor = [4]int{later: 365, plan: 365, fixSoon: 90, fixNow: 14}
 )
 
 type config struct {
+	GlobalNamespaces []string `json:"globalNamespaces"`
+	Acceptance       struct {
+		MaxDays struct {
+			FixNow  *int `json:"fixNow"`
+			FixSoon *int `json:"fixSoon"`
+			Plan    *int `json:"plan"`
+			Later   *int `json:"later"`
+		} `json:"maxDays"`
+		PlatformOnly    []string `json:"platformOnly"`
+		FromTools       *bool    `json:"fromTools"`
+		FromToolsFixNow bool     `json:"fromToolsFixNow"`
+	} `json:"acceptance"`
 	KEV        listConfig `json:"kev"`
 	EPSS       listConfig `json:"epss"`
 	ScanWithin *int       `json:"scanWithin"`
@@ -111,6 +132,25 @@ func (c *config) within() [4]int {
 	return [4]int{plan: *c.FixWithin.Plan, fixSoon: *c.FixWithin.FixSoon, fixNow: *c.FixWithin.FixNow}
 }
 
+// acceptFor are the days a risk can be accepted for, by level.
+func (c *config) acceptFor() []int {
+	m := &c.Acceptance.MaxDays
+	return []int{later: *m.Later, plan: *m.Plan, fixSoon: *m.FixSoon, fixNow: *m.FixNow}
+}
+
+// platformOnly are the levels at which only administrators can decide.
+func (c *config) platformOnly() (out []level) {
+	for _, name := range c.Acceptance.PlatformOnly {
+		out = append(out, level(slices.Index(levelNames[:], name)))
+	}
+	return out
+}
+
+// byTool says whether what somebody decided in a tool counts at level l.
+func (c *config) byTool(l level) bool {
+	return *c.Acceptance.FromTools && (l != fixNow || c.Acceptance.FromToolsFixNow)
+}
+
 func parseConfig(raw []byte) (*config, error) {
 	c := &config{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -129,7 +169,12 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		return nil
 	}
-	err := errors.Join(c.KEV.check(listKEV, publicKEV), c.EPSS.check(listEPSS, publicEPSS),
+	accept := &c.Acceptance
+	err := errors.Join(number("acceptance.maxDays.fixNow", &accept.MaxDays.FixNow, defAcceptFor[fixNow], maxAcceptFor),
+		number("acceptance.maxDays.fixSoon", &accept.MaxDays.FixSoon, defAcceptFor[fixSoon], maxAcceptFor),
+		number("acceptance.maxDays.plan", &accept.MaxDays.Plan, defAcceptFor[plan], maxAcceptFor),
+		number("acceptance.maxDays.later", &accept.MaxDays.Later, defAcceptFor[later], maxAcceptFor),
+		c.KEV.check(listKEV, publicKEV), c.EPSS.check(listEPSS, publicEPSS),
 		number("scanWithin", &c.ScanWithin, defScanWithin, maxScanWithin), number("maxAgeDays", &c.MaxAgeDays, defMaxAgeDays, maxMaxAgeDays),
 		number("fixWithin.fixNow", &c.FixWithin.FixNow, defFixNow, maxFixWithin), number("fixWithin.fixSoon", &c.FixWithin.FixSoon, defFixSoon, maxFixWithin),
 		number("fixWithin.plan", &c.FixWithin.Plan, defPlan, maxFixWithin))
@@ -138,6 +183,29 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	if w := c.within(); w[fixNow] > w[fixSoon] || w[fixSoon] > w[plan] {
 		return nil, errors.New("invalid config: fixWithin: fixNow can't be longer than fixSoon, nor fixSoon than plan")
+	}
+	if accept.FromTools == nil {
+		yes := true
+		accept.FromTools = &yes
+	}
+	if accept.PlatformOnly == nil {
+		accept.PlatformOnly = []string{fixNow.String()}
+	}
+	for i, l := range accept.PlatformOnly {
+		if !slices.Contains(levelNames[:], l) || slices.Contains(accept.PlatformOnly[:i], l) {
+			return nil, fmt.Errorf("invalid config: acceptance.platformOnly[%d]: %q is no level, or there twice", i, l)
+		}
+	}
+	if len(c.GlobalNamespaces) > maxGlobal {
+		return nil, fmt.Errorf("invalid config: globalNamespaces: at most %d", maxGlobal)
+	}
+	for i, ns := range c.GlobalNamespaces {
+		if !namespaceRE.MatchString(ns) {
+			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: %q is not a namespace", i, ns)
+		}
+		if ns == "default" {
+			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: default cannot be global: anyone who may add an entity there could accept any risk of the company; use a namespace only those who run kigumi may write to, such as kigumi-system", i)
+		}
 	}
 	soon := &c.Levels.FixSoon
 	if soon.Likely == nil {

@@ -96,6 +96,7 @@ var classDefs = []struct{ name, def string }{
 	{"signin", "fill:#db27771f,stroke:#db2777,stroke-width:1.5px"},
 	{"plugin", "fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px"},
 	{"data", "fill:#64748b1f,stroke:#64748b,stroke-width:1.5px"},
+	{"ext", "fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3"},
 }
 
 func (d *diagram) node(id, label, class string) {
@@ -344,6 +345,7 @@ var kindDocs = map[string]struct {
 	"notify-webhook":     {"notify-webhook/README.md", true},
 	"permission-rbac":    {"permission-rbac/docs/policies.md", true},
 	"scorecards":         {"scorecards/README.md", true},
+	"security":           {"security/README.md", true},
 }
 
 func pluginKinds(t *testing.T) []pluginKind {
@@ -369,7 +371,8 @@ func pluginKinds(t *testing.T) []pluginKind {
 
 // kindClasses colour the built-in kinds a plugin's kinds name, as core's
 // How kinds connect does.
-var kindClasses = map[string]string{"Group": "core", "User": "user", "ServiceAccount": "signin", "Schedule": "data"}
+var kindClasses = map[string]string{"Group": "core", "User": "user", "ServiceAccount": "signin", "Schedule": "data",
+	"Component": "plugin", "Instance": "plugin", "Resource": "data", "Repository": "ext"}
 
 // kindsDiagram draws the relations of kinds, some of all.
 func kindsDiagram(t *testing.T, all, kinds []pluginKind) string {

@@ -34,6 +34,7 @@ type Target struct {
 	Environment  string
 	Repositories []string // of any type
 	Folders      []Folder
+	Owners       []string // by its own ownedBy
 	Archived     bool
 }
 
@@ -47,6 +48,7 @@ type Folder struct {
 type Repository struct {
 	Ref      string
 	Image    string // the name of its images, host/path, "" for one with code
+	Owners   []string
 	Archived bool
 }
 
@@ -87,20 +89,26 @@ func Read(b json.RawMessage) (*Target, *Repository, error) {
 	json.Unmarshal(e.Spec, &spec) // what isn't as the kind has it is left empty
 	kind, archived := catalogspec.KindRefOf(e.APIVersion, e.Kind), spec.Lifecycle == "archived"
 	ref := kind + ":" + strings.ToLower(e.Metadata.Namespace+"/"+e.Metadata.Name)
+	var owners []string
+	for _, r := range e.Relations {
+		if r.Type == "ownedBy" {
+			owners = append(owners, strings.ToLower(r.TargetRef))
+		}
+	}
 	if kind == "repository" {
 		if spec.Type == "git" {
-			return nil, &Repository{Ref: ref, Archived: archived}, nil
+			return nil, &Repository{Ref: ref, Owners: owners, Archived: archived}, nil
 		}
 		r, err := imageref.Parse(spec.URL)
 		if spec.Type != "oci" || spec.Purpose == purposeHelm || err != nil {
 			return nil, nil, nil
 		}
-		return nil, &Repository{Ref: ref, Image: r.Name(), Archived: archived}, nil
+		return nil, &Repository{Ref: ref, Image: r.Name(), Owners: owners, Archived: archived}, nil
 	}
 	if !slices.Contains(Kinds, kind) {
 		return nil, nil, nil
 	}
-	t := &Target{Ref: ref, Kind: kind, Archived: archived}
+	t := &Target{Ref: ref, Kind: kind, Owners: owners, Archived: archived}
 	for _, r := range e.Relations {
 		to := strings.ToLower(r.TargetRef)
 		switch r.Type {

@@ -16,6 +16,8 @@ CREATE TABLE entities (
 	entity      TEXT PRIMARY KEY,
 	parent      TEXT NOT NULL,   -- what an instance is of, or ''
 	environment TEXT NOT NULL,   -- or ''
+	owners      TEXT NOT NULL,   -- JSON
+	folders     TEXT NOT NULL,   -- JSON: of Repositories, that are its own
 	how         TEXT NOT NULL,   -- deployed, newest, or '' while no image is known
 	uses        TEXT NOT NULL,   -- JSON
 	message     TEXT NOT NULL,   -- why no image is known, or the last look failed
@@ -84,6 +86,12 @@ CREATE TABLE days (
 	day    TEXT NOT NULL,        -- in UTC; the last of the day
 	counts TEXT NOT NULL,        -- JSON
 	PRIMARY KEY (entity, day)
+);
+
+-- The RiskAcceptances that are applied.
+CREATE TABLE acceptances (
+	ref  TEXT PRIMARY KEY,
+	body TEXT NOT NULL           -- JSON
 );
 
 -- Counts up with each change, so replicas read only what is new.

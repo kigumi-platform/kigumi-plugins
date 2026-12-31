@@ -27,6 +27,7 @@ func offeredFacts() []facts.Fact {
 		fact("mostDaysLate", "Days late", "For how many days the longest overdue security problem is late. 0 when none is.", facts.Number, "days"),
 		fact("critical", "Critical problems", "Security problems a tool rates critical.", facts.Number, "problems"),
 		fact("high", "High problems", "Security problems a tool rates high, and none critical.", facts.Number, "problems"),
+		fact("accepted", "Accepted problems", "Security problems that need no fix, as somebody decided: the risk is accepted, they can't be used here, or the tool is wrong.", facts.Number, "problems"),
 		fact("secrets", "Secrets in code", "Passwords, keys and tokens found in its files.", facts.Number, "secrets"),
 	}
 }
@@ -55,7 +56,7 @@ func (s *server) readFacts(ctx context.Context, q facts.Query) (*facts.Answer, e
 		for _, f := range []struct {
 			name string
 			n    int
-		}{{"fixNow", st.FixNow}, {"fixSoon", st.FixSoon}, {"late", late}, {"mostDaysLate", most}, {"critical", st.Critical}, {"high", st.High}, {"secrets", st.Secrets}} {
+		}{{"fixNow", st.FixNow}, {"fixSoon", st.FixSoon}, {"late", late}, {"mostDaysLate", most}, {"critical", st.Critical}, {"high", st.High}, {"accepted", st.Accepted + st.InTools}, {"secrets", st.Secrets}} {
 			known := st.Scanned
 			if f.name == "secrets" {
 				known = st.Searched

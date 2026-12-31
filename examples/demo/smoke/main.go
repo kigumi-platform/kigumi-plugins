@@ -3132,21 +3132,24 @@ func sentSBOM(alice *user) {
 	// The same job sends what its scanner found.
 	const scans = "/api/scan-upload/scans"
 	scan := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": map[string]any{"tools": []any{map[string]any{"name": "smoke"}}},
-		"vulnerabilities": []any{map[string]any{"id": "CVE-2026-0001", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}}}}
-	if b := string(ci.postJSON(scans+"?entity=component:default/payments&category=smoke", scan, http.StatusCreated)); !strings.Contains(b, `"findings":1`) {
-		fail(ci, http.MethodPost, scans, "not one problem: "+b)
+		"vulnerabilities": []any{map[string]any{"id": "CVE-2026-0001", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}},
+			map[string]any{"id": "CVE-2026-0002", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}}}}
+	if b := string(ci.postJSON(scans+"?entity=component:default/payments&category=smoke", scan, http.StatusCreated)); !strings.Contains(b, `"findings":2`) {
+		fail(ci, http.MethodPost, scans, "not two problems: "+b)
 	}
 	if b := string(alice.get(scans + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
 		fail(alice, http.MethodGet, scans, "not who sent it: "+b)
 	}
 	ci.postJSON(scans+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), scan, http.StatusForbidden)
-	openProblems(1) // the security plugin reads it, and works out what it means
+	securityProblems("open", 1)    // the security plugin reads it, and works out what it means
+	securityProblems("decided", 1) // by the RiskAcceptance payments-left-pad
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
 }
 
-// openProblems waits until the security plugin counts at least n of them.
-func openProblems(n float64) {
-	re := regexp.MustCompile(`(?m)^security_open_problems\{[^}]*\} ([0-9.e+]+)$`)
+// securityProblems waits until the security plugin counts at least n problems
+// that are open or decided.
+func securityProblems(what string, n float64) {
+	re := regexp.MustCompile(`(?m)^security_` + what + `_problems\{[^}]*\} ([0-9.e+]+)$`)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(300 * time.Millisecond) {
 		all := 0.0
 		for _, m := range re.FindAllStringSubmatch(scrape(), -1) {
@@ -3157,7 +3160,7 @@ func openProblems(n float64) {
 			return
 		}
 		if time.Now().After(deadline) {
-			failed(fmt.Sprintf("the security plugin counts %v open problems, want at least %v", all, n))
+			failed(fmt.Sprintf("the security plugin counts %v %s problems, want at least %v", all, what, n))
 			return
 		}
 	}

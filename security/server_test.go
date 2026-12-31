@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -29,7 +30,7 @@ func TestProtocol(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("without a token: %d", rec.Code)
 	}
-	for _, path := range []string{"/_kigumi/manifest", "/_kigumi/metrics", "/_kigumi/cap/fact-source.v1/facts"} {
+	for _, path := range []string{"/_kigumi/manifest", "/_kigumi/metrics", "/_kigumi/cap/fact-source.v1/facts", "/_kigumi/cap/entity-validator.v1/kinds"} {
 		if rec := call(s, "GET", path, ""); rec.Code != 200 {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
 		}
@@ -57,7 +58,11 @@ func TestConfig(t *testing.T) {
 		t.Errorf("no severities: %v", err)
 	}
 	for raw, field := range map[string]string{
-		`{"x": 1}`:                           `"x"`,
+		`{"x": 1}`:                                   `"x"`,
+		`{"globalNamespaces": ["default"]}`:          "globalNamespaces[0]",
+		`{"globalNamespaces": ["A b"]}`:              "globalNamespaces[0]",
+		`{"acceptance": {"maxDays": {"fixNow": 0}}}`: "acceptance.maxDays.fixNow",
+		`{"acceptance": {"platformOnly": ["now"]}}`:  "acceptance.platformOnly[0]",
 		`{} {}`:                              "trailing",
 		`{"kev": {"source": "ftp"}}`:         "kev.source",
 		`{"kev": {"source": "file"}}`:        "kev.file.path",
@@ -99,7 +104,7 @@ func TestMetricsDocumented(t *testing.T) {
 func TestOutages(t *testing.T) {
 	defer func(d time.Duration) { running.AskFor = d }(running.AskFor)
 	running.AskFor = time.Second
-	w := newTestWorld(t, storeOf(t), shop()...)
+	w := newTestWorld(t, storeOf(t), owned()...)
 	image := imageName + "@" + digest("a")
 	w.deploy(prod, "1.0", digest("a"))
 	w.scan("scans", image, vulnerabilities, vuln("CVE-2026-1000", findings.Critical, "a@1"))
@@ -128,8 +133,15 @@ func TestOutages(t *testing.T) {
 			w.e.step(t.Context())
 		},
 	}
+	check := plugintest.Outage{Before: w.s.authz.Reset, Request: func() *http.Request {
+		b, _ := json.Marshal(map[string]any{"mode": "check", "entities": []any{accepts("a", "default", nil)}})
+		r := httptest.NewRequest("POST", "/_kigumi/cap/entity-validator.v1/validate", strings.NewReader(string(b)))
+		r.Header.Set("X-Kigumi-Identity", "alice")
+		return r
+	}}
 	coretest.Outages(t, contracts, w.s, faults, map[string]plugintest.Outage{
-		"catalog.v1": stands, running.Deployments: stands, running.Registry: stands, findings.Capability: stands,
+		"permission.v1": check,
+		"catalog.v1":    stands, running.Deployments: stands, running.Registry: stands, findings.Capability: stands,
 	})
 }
 

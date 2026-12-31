@@ -28,7 +28,7 @@ import (
 
 const testToken = "test-token"
 
-var contracts = plugintest.New(testToken).Provides(facts.Capability).Config("README.md")
+var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability).Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -134,6 +134,31 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		names("deployer")
 	case path == "providers/"+findings.Capability:
 		names(w.sources...)
+	case capability == "catalog.v1" && rest == "outline":
+		writeJSON(rw, 200, map[string]any{"complete": !w.partly, "items": []any{
+			map[string]any{"ref": "group:default/shop", "title": "Shop", "ancestors": []string{}},
+			map[string]any{"ref": "group:default/team-web", "title": "Web", "ancestors": []string{"group:default/shop"}},
+			map[string]any{"ref": "group:default/team-api", "title": "API", "ancestors": []string{"group:default/shop"}}}})
+	case capability == "catalog.v1" && rest == "entities/query": // by kinds alone
+		var q struct {
+			Selector struct{ Kinds []string }
+		}
+		json.Unmarshal(body, &q)
+		items := []any{}
+		for _, e := range w.entities {
+			if slices.Contains(q.Selector.Kinds, catalogspec.KindRefOf(e["apiVersion"].(string), e["kind"].(string))) {
+				items = append(items, e)
+			}
+		}
+		writeJSON(rw, 200, map[string]any{"items": items, "total": len(items), "complete": !w.partly})
+	case capability == "permission.v1": // alice may see everything
+		var q struct{ Checks []any }
+		json.Unmarshal(body, &q)
+		results := []any{}
+		for range q.Checks {
+			results = append(results, map[string]any{"allow": r.Header.Get("X-Kigumi-Identity") == "alice"})
+		}
+		writeJSON(rw, 200, map[string]any{"results": results})
 	case capability == "catalog.v1" && rest == "entities":
 		items := []any{}
 		for _, e := range w.entities {

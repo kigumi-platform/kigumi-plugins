@@ -134,6 +134,21 @@ func (s *since) at(w where, today day) {
 	}
 }
 
+// reached is the day on which the problem of c became as urgent as l there.
+func reached(c *clock, s *since, w where, l level) day {
+	out := day(0)
+	for m := range marks {
+		for i := range w + 1 {
+			if c.On[m] != 0 && levelOf[m][i] == l {
+				if d := max(c.On[m], s.From[i]); out == 0 || d < out {
+					out = d
+				}
+			}
+		}
+	}
+	return max(out, c.First)
+}
+
 // judge is how urgent the problem of c is for an entity, and its due day, 0
 // for none. The days count from when the problem got a mark there, or from
 // when the entity got it, whichever is later. Of all that led to a due day
