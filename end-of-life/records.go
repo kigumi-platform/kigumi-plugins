@@ -11,24 +11,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
-// How an entity's images are known.
-const (
-	howDeployed = "deployed" // a deploy tool says that they run
-	howNewest   = "newest"   // only the newest in its registry
-)
-
 // historyDays is for how long how entities stood is kept.
 const historyDays = 400
-
-// use is an image an entity runs.
-type use struct {
-	Image  string `json:"image"` // with its tag
-	Digest string `json:"digest,omitempty"`
-	// ByTag says that the digest is the one the tag had when the
-	// deployment was first seen.
-	ByTag      bool   `json:"byTag,omitempty"`
-	Deployment string `json:"deployment,omitempty"` // plugin and id
-}
 
 // kept is what is kept of an entity.
 type kept struct {

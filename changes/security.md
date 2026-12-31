@@ -1,0 +1,4 @@
+### Added
+
+- **security:** a new plugin that tells which security problems to fix first in what each team runs, and by when. It puts together what all your scanners found, and offers it to scorecards as facts. Its pages come later. See [its README](../security/README.md).
+- **Go SDK:** `running` finds which images each service runs, and `download` reads a public list when it changed. See [the SDK's docs](../sdk/docs/providing.md#running).

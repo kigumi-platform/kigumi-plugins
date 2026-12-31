@@ -287,7 +287,7 @@ func TestTrend(t *testing.T) {
 	p := shop(t)
 	p.now = p.now.AddDate(0, 0, 2)
 	p.live[prod] = deployedAs("3", "2.0", img("ghcr.io/acme/web:2.0", digest("b")))
-	p.s.pending.add(&p.s.pending.runs, prod)
+	p.s.pending.Run(prod)
 	p.step()
 	p.step()
 	got := ask[overview](p, "/api/end-of-life/overview").Trend

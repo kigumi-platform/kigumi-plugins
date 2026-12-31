@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -13,14 +11,11 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
-	"net/http"
-	"net/url"
 	"os"
-	"strconv"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/download"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
 
@@ -90,9 +85,8 @@ func (c *datesConfig) check() error {
 		if c.URL.Address == "" {
 			c.URL.Address = publicDates
 		}
-		u, err := url.Parse(c.URL.Address)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			return errors.New("dates.url.address: an https address without a password in it")
+		if err := download.CheckAddress(c.URL.Address); err != nil {
+			return fmt.Errorf("dates.url.address: %w", err)
 		}
 	case sourceFile:
 		if c.File.Path == "" {
@@ -311,58 +305,16 @@ func readDatesFile(path string) (*dates, error) {
 }
 
 // download reads the dates from their address; nil when they are still
-// those of etag. The request tells nothing about who asks.
+// those of etag.
 func (s *server) download(ctx context.Context, c *datesConfig, known string) (d *dates, etag string, wait time.Duration, err error) {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	defer tr.CloseIdleConnections()
-	if c.URL.CAFile != "" {
-		pem, err := os.ReadFile(c.URL.CAFile)
-		if err != nil {
-			return nil, "", 0, fmt.Errorf("dates.url.caFile: %w", err)
-		}
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			pool = x509.NewCertPool()
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, "", 0, errors.New("dates.url.caFile has no certificate")
-		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	etag, _, err = download.Read(ctx, download.From{Address: c.URL.Address, CAFile: c.URL.CAFile, Accept: "application/json", ETag: known}, func(r io.Reader) (err error) {
+		d, err = readDates(r)
+		return err
+	})
+	if later := (*download.Later)(nil); errors.As(err, &later) {
+		wait = later.Wait
 	}
-	hc := &http.Client{Transport: logs.Transport(tr), CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || req.URL.Scheme != "https" {
-			return errors.New("redirected too often, or to a page without TLS")
-		}
-		return nil
-	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL.Address, nil)
-	if err != nil {
-		return nil, "", 0, err
-	}
-	req.Header.Set("User-Agent", "kigumi")
-	req.Header.Set("Accept", "application/json")
-	if known != "" {
-		req.Header.Set("If-None-Match", known)
-	}
-	res, err := hc.Do(req)
-	if err != nil {
-		return nil, "", 0, err
-	}
-	defer res.Body.Close()
-	switch {
-	case res.StatusCode == http.StatusNotModified && known != "":
-		return nil, known, 0, nil
-	case res.StatusCode != http.StatusOK:
-		if n, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && n > 0 {
-			wait = min(time.Duration(min(n, 86400))*time.Second, readEvery)
-		}
-		return nil, "", wait, fmt.Errorf("%s answered %s", c.URL.Address, res.Status)
-	}
-	if etag = res.Header.Get("ETag"); len(etag) > 200 {
-		etag = ""
-	}
-	d, err = readDates(res.Body)
-	return d, etag, 0, err
+	return d, etag, wait, err
 }
 
 func packDates(d *dates) ([]byte, error) {

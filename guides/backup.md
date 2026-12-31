@@ -43,6 +43,7 @@ Plugins that aren't listed here keep nothing.
 | `scorecards` | `store.db` | How each entity does on each scorecard, when that changed, the last facts, and what owners were told | Yes | Results are worked out again, the history is gone; owners may be told of near dates again |
 | `secrets` | `store.db` | What owners were told of their secrets, by name; never a value | No | Owners are told of open problems again |
 | `scan-upload` | `store.db` | The SBOMs and scan results that were sent, and by whom | Yes | What was sent is not known until CI sends it again |
+| `security` | `store.db` | The last public lists, which images run, what was found in them, since when each problem is known, and how each service stood in the past | Yes | The findings are read again within a day; every problem counts as new, so due dates start again; the past is empty |
 | `workflows` | `store.db` | The runs, events and approvals that Workflow triggers follow or wait for, how far each plugin's events were read, and what triggers decided in the last week, with git host logins | Yes | What waited starts no runs; changes, pushes and events heard while it was lost start none either; pull requests from forks have to be updated to ask again; trigger activity starts empty |
 | `workflow-dagu` | `store.db` | Who paused each schedule, why and until when, and the runs already told of | Yes | Paused schedules stay paused in Dagu, without who or why; runs finished while it was lost may be told twice |
 

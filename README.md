@@ -110,6 +110,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
 | [end-of-life](end-of-life/README.md) | Tells which services run software that is out of support, or soon will be |
 | [software-source-prometheus](software-source-prometheus/README.md) | Finds the versions of databases and clusters in the metrics of [Prometheus](https://prometheus.io) |
+| [security](security/README.md) | Tells which security problems to fix first in what each team runs, and by when |
 | [scan-upload](scan-upload/README.md) | Takes the results of security scanners, and SBOMs, from CI or by hand |
 
 ### Workflows and deployments

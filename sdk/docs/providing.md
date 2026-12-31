@@ -179,6 +179,48 @@ ref.Tagged() // docker.io/library/nginx:1.28
 ref.Pinned() // host/path@digest, or "" without a digest
 ```
 
+## `running`
+
+Finds which images a Component, Instance or Resource runs, from the plugins that know deployments (`deployment-source.v1`). For what was never deployed, it finds the newest image in its registry:
+
+```go
+finder := &running.Finder{Core: s.core, Plugin: "The security plugin"}
+
+var what running.Map // what the catalog has that can run something
+err := what.List(ctx, catalogClient, time.Now())
+
+tools, err := finder.Providers(ctx, running.Deployments)
+target := what.Targets["component:default/web"]
+found, err := finder.Look(ctx, tools, target, what.Images(target), before)
+for _, u := range found.Uses {
+	use(u.Pinned()) // by its digest, "" when that isn't known
+}
+```
+
+- **`found.How`** is `running.Deployed`, `running.Newest`, or `""` when no image is known. `found.Message` then says why.
+- **An error** means that a plugin is away. Keep what you knew, and try again after `running.Backoff`.
+- **`before`** is what `Look` found the last time. It is used again when nothing changed, so the registry is asked less.
+- **`running.Hints`** collects what events told of until you get to it. When there is too much, it says to look at everything.
+- **`what.Owners(ref)`** tells which services a file in a Repository belongs to.
+
+The plugin asks as itself, so it needs `deployment-source.history.read`, `registry.tag.read` and `registry.image.read`.
+
+## `download`
+
+Reads a public list from an `https` address, only when it changed:
+
+```go
+etag, changed, err := download.Read(ctx, download.From{Address: url, ETag: last}, func(r io.Reader) error {
+	return parse(r) // set a limit of your own
+})
+var later *download.Later
+if errors.As(err, &later) {
+	wait(later.Wait) // the server asked to be left alone for so long
+}
+```
+
+A request tells nothing about who asks. `CAFile` adds certificate authorities, such as those of a mirror. The usual proxy variables work.
+
 ## `workflowfields`
 
 For workflow engines. It checks what a person gave a Workflow's entity fields, as `workflow.v1` says every engine must:

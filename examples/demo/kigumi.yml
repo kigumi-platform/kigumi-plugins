@@ -329,6 +329,13 @@ plugins:
         source: file
         file: {path: data/dates.json}
 
+  - name: security               # which security problems to fix first, from the scans sent to scan-upload
+    run: ../../security/bin/security
+    requires: [catalog.v1]
+    config:
+      kev: {source: off}         # the demo needs no internet; leave both out for the public lists
+      epss: {source: off}
+
   - name: software-source-prometheus   # which PostgreSQL the receipts database runs, from its metrics
     run: ../../software-source-prometheus/bin/software-source-prometheus
     requires: [catalog.v1]

@@ -27,6 +27,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/running"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 )
@@ -127,7 +128,7 @@ type server struct {
 	usedDates atomic.Int64          // their read_at in the database; -1 for none, as configured
 	wake      chan struct{}         // the config changed
 
-	pending pending
+	pending running.Hints
 	events  *events.Publisher
 
 	recMu   sync.Mutex

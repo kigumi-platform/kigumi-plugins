@@ -389,8 +389,8 @@ func (s *server) handleSoftware(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "it runs no image with this digest")
 		return
 	}
-	image := st.images[at].pinned()
-	sources, err := s.providers(r.Context(), software.Capability)
+	image := st.images[at].Pinned()
+	sources, err := s.finder().Providers(r.Context(), software.Capability)
 	if err != nil {
 		slog.WarnContext(r.Context(), "can't tell which plugins know software", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "What the image contains can't be read right now. Try again.")

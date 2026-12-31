@@ -3140,7 +3140,27 @@ func sentSBOM(alice *user) {
 		fail(alice, http.MethodGet, scans, "not who sent it: "+b)
 	}
 	ci.postJSON(scans+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), scan, http.StatusForbidden)
+	openProblems(1) // the security plugin reads it, and works out what it means
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
+}
+
+// openProblems waits until the security plugin counts at least n of them.
+func openProblems(n float64) {
+	re := regexp.MustCompile(`(?m)^security_open_problems\{[^}]*\} ([0-9.e+]+)$`)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(300 * time.Millisecond) {
+		all := 0.0
+		for _, m := range re.FindAllStringSubmatch(scrape(), -1) {
+			v, _ := strconv.ParseFloat(m[1], 64)
+			all += v
+		}
+		if all >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			failed(fmt.Sprintf("the security plugin counts %v open problems, want at least %v", all, n))
+			return
+		}
+	}
 }
 
 // silences makes a silence for bob, extends it, changes what it mutes while

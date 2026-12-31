@@ -1,0 +1,499 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/running"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// How each entity stands. The replica that works holds the problems of what
+// runs against the clocks, the lists and the config, and keeps the counts.
+
+// standing is how an entity stands: a component or resource with all its
+// instances, each problem once.
+type standing struct {
+	At     time.Time `json:"at"`
+	How    string    `json:"how,omitempty"`
+	Images int       `json:"images,omitempty"`
+	// Unscanned are the images among them without a scan for vulnerabilities
+	// that is new enough.
+	Unscanned int `json:"unscanned,omitempty"`
+	// Scanned says that all that runs is known, and has one.
+	Scanned bool      `json:"scanned"`
+	Oldest  time.Time `json:"oldest,omitzero"` // the oldest scan that counts
+	// Searched says that all its code was scanned for secrets.
+	Searched bool `json:"searched,omitempty"`
+	counts
+	// Due are how many problems are due on each day, so that who is late can
+	// be told on any later day.
+	Due map[day]int `json:"due,omitempty"`
+}
+
+// counts are the problems by what matters of them.
+type counts struct {
+	FixNow   int `json:"fixNow,omitempty"`
+	FixSoon  int `json:"fixSoon,omitempty"`
+	Plan     int `json:"plan,omitempty"`
+	Later    int `json:"later,omitempty"`
+	Critical int `json:"critical,omitempty"`
+	High     int `json:"high,omitempty"`
+	Secrets  int `json:"secrets,omitempty"`
+}
+
+// late is how many problems are past their due day, and by how many days at
+// most.
+func (s *standing) late(today day) (n, most int) {
+	for d, c := range s.Due {
+		if d < today {
+			n += c
+			most = max(most, int(today-d))
+		}
+	}
+	return n, most
+}
+
+// sum changes when something people or scorecards see does.
+func (s *standing) sum() string {
+	if s == nil {
+		return ""
+	}
+	n := *s
+	n.At = time.Time{}
+	late, most := s.late(dayOf(s.At))
+	b, _ := json.Marshal([]any{n, late, most})
+	return string(b)
+}
+
+// stands is a problem as it is for one entity.
+type stands struct {
+	*problem
+	level level
+	due   day
+}
+
+type judged map[string]*stands
+
+// add adds a problem, or what is worse of it when it is there.
+func (j judged) add(p *problem, l level, due day) {
+	was := j[p.Key]
+	if was == nil {
+		j[p.Key] = &stands{p, l, due}
+		return
+	}
+	n := *was
+	n.level = max(n.level, l)
+	if due != 0 && (n.due == 0 || due < n.due) {
+		n.due = due
+	}
+	if p.Severity.Worse(n.Severity) {
+		n.problem = p
+	}
+	j[p.Key] = &n
+}
+
+func (j judged) count(to *standing) {
+	to.Due = map[day]int{}
+	for _, p := range j {
+		switch p.level {
+		case fixNow:
+			to.FixNow++
+		case fixSoon:
+			to.FixSoon++
+		case plan:
+			to.Plan++
+		default:
+			to.Later++
+		}
+		switch p.Severity {
+		case findings.Critical:
+			to.Critical++
+		case findings.High:
+			to.High++
+		}
+		if p.Kind == findings.Secret {
+			to.Secrets++
+		}
+		if p.due != 0 {
+			to.Due[p.due]++
+		}
+	}
+}
+
+// clockOf is the clock of p among those of a place. Another tool can have
+// brought a better name for it since, which doesn't make it new.
+func clockOf(cs map[string]*clock, p *problem) (*clock, string) {
+	if c := cs[p.Key]; c != nil {
+		return c, p.Key
+	}
+	_, pkg, ok := strings.Cut(p.Key, "|")
+	if !ok || p.Kind != findings.Vulnerability {
+		return nil, ""
+	}
+	var first *clock
+	at := ""
+	for _, a := range p.Aliases {
+		if c := cs[a+"|"+pkg]; c != nil && (first == nil || c.First < first.First) {
+			first, at = c, a+"|"+pkg
+		}
+	}
+	return first, at
+}
+
+// tick brings the clocks of a place up to date with the problems its
+// subjects have today.
+func tick(cs map[string]*clock, subjects [][]*problem, today day, l *lists, c *config) {
+	seen := map[string][marks]bool{}
+	for _, ps := range subjects {
+		for _, p := range ps {
+			has := marksOf(p, l, c)
+			for m, was := range seen[p.Key] {
+				has[m] = has[m] || was
+			}
+			if _, at := clockOf(cs, p); at != "" && at != p.Key {
+				cs[p.Key] = cs[at]
+				delete(cs, at)
+			}
+			seen[p.Key] = has
+		}
+	}
+	for key, has := range seen {
+		if cs[key] == nil {
+			cs[key] = &clock{}
+		}
+		cs[key].see(has, today)
+	}
+	for key, k := range cs {
+		if _, ok := seen[key]; !ok && k.miss(today) {
+			delete(cs, key)
+		}
+	}
+}
+
+// world is what standings are worked out from in one step.
+type world struct {
+	records
+	what     *running.Map
+	inside   map[string][]string        // the instances of each
+	places   map[string]map[string]bool // the subjects of each place
+	usedBy   map[string]map[string]bool // the families that have what is in a place
+	tiers    map[string]string
+	owners   map[string]func(string) []string
+	config   *config
+	lists    *lists
+	today    day
+	now      time.Time
+	problems func(context.Context, *subject) ([]*problem, error)
+	clocks   func(context.Context, string) (map[string]*clock, error)
+}
+
+func put(m map[string]map[string]bool, at, what string) {
+	if m[at] == nil {
+		m[at] = map[string]bool{}
+	}
+	m[at][what] = true
+}
+
+// newWorld finds who has what in it.
+func newWorld(have records, what *running.Map, tiers map[string]string, c *config, l *lists, now time.Time) *world {
+	w := &world{records: have, what: what, inside: map[string][]string{}, places: map[string]map[string]bool{}, usedBy: map[string]map[string]bool{},
+		tiers: tiers, owners: map[string]func(string) []string{}, config: c, lists: l, today: dayOf(now), now: now}
+	for ref, k := range have.entities {
+		if strings.HasPrefix(ref, "repository:") {
+			continue
+		}
+		family := cmp.Or(k.parent, ref)
+		if k.parent != "" {
+			w.inside[k.parent] = append(w.inside[k.parent], ref)
+		}
+		put(w.places, ref, ref)
+		put(w.usedBy, ref, family)
+		for _, u := range k.uses {
+			if p := u.Pinned(); p != "" {
+				put(w.places, u.Name(), p)
+				put(w.usedBy, u.Name(), family)
+			}
+		}
+		if t := what.Targets[ref]; t != nil {
+			for _, f := range t.Folders {
+				put(w.usedBy, f.Repository, family)
+			}
+		}
+	}
+	for ref, r := range what.Repositories {
+		if r.Image == "" && !r.Archived {
+			put(w.places, ref, ref)
+			put(w.usedBy, ref, ref)
+			w.owners[ref] = what.Owners(ref)
+		}
+	}
+	return w
+}
+
+// family are the entities whose standing is worked out together with ref's.
+func (w *world) family(ref string) []string {
+	return append([]string{ref}, slices.Sorted(slices.Values(w.inside[ref]))...)
+}
+
+// where is how far what an entity runs got. Production is the safe guess
+// for an environment nobody described.
+func (w *world) where(k *kept) where {
+	if k.how == running.Newest {
+		return notDeployed
+	}
+	if tier := w.tiers[k.environment]; tier != "" && tier != "production" {
+		return runs
+	}
+	return inProduction
+}
+
+// member is what is worked out of one entity of a family.
+type member struct {
+	k      *kept
+	since  map[string]since
+	images judged // what is in the images it runs
+	own    judged // what was found in itself, or its code
+	stands standing
+	lost   bool // nobody could tell for too long what it runs
+	// ownScan is the newest scan of itself for vulnerabilities.
+	ownScan time.Time
+	// searched says that all its code was scanned for secrets.
+	searched bool
+	scans    map[string]time.Time // the newest of each image, zero for none that counts
+}
+
+// newestScan is when k was last scanned for vulnerabilities, zero when that
+// is too long ago.
+func (w *world) newestScan(k *subject) (at time.Time) {
+	if k == nil {
+		return at
+	}
+	for _, a := range k.answers {
+		for _, sc := range a.Scans {
+			if slices.Contains(sc.Kinds, findings.Vulnerability) && sc.ObservedAt.After(at) {
+				at = sc.ObservedAt
+			}
+		}
+	}
+	if at.Before(w.now.AddDate(0, 0, -*w.config.ScanWithin)) {
+		return time.Time{}
+	}
+	return at
+}
+
+// searched says whether somebody looked for secrets in all of a folder
+// lately.
+func (w *world) searched(k *subject, folder string) bool {
+	if k == nil {
+		return false
+	}
+	for _, a := range k.answers {
+		for _, sc := range a.Scans {
+			if slices.Contains(sc.Kinds, findings.Secret) && !sc.ObservedAt.Before(w.now.AddDate(0, 0, -*w.config.ScanWithin)) && (sc.Path == "" || catalogspec.RepositoryPathContains(sc.Path, folder)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// judgeAll adds what k has to j, as it is for an entity that has it since.
+func (w *world) judgeAll(ctx context.Context, j judged, k *subject, place string, from since, at where, only func(*problem) bool) error {
+	if k == nil {
+		return nil
+	}
+	ps, err := w.problems(ctx, k)
+	if err != nil || len(ps) == 0 {
+		return err
+	}
+	cs, err := w.clocks(ctx, place)
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if only != nil && !only(p) {
+			continue
+		}
+		c, _ := clockOf(cs, p)
+		if c == nil { // its place is looked at next
+			c = &clock{}
+			c.see(marksOf(p, w.lists, w.config), w.today)
+		}
+		l, due := judge(c, &from, at, w.config.within())
+		j.add(p, l, due)
+	}
+	return nil
+}
+
+// fileOf is where in its Repository a problem is: its file, or the folder
+// its scan looked at.
+func fileOf(p *problem, k *subject) string {
+	if p.Location != nil {
+		return p.Location.Path
+	}
+	for _, b := range p.By {
+		if a := k.answers[b.Source]; a != nil {
+			for _, sc := range a.Scans {
+				if sc.ID == b.Scan && sc.Path != "" {
+					return sc.Path
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// work works out how ref, a component or resource, and its instances stand.
+func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
+	if strings.HasPrefix(ref, "repository:") {
+		return w.repository(ctx, ref)
+	}
+	var ms []*member
+	oldest := w.now.AddDate(0, 0, -*w.config.MaxAgeDays)
+	for _, r := range w.family(ref) {
+		k := w.entities[r]
+		if k == nil {
+			continue
+		}
+		m := &member{k: k, since: maps.Clone(k.since), images: judged{}, own: judged{}, scans: map[string]time.Time{}}
+		if m.since == nil {
+			m.since = map[string]since{}
+		}
+		ms = append(ms, m)
+		at := w.where(k)
+		here := func(place string) since {
+			s := m.since[place]
+			s.at(at, w.today)
+			m.since[place] = s
+			return s
+		}
+		own := here("")
+		if k.looked.Before(oldest) { // also never
+			m.lost = k.tries > 0
+		} else {
+			for _, u := range k.uses {
+				image := w.subjects[u.Pinned()]
+				m.scans[cmp.Or(u.Pinned(), u.Image)] = w.newestScan(image)
+				if err := w.judgeAll(ctx, m.images, image, u.Name(), here(u.Name()), at, nil); err != nil {
+					return nil, err
+				}
+			}
+			m.stands.How = k.how
+		}
+		itself := w.subjects[r]
+		m.ownScan = w.newestScan(itself)
+		if err := w.judgeAll(ctx, m.own, itself, r, own, at, nil); err != nil {
+			return nil, err
+		}
+		m.searched = w.searched(itself, "")
+		if t := w.what.Targets[r]; t != nil {
+			done := map[string]bool{}
+			m.searched = m.searched || len(t.Folders) > 0 && !slices.ContainsFunc(t.Folders, func(f running.Folder) bool { return !w.searched(w.subjects[f.Repository], f.Path) })
+			for _, f := range t.Folders {
+				owners, code := w.owners[f.Repository], w.subjects[f.Repository]
+				if owners == nil || code == nil || done[f.Repository] {
+					continue
+				}
+				done[f.Repository] = true
+				err := w.judgeAll(ctx, m.own, code, f.Repository, here(f.Repository), at, func(p *problem) bool { return slices.Contains(owners(fileOf(p, code)), r) })
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		for place, s := range m.since {
+			if w.today-s.Last >= backWithin {
+				delete(m.since, place)
+			}
+		}
+	}
+	var out []*kept
+	for i, m := range ms {
+		of := ms[i : i+1]
+		if i == 0 {
+			of = ms // with all its instances
+		}
+		n := *m.k
+		n.since, n.standing = m.since, w.settle(of, m)
+		out = append(out, &n)
+	}
+	return out, nil
+}
+
+// settle is how m stands with all of ms. What is known to run counts, and
+// the newest image in a registry only while nothing is.
+func (w *world) settle(ms []*member, m *member) *standing {
+	st := &standing{At: w.now, Searched: m.searched}
+	all, scans := judged{}, map[string]time.Time{}
+	deployed := slices.ContainsFunc(ms, func(m *member) bool { return m.stands.How == running.Deployed })
+	lost := false
+	for _, x := range ms {
+		lost = lost || x.lost
+		if x == m || x.stands.How != running.Newest {
+			for _, p := range x.own {
+				all.add(p.problem, p.level, p.due)
+			}
+		}
+		if deployed && x.stands.How != running.Deployed || !deployed && x != m {
+			continue
+		}
+		st.How = x.stands.How
+		maps.Copy(scans, x.scans)
+		for _, p := range x.images {
+			all.add(p.problem, p.level, p.due)
+		}
+	}
+	if len(scans) == 0 && !m.ownScan.IsZero() {
+		scans[m.k.entity] = m.ownScan // a tool that knows the service, not its images
+	} else {
+		st.Images = len(scans)
+	}
+	for _, at := range scans {
+		if at.IsZero() {
+			st.Unscanned++
+		} else if st.Oldest.IsZero() || at.Before(st.Oldest) {
+			st.Oldest = at
+		}
+	}
+	st.Scanned = len(scans) > 0 && st.Unscanned == 0 && !lost
+	all.count(st)
+	return st
+}
+
+// repository works out what is in files of a Repository that are in no
+// service's folder. It has a standing only when somebody scanned it.
+func (w *world) repository(ctx context.Context, ref string) ([]*kept, error) {
+	k, code, owners := w.entities[ref], w.subjects[ref], w.owners[ref]
+	scanned := false
+	if code != nil {
+		for _, a := range code.answers {
+			scanned = scanned || len(a.Scans) > 0
+		}
+	}
+	if owners == nil || k == nil && !scanned {
+		return nil, nil
+	}
+	n := &kept{entity: ref, uses: []running.Use{}}
+	if k != nil {
+		*n = *k
+	}
+	from := n.since[""]
+	from.at(inProduction, w.today)
+	n.since = map[string]since{"": from}
+	j := judged{}
+	if err := w.judgeAll(ctx, j, code, ref, from, inProduction, func(p *problem) bool { return len(owners(fileOf(p, code))) == 0 }); err != nil {
+		return nil, err
+	}
+	n.standing = &standing{At: w.now, Oldest: w.newestScan(code)}
+	n.standing.Scanned = !n.standing.Oldest.IsZero()
+	n.standing.Searched = w.searched(code, "")
+	j.count(n.standing)
+	return []*kept{n}, nil
+}

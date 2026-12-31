@@ -173,7 +173,7 @@ func (v *view) reading() bool {
 			return true
 		}
 		for _, i := range st.images {
-			if i.reported == nil && i.kept == nil && i.pinned() != "" {
+			if i.reported == nil && i.kept == nil && i.Pinned() != "" {
 				return true
 			}
 		}
