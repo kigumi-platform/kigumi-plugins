@@ -91,13 +91,55 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /teams:
+    get:
+      operationId: listEndOfLifeTeams
+      summary: How each team stood on a day
+      description: >
+        When `day` ended in UTC, by who owns what now. Only entities that are
+        still there count, and only those the user may read.
+      parameters:
+        - { $ref: "#/components/parameters/day" }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+      responses:
+        "200":
+          description: The teams, those with the most out of support first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [day, firstDay, teams, complete]
+                properties:
+                  day: { type: string, format: date }
+                  firstDay: { type: string, description: "The first day there is, or empty." }
+                  complete: { type: boolean, description: False while results may be missing. }
+                  teams:
+                    type: array
+                    items:
+                      type: object
+                      required: [entities, ended, endingSoon, unknown, supported, securityOnly, noEndAnnounced]
+                      properties:
+                        owner: { $ref: "#/components/schemas/Named" }
+                        entities: { type: integer }
+                        ended: { type: integer }
+                        endingSoon: { type: integer }
+                        unknown: { type: integer }
+                        supported: { type: integer }
+                        securityOnly: { type: integer }
+                        noEndAnnounced: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /export:
     get:
       operationId: exportEndOfLife
       summary: Download the list as CSV
-      description: Every page of what the overview lists for the same parameters, a line for each piece of software of each entity.
+      description: Every page of what the overview lists for the same parameters, a line for each piece of software of each entity. Of teams, how each stood on `day`.
       parameters:
-        - { name: show, in: query, schema: { type: string, enum: [software, entities, unknown, allowed], default: software } }
+        - { name: show, in: query, schema: { type: string, enum: [software, entities, unknown, allowed, teams], default: software } }
+        - { $ref: "#/components/parameters/day" }
         - { $ref: "#/components/parameters/owner" }
         - { $ref: "#/components/parameters/within" }
         - { $ref: "#/components/parameters/environment" }
@@ -225,6 +267,7 @@ paths:
 components:
   parameters:
     ref: { name: ref, in: query, required: true, description: "The entity's full ref, such as component:default/payments.", schema: { type: string } }
+    day: { name: day, in: query, description: "A day in UTC, today without one.", schema: { type: string, format: date } }
     owner: { name: owner, in: query, description: "Only entities this one owns, a full ref.", schema: { type: string } }
     within: { name: within, in: query, description: "Only entities inside this one at any depth, a full ref.", schema: { type: string } }
     environment: { name: environment, in: query, description: "Only what runs in this Environment, a full ref.", schema: { type: string } }

@@ -34,7 +34,7 @@ func TestEntityPage(t *testing.T) {
 			t.Errorf("%s: %s", ref, b)
 		}
 	}
-	if b := ask(badges+"?entity=component:default/a", "bob", 200); !strings.Contains(b, `"color":"silver"`) || !strings.Contains(b, `"text":"Silver"`) {
+	if b := ask(badges+"?entity=component:default/a", "bob", 200); !strings.Contains(b, `"color":"silver"`) || !strings.Contains(b, `"subject":"Scorecard","text":"Silver"`) {
 		t.Errorf("badge: %s", b)
 	}
 	if b := ask(badges+"?entity=component:default/b", "bob", 200); !strings.Contains(b, `"text":"Not rated"`) {

@@ -16,12 +16,22 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
+// TestKindIconsServed: a browser draws kinds.svg only when it is served as an
+// image.
+func TestKindIconsServed(t *testing.T) {
+	s, _ := extServer(t)
+	rec := get(s, "/catalog/assets/kinds.svg")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(rec.Body.String(), `id="kind-component"`) {
+		t.Errorf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
 // TestKindStyles checks that every built-in kind has its own colour and
 // graph icon, so a kind added to the contract is not drawn as another
 // group's.
 func TestKindStyles(t *testing.T) {
 	layout, _ := templateFS.ReadFile("templates/layout.html")
-	relations, _ := templateFS.ReadFile("templates/relations.html")
+	icons, _ := webFS.ReadFile("web/kinds.svg")
 	for _, k := range catalogspec.Kinds {
 		k := strings.ToLower(k)
 		if st := (*kindStyles)(nil).style(k); st.Class != "kind-"+k || st.Icon != "#kind-"+k {
@@ -30,8 +40,8 @@ func TestKindStyles(t *testing.T) {
 		if !strings.Contains(string(layout), ".kind-"+k+" { --c: ") {
 			t.Errorf("no colour for %s in layout.html", k)
 		}
-		if !strings.Contains(string(relations), `<symbol id="kind-`+k+`"`) {
-			t.Errorf("no icon for %s in relations.html", k)
+		if !strings.Contains(string(icons), `<symbol id="kind-`+k+`"`) {
+			t.Errorf("no icon for %s in web/kinds.svg", k)
 		}
 	}
 	if (*kindStyles)(nil).style("policy.rbac.kigumi") != otherStyle {

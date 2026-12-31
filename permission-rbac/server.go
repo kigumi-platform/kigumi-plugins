@@ -302,7 +302,7 @@ func (s *server) manifest() map[string]any {
 		},
 		"runtime": map[string]any{"localFs": true},
 		"audit":   map[string]any{"types": s.auditTypes()},
-		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
+		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "user-check", "order": 90}},
 		"api":     map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",

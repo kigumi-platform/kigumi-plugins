@@ -39,6 +39,7 @@ type kept struct {
 	message                     string
 	since                       map[string]since // by place; its own is ""
 	standing                    *standing        // nil before it was worked out
+	items                       []byte           // its problems, only to save them; nil when they are the same
 	looked, next                time.Time
 	tries                       int
 	gone                        bool
@@ -81,7 +82,7 @@ type blob struct {
 	source string
 	hash   string
 	body   []byte   // nil to drop it
-	ids    []string // the names of its vulnerabilities
+	ids    []string // the names of its problems
 }
 
 // change is what a step keeps, all or nothing.
@@ -145,12 +146,12 @@ func unpack(b []byte, v any) error {
 func packFindings(fs []findings.Finding, abouts map[string]about) (b blob, err error) {
 	short, ids := make([]findings.Finding, len(fs)), map[string]bool{}
 	for i, f := range fs {
+		ids[f.ID] = true
 		if f.Kind == findings.Vulnerability {
 			if was, ok := abouts[f.ID]; !ok || was.description == "" && f.Description != "" {
 				abouts[f.ID] = about{f.ID, f.Title, f.Description, f.URL, f.Scores}
 			}
 			f.Title, f.Description, f.URL, f.Scores = "", "", "", nil
-			ids[f.ID] = true
 			for _, a := range f.Aliases {
 				ids[a] = true
 			}
@@ -202,6 +203,15 @@ func (s *server) save(ctx context.Context, c *change) error {
 				ON CONFLICT (entity) DO UPDATE SET parent = excluded.parent, environment = excluded.environment, owners = excluded.owners, folders = excluded.folders, how = excluded.how, uses = excluded.uses, message = excluded.message, since = excluded.since,
 				standing = excluded.standing, looked_at = excluded.looked_at, next_at = excluded.next_at, tries = excluded.tries, gone = excluded.gone, rev = excluded.rev`,
 				k.entity, k.parent, k.environment, string(owners), string(folders), k.how, string(uses), k.message, string(since), string(stands), store.Nanos(k.looked), store.Nanos(k.next), k.tries, bit(k.gone), rev); err != nil {
+				return err
+			}
+			var err error
+			if k.gone {
+				_, err = tx.Exec(`DELETE FROM problems WHERE entity = ?`, k.entity)
+			} else if k.items != nil {
+				_, err = tx.Exec(`INSERT INTO problems (entity, body) VALUES (?, ?) ON CONFLICT (entity) DO UPDATE SET body = excluded.body`, k.entity, k.items)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -285,7 +295,7 @@ func (s *server) save(ctx context.Context, c *change) error {
 			}
 		}
 		for _, d := range c.days {
-			if _, err := tx.Exec(`INSERT INTO days (entity, day, counts) VALUES (?, ?, ?) ON CONFLICT (entity, day) DO UPDATE SET counts = excluded.counts`, d.entity, d.day.String(), d.counts); err != nil {
+			if _, err := tx.Exec(`INSERT INTO days (entity, day, counts, rev) VALUES (?, ?, ?, ?) ON CONFLICT (entity, day) DO UPDATE SET counts = excluded.counts, rev = excluded.rev`, d.entity, d.day.String(), d.counts, rev); err != nil {
 				return err
 			}
 		}
@@ -323,6 +333,7 @@ type records struct {
 	rev      int64
 	entities map[string]*kept
 	subjects map[string]*subject
+	days     map[string]packed // how each entity stood on the days of the chart
 }
 
 // snapshot is what the database has now, for the caller to keep.
@@ -332,7 +343,7 @@ func (s *server) snapshot(ctx context.Context) (records, error) {
 	if err := s.follow(ctx); err != nil {
 		return records{}, err
 	}
-	return records{s.records.rev, maps.Clone(s.records.entities), maps.Clone(s.records.subjects)}, nil
+	return records{s.records.rev, maps.Clone(s.records.entities), maps.Clone(s.records.subjects), maps.Clone(s.records.days)}, nil
 }
 
 // follow reads what is new into s.records. s.recMu is held.
@@ -347,7 +358,7 @@ func (s *server) follow(ctx context.Context) error {
 	}
 	after := have.rev
 	if have.entities == nil || rev < have.rev { // the first time, or another database
-		have, after = records{entities: map[string]*kept{}, subjects: map[string]*subject{}}, -1
+		have, after = records{entities: map[string]*kept{}, subjects: map[string]*subject{}, days: map[string]packed{}}, -1
 	}
 	var es []*kept
 	err := s.db.Each(ctx, `SELECT entity, parent, environment, owners, folders, how, uses, message, since, standing, looked_at, next_at, tries, gone FROM entities WHERE rev > ? AND rev <= ?`, []any{after, rev}, func(scan func(...any) error) error {
@@ -395,9 +406,13 @@ func (s *server) follow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := s.followDays(ctx, have.days, after, rev); err != nil {
+		return err
+	}
 	for _, k := range es {
 		if k.gone {
 			delete(have.entities, k.entity)
+			delete(have.days, k.entity)
 		} else {
 			have.entities[k.entity] = k
 		}

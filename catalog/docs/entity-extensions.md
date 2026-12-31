@@ -81,7 +81,7 @@ Use it when you bring a document of your own, such as an API explorer.
 
 - **A tab's frame** fills the window below the entity's header, and is the page's only scrolling box. Its `#fragment` stays the same as the page's.
 - **A card's frame** is as tall as its content.
-- **Dialogs** you draw stay inside the frame. `dialog.open` shows one over the page.
+- **Dialogs** you draw stay inside the frame. `dialog.open` shows one over the page. It is as tall as its content. It keeps its height while people filter a list in it, and fits again when they fold a `<details>`.
 - **Icons** are put inline in the frame, since a frame can't draw them from another origin.
 
 ### Pickers and entity refs in a sandbox

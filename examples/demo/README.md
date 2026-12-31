@@ -177,6 +177,11 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 
 **Upload an SBOM.** As alice, open **payments** in the catalog, and choose **Upload scan results** in its **⋮** menu. Make a file with `syft scan alpine --output spdx-json=sbom.json`. The page then has an **End of life** card, with who uploaded it. The same item takes what a scanner found, such as the file of `trivy image --format cyclonedx alpine`. CI sends both the same way, as the service account `payments-ci`.
 
+**Which security problem comes first?** Open **Security**. The numbers come from a scan of each image that runs, which [`tools/scanner`](tools/scanner/main.go) sends as a CI job would. Its CVEs are made up, and so are the two public lists, so the demo needs no internet.
+
+- **As alice**, open **Problems** and a CVE to see which services have it. **Accept risk** writes the file for a decision.
+- **As bob**, open **receipts**. Its **Security** card shows what to do first. You see the problems of your own team's services, and only the numbers of others.
+
 ### The audit trail
 
 Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:

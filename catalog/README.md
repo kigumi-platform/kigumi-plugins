@@ -136,7 +136,9 @@ config:
       - name: prod
         match: {labels: {env: prod}}
         tone: danger
-        badge: "env: prod"
+        badge: Production
+        icon: cloud
+        subject: Environment
         banner: Production environment. Make changes with care.
 ```
 

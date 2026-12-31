@@ -809,7 +809,7 @@ func TestRunsBadge(t *testing.T) {
 	}
 	rw.engines["a"].runs = []map[string]any{with(run("a1", 5), "running"), run("a2", 1)}
 	rw.engines["b"].runs = []map[string]any{with(run("b1", 4), "queued"), with(run("b2", 3), "failed")}
-	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"count":2,"label":"2 runs in progress","tone":"info"}}}` {
+	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"count":2,"icon":"rocket","label":"2 runs in progress","subject":"Workflow runs","tone":"info"}}}` {
 		t.Errorf("going: %s", got)
 	}
 	if asked := rw.engines["b"].asked; !strings.Contains(asked[len(asked)-1], "limit=20") {
@@ -817,7 +817,7 @@ func TestRunsBadge(t *testing.T) {
 	}
 	rw.engines["a"].runs = []map[string]any{run("a1", 1)}
 	rw.engines["b"].runs = []map[string]any{with(run("b2", 3), "failed")}
-	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"label":"The latest run failed","text":"failed","tone":"danger"}}}` {
+	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"icon":"rocket","label":"The latest run failed","subject":"Workflow runs","text":"Failed","tone":"danger"}}}` {
 		t.Errorf("failed: %s", got)
 	}
 	rw.engines["a"].runs = []map[string]any{run("a1", 9)}
@@ -873,11 +873,11 @@ func TestRunWaits(t *testing.T) {
 	badge := func() string {
 		return strings.TrimSpace(rw.call("GET", "/_kigumi/cap/badge.v1/badges?entity="+runsEntity, "", "").Body.String())
 	}
-	if got := badge(); got != `{"items":{"runs":{"count":1,"label":"1 run waiting for your approval","tone":"warning"}}}` {
+	if got := badge(); got != `{"items":{"runs":{"count":1,"icon":"rocket","label":"1 run waiting for your approval","subject":"Workflow runs","tone":"warning"}}}` {
 		t.Errorf("badge: %s", got)
 	}
 	waiting["waits"] = []map[string]any{{"step": "plan", "decisions": []string{"approve"}, "canDecide": false}}
-	if got := badge(); got != `{"items":{"runs":{"count":1,"label":"1 run in progress","tone":"info"}}}` {
+	if got := badge(); got != `{"items":{"runs":{"count":1,"icon":"rocket","label":"1 run in progress","subject":"Workflow runs","tone":"info"}}}` {
 		t.Errorf("badge without the permission: %s", got)
 	}
 }

@@ -204,7 +204,7 @@ metadata:
 
 **On an entity's page,** the Scorecards card on the Overview shows its level on each scorecard, how many checks pass and what to fix for the next level. The one with `badge: true` comes first. "See all checks" opens every check with the facts behind it, and the history. A tab shows the same as the dialog.
 
-A scorecard with `badge: true` can show its level beside the entity's kind. [Put `scorecards/level` in the catalog's `entityPage.badges`](../catalog/docs/entity-pages.md) for that.
+A scorecard with `badge: true` can show its level beside the entity's kind, such as Gold. [Put `scorecards/level` in the catalog's `entityPage.badges`](../catalog/docs/entity-pages.md) for that.
 
 **On the Scorecards page,** in the menu, you see one scorecard for the whole catalog:
 

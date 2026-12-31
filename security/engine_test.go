@@ -28,7 +28,7 @@ import (
 
 const testToken = "test-token"
 
-var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability).Config("README.md")
+var contracts = plugintest.New(testToken).Provides(validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability).Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -82,6 +82,7 @@ type testWorld struct {
 	reasons  map[string]findings.Reason          // by source and subject
 	related  map[string]any                      // by digest
 	asked    map[string]int
+	hidden   map[string]bool                       // what people can't read
 	make     func(of string) (findings.Item, bool) // for what isn't in found
 }
 
@@ -135,10 +136,20 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case path == "providers/"+findings.Capability:
 		names(w.sources...)
 	case capability == "catalog.v1" && rest == "outline":
-		writeJSON(rw, 200, map[string]any{"complete": !w.partly, "items": []any{
+		items := []any{
 			map[string]any{"ref": "group:default/shop", "title": "Shop", "ancestors": []string{}},
 			map[string]any{"ref": "group:default/team-web", "title": "Web", "ancestors": []string{"group:default/shop"}},
-			map[string]any{"ref": "group:default/team-api", "title": "API", "ancestors": []string{"group:default/shop"}}}})
+			map[string]any{"ref": "group:default/team-api", "title": "API", "ancestors": []string{"group:default/shop"}}}
+		if slices.Contains(r.URL.Query()["kind"], "component") { // a page asks
+			for _, e := range w.entities {
+				if ref := refOf(e); !w.hidden[ref] {
+					items = append(items, map[string]any{"ref": ref, "title": "", "owner": "group:default/team-web", "ancestors": []string{"system:default/shop"}})
+				}
+			}
+		}
+		writeJSON(rw, 200, map[string]any{"complete": !w.partly, "items": items})
+	case path == "providers/"+calendarCapability:
+		writeJSON(rw, 200, map[string]any{"items": []any{map[string]any{"name": "security", "mount": "/safe", "status": "ready"}}})
 	case capability == "catalog.v1" && rest == "entities/query": // by kinds alone
 		var q struct {
 			Selector struct{ Kinds []string }
@@ -146,6 +157,9 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(body, &q)
 		items := []any{}
 		for _, e := range w.entities {
+			if r.Header.Get("X-Kigumi-Identity") != "" && w.hidden[refOf(e)] {
+				continue
+			}
 			if slices.Contains(q.Selector.Kinds, catalogspec.KindRefOf(e["apiVersion"].(string), e["kind"].(string))) {
 				items = append(items, e)
 			}
@@ -169,6 +183,9 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, 200, map[string]any{"items": items, "total": len(items), "complete": !w.partly})
 	case capability == "catalog.v1":
 		for _, e := range w.entities {
+			if r.Header.Get("X-Kigumi-Identity") != "" && w.hidden[refOf(e)] {
+				continue
+			}
 			if rest == "entities/"+strings.ToLower(e["kind"].(string))+"/default/"+e["metadata"].(map[string]any)["name"].(string) {
 				writeJSON(rw, 200, e)
 				return
@@ -217,6 +234,10 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(rw, 404, "capability_not_found", "no plugin provides it")
 	}
+}
+
+func refOf(e map[string]any) string {
+	return strings.ToLower(e["kind"].(string)) + ":default/" + e["metadata"].(map[string]any)["name"].(string)
 }
 
 // step works until nothing is due.

@@ -25,6 +25,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/running"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/store"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
@@ -52,6 +54,8 @@ type server struct {
 	accepts    *catalog.Cache[*acceptances]
 	audit      *audit.Recorder
 	authz      *authz.Client
+	outline    atomic.Pointer[catalog.Outline] // a large one, to ask whether it changed
+	reading    chan struct{}                   // see heavy
 
 	lists      atomic.Pointer[lists] // never nil
 	usedLists  map[string]int64      // their read_at in the database, -1 when off; only takeLists uses it
@@ -72,7 +76,7 @@ func newServer(token string, db *store.DB) *server {
 	if err != nil {
 		panic(err)
 	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: cfg, db: db, now: time.Now, usedLists: map[string]int64{},
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), cfg: cfg, db: db, now: time.Now, usedLists: map[string]int64{}, reading: make(chan struct{}, readAtOnce),
 		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	s.lists.Store(&lists{})
 	s.tiers = &catalog.Cache[map[string]string]{What: "Environments", TTL: time.Minute, Now: func() time.Time { return s.now() }, Fetch: s.fetchTiers}
@@ -90,7 +94,12 @@ func newServer(token string, db *store.DB) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	(&facts.Source{Facts: offeredFacts, Read: s.readFacts}).Routes(s.api)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
+	s.api.HandleFunc("GET /_kigumi/cap/"+calendarCapability+"/events", s.handleCalendarEvents)
+	s.api.HandleFunc("/", s.serveUI)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	return s
@@ -170,7 +179,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	s.api.ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -283,14 +292,22 @@ func (s *server) manifest() map[string]any {
 		"version":     buildinfo.Version(),
 		"title":       "Security",
 		"description": "Tells which security problems to fix first in what each team runs, and by when, from what scanners and other tools found",
-		"provides":    []string{validatorCapability, facts.Capability},
+		"provides":    []string{validatorCapability, facts.Capability, uiCapability, badgeCapability, calendarCapability},
+		"badges":      []map[string]string{{"id": badgeID, "scope": "entity", "title": "Security problems to fix now, or late"}},
+		"mount":       defaultPrefix,
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Security", "icon": "shield", "order": 42}},
+		"public":      []string{"/assets/"}, // the card's module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"requires":    []string{"catalog.v1"},
-		"permissions": []map[string]any{{"name": s.permRead(), "resource": "catalog-entity", "description": "See the security problems of an entity"}},
-		"optional":    []string{"permission.v1", running.Deployments, running.Registry, findings.Capability},
-		"whenDown":    map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale"},
-		"delegation":  map[string][]string{"catalog.v1": {}, running.Deployments: {}, running.Registry: {}, findings.Capability: {}},
-		"database":    true,
-		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged, running.DeploymentChanged, running.ImagePushed, findings.Changed}, "provides": []string{facts.Changed}},
+		"permissions": []map[string]any{
+			{"name": s.permRead(), "resource": "catalog-entity", "description": "See the security problems of an entity"},
+			{"name": s.permImages(), "description": "List all images that run, such as for a job that scans them"},
+		},
+		"optional":   []string{"permission.v1", running.Deployments, running.Registry, findings.Capability},
+		"whenDown":   map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale"},
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, running.Deployments: {}, running.Registry: {}, findings.Capability: {}},
+		"database":   true,
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, running.DeploymentChanged, running.ImagePushed, findings.Changed}, "provides": []string{facts.Changed}},
 		"configSchema": object("", map[string]any{
 			"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()},
 				"description": "Namespaces whose RiskAcceptances can be for anything, and at any level. Let only the people who run kigumi write there; default is refused"},

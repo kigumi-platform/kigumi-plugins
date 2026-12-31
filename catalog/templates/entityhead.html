@@ -1,7 +1,7 @@
 {{define "entityhead"}}
 {{with .Entity}}
 {{if not $.Tone.Bar}}{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
-{{end}}{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge" title="Lifecycle">{{.}}</span>{{end}}{{with $.Tone.Badge}} <span class="k-badge k-tone-{{$.Tone.Tone}}">{{.}}</span>{{end}}{{range $.HeadBadges}} <span data-badge="{{.}}"></span>{{end}}</p>
+{{end}}{{end}}<nav class="k-crumbs" aria-label="Breadcrumbs"><a href="{{$.Prefix}}/">Entities</a> <span aria-hidden="true">›</span> {{if $.Tab}}<a href="{{$.Href .}}">{{template "label" .}}</a>{{else}}<span aria-current="page">{{template "label" .}}</span>{{end}}</nav>
 <div class="k-title">
 <h1{{if $.Face}} class="person"{{end}}>{{with $.Face}}{{template "avatar" .}}{{end}}<span>{{template "label" .}}{{template "aka" .}}</span></h1>
 {{with $.Star}}<button type="button" class="secondary entity-star" data-k-star="{{.API}}" aria-pressed="{{.Starred}}" title="{{if .Starred}}Starred: click to unstar{{else}}Star: list it first in pickers and under Starred{{end}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-star"/></svg><span>{{if .Starred}}Starred{{else}}Star{{end}}</span></button>
@@ -22,6 +22,7 @@
 </div>
 <span id="entity-ref" hidden>{{.Ref}}</span>
 <script type="module" src="{{$.Prefix}}/assets/source.js"></script>
+<p class="k-badges"><span class="k-badge kind {{$.KindClass .KindRef}}" title="Kind: {{.Kind}}"><svg aria-hidden="true"><use href="{{$.KindIcon .KindRef}}"/></svg>{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge" title="Lifecycle: {{$.Capital .}}"><svg aria-hidden="true"><use href="{{$.Prefix}}/assets/kinds.svg#lifecycle"/></svg><span class="k-sr">Lifecycle: </span>{{$.Capital .}}</span>{{end}}{{with $.Tone.Badge}} <span class="k-badge k-tone-{{$.Tone.Tone}}"{{with $.Tone.Subject}} title="{{.}}: {{$.Tone.Badge}}"{{end}}>{{with $.Tone.Icon}}<svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-{{.}}"/></svg>{{end}}{{with $.Tone.Subject}}<span class="k-sr">{{.}}: </span>{{end}}{{.}}</span>{{end}}{{range $.HeadBadges}} <span data-badge="{{.}}" data-badge-subject></span>{{end}}</p>
 {{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
 {{with $.Tone.Banner}}<p class="k-banner{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" role="note">{{.}}</p>
 {{end}}{{with $.EntityProblems}}<details class="k-banner k-tone-{{.Tone}} entity-problems"><summary>⚠ {{.Summary}} about this entity</summary>

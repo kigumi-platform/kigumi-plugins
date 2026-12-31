@@ -12,6 +12,9 @@ const ELEMENT = /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/;
 const MAX_DATA = 1 << 20;
 const MAX_TITLE = 200;
 
+// folds says whether click e, the keyboard's too, folds or unfolds a part.
+const folds = (e) => e.composedPath().some((n) => n.localName === "summary");
+
 let current = null;
 
 // plain is v as JSON data, so nothing but data crosses between a dialog and
@@ -39,16 +42,22 @@ export function dialogOptions(d, o) {
 }
 
 // openDialog shows the dialog o and resolves with the result it closes with,
-// undefined when the user dismisses it. mountBody(body, close) puts the
-// element in body and may resolve with a function that undoes it.
+// undefined when the user dismisses it. mountBody(body, close, refit) puts
+// the element in body and may resolve with a function that undoes it; it
+// calls refit when someone folds or unfolds a part that the page can't see.
 export function openDialog(o, mountBody) {
   if (current) return Promise.reject(new Error("a dialog is already open"));
   return new Promise((resolve, reject) => {
     const dlg = document.createElement("dialog");
     dlg.className = `ext-dialog ext-dialog-${o.size}`;
     // As tall as its content, up to its size. Once it has grown it stays so,
-    // or it would jump about while someone filters a list in it.
+    // or it would jump about while someone filters a list in it, until they
+    // fold a part of it.
     let tallest = 0;
+    const refit = () => {
+      tallest = 0;
+      dlg.style.removeProperty("--grown");
+    };
     const grown = new ResizeObserver(() => {
       if (dlg.offsetHeight <= tallest) return;
       tallest = dlg.offsetHeight;
@@ -98,6 +107,7 @@ export function openDialog(o, mountBody) {
     };
     current = close;
     shut.addEventListener("click", () => close());
+    dlg.addEventListener("click", (e) => folds(e) && refit(), true);
     // Escape: the dialog is dismissed, not just hidden.
     dlg.addEventListener("cancel", (e) => {
       e.preventDefault();
@@ -113,7 +123,7 @@ export function openDialog(o, mountBody) {
     document.body.append(dlg);
     dlg.showModal();
     grown.observe(dlg);
-    Promise.resolve(mountBody(body, close)).then(
+    Promise.resolve(mountBody(body, close, refit)).then(
       (f) => (done ? f?.() : (undo = f)),
       (err) => {
         if (done) return;

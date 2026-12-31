@@ -285,11 +285,11 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		if i := c.scale.index(res.Level); i >= 0 {
 			title, color = c.scale.levels[i].Title, c.scale.levels[i].Color
 		}
-		label := c.title + ": " + title
+		label := title + " on " + c.title
 		if res.Score != nil {
 			label += ", score " + strconv.Itoa(*res.Score) + " of 100"
 		}
-		items[levelBadgeID] = map[string]any{"text": shorten(title, maxBadgeText), "tone": "neutral", "color": color, "label": label}
+		items[levelBadgeID] = map[string]any{"subject": "Scorecard", "icon": "chart", "text": shorten(title, maxBadgeText), "tone": "neutral", "color": color, "label": label}
 		break
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

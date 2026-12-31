@@ -238,7 +238,7 @@ plugins:
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything
       entityPage:
-        badges: [scorecards/level, end-of-life/support]   # beside the kind: the level on the platform's scorecard, and software out of support
+        badges: [scorecards/level, end-of-life/support, security/problems]   # beside the kind: the level on the platform's scorecard, software out of support, and problems to fix now
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
             match: { kinds: [api] }
@@ -259,6 +259,7 @@ plugins:
             cards:                       # what it is and where to go first, then how it connects, then its runs
               - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row without links
               - { ref: scorecards/summary, width: full }
+              - { ref: security/summary, width: full }        # which security problems to fix first
               - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
               - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
@@ -275,6 +276,7 @@ plugins:
             cards:
               - { ref: catalog/metadata, width: medium }
               - { ref: catalog/related, width: medium }
+              - { ref: security/summary, width: full }
               - { ref: end-of-life/summary, width: full }
               - { ref: catalog/repositories, width: full }    # what Argo CD deploys it from
               - { ref: workflows/runs-card, width: full }
@@ -283,6 +285,7 @@ plugins:
             hide: [scorecards/scorecards]
             cards:
               - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: scorecards/summary, width: medium }]
+              - { ref: security/summary, width: full }
               - { ref: end-of-life/summary, width: full }
               - { ref: catalog/related, width: full }
         tones:                           # environments by tier, then lifecycles
@@ -290,13 +293,17 @@ plugins:
             match: { tiers: [production] }
             tone: danger
             bar: true
-            badge: "env: production"
+            badge: Production
+            icon: cloud
+            subject: Environment
             banner: Production environment. Make changes with care.
           - name: development
             match: { tiers: [development] }
             tone: ok
             bar: true
-            badge: "env: development"
+            badge: Development
+            icon: cloud
+            subject: Environment
           - name: deprecated
             match: { lifecycles: [deprecated] }
             tone: warning
@@ -334,8 +341,12 @@ plugins:
     requires: [catalog.v1]
     config:
       globalNamespaces: [kigumi-system]   # RiskAcceptances here can be for anything
-      kev: {source: off}         # the demo needs no internet; leave both out for the public lists
-      epss: {source: off}
+      kev:                       # made up by tools/scanner, so the demo needs no internet; leave both out for the public lists
+        source: file
+        file: {path: data/kev.json}
+      epss:
+        source: file
+        file: {path: data/epss.csv}
 
   - name: software-source-prometheus   # which PostgreSQL the receipts database runs, from its metrics
     run: ../../software-source-prometheus/bin/software-source-prometheus

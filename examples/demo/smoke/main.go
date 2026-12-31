@@ -2936,7 +2936,7 @@ func scorecards(alice, bob *user) {
 		fail(alice, http.MethodGet, "/api/scorecards/export", "receipts is not in the CSV")
 	}
 	const badges = "/api/_cap/badge.v1@scorecards/badges?entity=component:default/receipts"
-	if b := alice.get(badges); !bytes.Contains(b, []byte(`"label":"Production ready: `)) {
+	if b := alice.get(badges); !bytes.Contains(b, []byte(` on Production ready`)) {
 		fail(alice, http.MethodGet, badges, "no level beside receipts")
 	}
 	// The command line tells why.
@@ -3050,6 +3050,7 @@ func endOfLife(alice *user) {
 		page + "?show=entities&state=ended":   `"ref":"component:default/receipts"`,
 		card:                                  `"canListSoftware":true`,
 		"/api/end-of-life/export?state=ended": "component:default/receipts,",
+		"/api/end-of-life/teams":              `"ref":"group:default/dev"`,
 		"/api/_cap/badge.v1@end-of-life/badges?entity=component:default/receipts": "Out of support",
 		"/api/calendar/events?" + lastMonths().Encode():                           "Node.js 20: last day of support",
 	} {
@@ -3143,7 +3144,40 @@ func sentSBOM(alice *user) {
 	ci.postJSON(scans+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), scan, http.StatusForbidden)
 	securityProblems("open", 1)    // the security plugin reads it, and works out what it means
 	securityProblems("decided", 1) // by the RiskAcceptance payments-left-pad
+	securityPages(alice)
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
+}
+
+// securityPages asks for what the Security page, the card, the badge and the
+// calendar show, once the demo's scanner has sent its scans.
+func securityPages(alice *user) {
+	const page, receipts = "/api/security/overview", "component:default/receipts"
+	for deadline := time.Now().Add(60 * time.Second); !bytes.Contains(alice.get("/api/security/entity?ref="+receipts), []byte("CVE-2026-90001")); time.Sleep(300 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, page, "the demo's scanner has sent no scan of receipts")
+			return
+		}
+	}
+	from := time.Now().UTC().Truncate(24 * time.Hour)
+	month := url.Values{"from": {from.Format(time.RFC3339)}, "to": {from.AddDate(0, 0, 30).Format(time.RFC3339)}}
+	for path, want := range map[string]string{
+		page:                                                    `"ref":"` + receipts + `"`,
+		page + "?show=problems":                                 `"CVE-2026-90001"`,
+		page + "?show=accepted":                                 `"CVE-2026-0002"`,
+		page + "?show=notScanned":                               `"component:default/checkout"`,
+		"/api/security/teams":                                   `"group:default/dev"`,
+		"/api/security/export":                                  receipts + ",",
+		"/api/security/images?format=text":                      "@sha256:",
+		"/api/security/problem?id=CVE-2026-90001":               `"ref":"` + receipts + `"`,
+		"/api/security/entity/problems?ref=" + receipts:         `"CVE-2026-90001"`,
+		"/api/_cap/badge.v1@security/badges?entity=" + receipts: `"icon":"shield","label":"1 problem to fix now","subject":"Security","text":"Fix now"`,
+		"/api/calendar/events?" + month.Encode():                "receipts: fix 1 security problem",
+	} {
+		if b := alice.get(path); !strings.Contains(string(b), want) {
+			fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %.400s", want, b))
+		}
+	}
+	alice.get("/security/")
 }
 
 // securityProblems waits until the security plugin counts at least n problems

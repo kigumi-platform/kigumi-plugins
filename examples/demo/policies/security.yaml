@@ -1,0 +1,31 @@
+# Everyone who can read a service sees how many security problems it has. Which
+# ones is for the teams that own it, and those above them.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: security-problems-for-owners}
+spec:
+  rules:
+    - effect: allow
+      subjects: ["*"]
+      permissions: [security.finding.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+---
+# The job that scans every image (tools/scanner): it lists the images, and
+# sends scans of any of them and of the platform's code.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: image-scanner-scans}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/image-scanner]
+      permissions: [plugin.access]
+      resources: {types: [plugin], refs: [scan-upload, security]}
+    - effect: allow
+      subjects: [serviceaccount:default/image-scanner]
+      permissions: [security.image.read, scan-upload.image.create]
+    - effect: allow
+      subjects: [serviceaccount:default/image-scanner]
+      permissions: [catalog.entity.read, scan-upload.scan.create]
+      resources: {types: [catalog-entity], refs: ["repository:default/acme-platform"]}

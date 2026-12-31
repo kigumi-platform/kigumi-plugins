@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
@@ -113,6 +114,9 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	case "/overview":
 		s.handleOverview(w, r)
 		return
+	case "/teams":
+		s.handleTeams(w, r)
+		return
 	case "/export":
 		s.handleExport(w, r)
 		return
@@ -181,6 +185,24 @@ var badges = map[string][2]string{
 	stateSoon:  {"Ending soon", "warning"},
 }
 
+// inShort names the most urgent software and how much more there is in the same
+// state. A release that several images or SBOMs contain is one.
+func (st *standing) inShort() string {
+	worst, names := st.worst(), map[string]bool{}
+	for i := range st.images {
+		for j := range st.images[i].lines {
+			if l := &st.images[i].lines[j]; l.counts() && l.State == st.state {
+				names[l.name()] = true
+			}
+		}
+	}
+	more := ""
+	if n := len(names) - 1; n > 0 {
+		more = ", " + strconv.Itoa(n) + " more " + strings.ToLower(badges[st.state][0])
+	}
+	return clip(worst.name()+" "+strings.ToLower(worst.left()), 160) + more
+}
+
 // handleBadges answers a badge only for what someone has to act on.
 func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	items := map[string]any{}
@@ -193,9 +215,8 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st != nil && badges[st.state][0] != "" {
-		b := map[string]any{"text": badges[st.state][0], "tone": badges[st.state][1]}
-		worst := st.worst()
-		b["label"] = clip(worst.name()+": "+strings.ToLower(worst.left()), 200)
+		b := map[string]any{"subject": "Software", "icon": "clock", "text": badges[st.state][0], "tone": badges[st.state][1]}
+		b["label"] = st.inShort()
 		items[badgeID] = b
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

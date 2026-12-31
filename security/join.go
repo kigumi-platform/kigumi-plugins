@@ -30,6 +30,7 @@ type problem struct {
 	Package  *findings.Package
 	Location *findings.Location
 	Title    string // empty for a vulnerability: see the table
+	URL      string // the same
 	By       []told
 	Decision *findings.Decision
 }
@@ -101,7 +102,7 @@ func join(rs []result) []*problem {
 			if f.Kind != findings.Vulnerability || f.Package == nil {
 				// Rules of different tools can't be compared.
 				out = append(out, &problem{Key: strings.ToLower(by.Tool) + "/" + f.Key, ID: f.ID, Aliases: f.Aliases, Kind: f.Kind, Severity: f.Severity,
-					Package: f.Package, Location: f.Location, Title: f.Title, By: []told{by}, Decision: f.Decision})
+					Package: f.Package, Location: f.Location, Title: f.Title, URL: f.URL, By: []told{by}, Decision: f.Decision})
 				continue
 			}
 			pkg := packageOf(f.Package)

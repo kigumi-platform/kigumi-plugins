@@ -31,6 +31,13 @@ CREATE TABLE entities (
 );
 CREATE INDEX entities_rev ON entities (rev);
 
+-- The problems each entity has, as they are for it. What is known of a
+-- vulnerability itself is in vulnerabilities.
+CREATE TABLE problems (
+	entity TEXT PRIMARY KEY,
+	body   BYTEA NOT NULL        -- gzipped JSON, the most urgent first
+);
+
 -- What can have problems: an image by its digest, or an entity.
 CREATE TABLE subjects (
 	subject  TEXT PRIMARY KEY,
@@ -56,7 +63,7 @@ CREATE TABLE findings (
 	PRIMARY KEY (num, source)
 );
 
--- Where each vulnerability was found, by each of its names.
+-- Where each problem was found, by each of its names.
 CREATE TABLE found (
 	id     TEXT NOT NULL,
 	num    BIGINT NOT NULL,
@@ -85,8 +92,10 @@ CREATE TABLE days (
 	entity TEXT NOT NULL,
 	day    TEXT NOT NULL,        -- in UTC; the last of the day
 	counts TEXT NOT NULL,        -- JSON
+	rev    BIGINT NOT NULL,
 	PRIMARY KEY (entity, day)
 );
+CREATE INDEX days_rev ON days (rev);
 
 -- The RiskAcceptances that are applied.
 CREATE TABLE acceptances (

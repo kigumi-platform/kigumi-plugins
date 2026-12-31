@@ -49,7 +49,7 @@ Many official images on Docker Hub have an SBOM already. For the rest, choose on
 
 - **Your registry makes them.** Harbor 2.11 and later does so for each push, once you turn on **SBOM generation** in the project.
 - **You mirror the images** into your own registry. Then scan and attest them there, as above.
-- **One job sends them.** When you can't write to the registry, a job scans the images and sends the results to [scan-upload](../scan-upload/README.md). It needs the permission `scan-upload.image.create`, so run it from a repository only the platform's owners can change. [An example job](../scan-upload/examples/scan-images.yaml) does it each night, and also sends the security problems it finds.
+- **One job sends them.** When you can't write to the registry, a job scans the images that run and sends the results to [scan-upload](../scan-upload/README.md). It needs the permissions `security.image.read` and `scan-upload.image.create`, so run it from a repository only the platform's owners can change. [An example job](../scan-upload/examples/scan-images.yaml) does it each night, and also sends the security problems it finds.
 
 ## Services without an image
 

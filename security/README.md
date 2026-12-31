@@ -23,6 +23,17 @@ Scanners find hundreds of problems in a common image, and most never matter. Thi
 
 4. **Say what production is.** Set `tier: production` on the [Environments](../catalog/docs/kinds.md) that are. Everything in an Environment without a tier counts as production, to be safe.
 
+5. **Show it on services.** Put the card and the badge on their pages, in the catalog's [`entityPage`](../catalog/docs/entity-pages.md):
+
+    ```yaml
+    entityPage:
+      badges: [security/problems]
+      layouts:
+        - name: services
+          match: {kinds: [component], types: [service]}
+          cards: [catalog/metadata, security/summary]
+    ```
+
 ### What it may read
 
 The plugin works as itself, `plugin:default/security`. With [permission-rbac](../permission-rbac/README.md), grant it:
@@ -90,6 +101,69 @@ When a tool is away, what it last found stays.
 ### Images for several platforms
 
 A scan of the whole image counts for each of its platforms. A scan of one platform doesn't count for another.
+
+## What people see
+
+Everyone sees the services they can read in the catalog, and how many problems each has. Which problems those are takes a permission, since the list helps an attacker too.
+
+### Who sees the problems
+
+| Permission | On | For |
+|---|---|---|
+| `security.finding.read` | Components, Instances, Resources and Repositories | Which problems a service has, and where |
+| `security.image.read` | | The [list of images](#scan-what-runs) that run |
+
+With [permission-rbac](../permission-rbac/README.md), this policy gives the problems to the teams that own a service, and to those above them:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: security-problems-for-owners}
+spec:
+  rules:
+    - effect: allow
+      subjects: ["*"]
+      permissions: [security.finding.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+```
+
+### On an entity's page
+
+- **The Security card** shows how many problems there are at each level, and what to do first: "Update ledger-client to 2.8.2" can solve several at once. **See all problems** lists every one, with the reason for its level.
+- **The badge** under the title shows **Fix now**, or **Overdue** when a due date has passed. Its hover text tells how many problems. There is no badge otherwise.
+
+### The Security page
+
+The page in the menu is about all the services you can see. Filter it by team, system or environment.
+
+The chart **Over time** shows whether it gets better: the open problems on each of the last 90 days. Choose a level to see it alone.
+
+| Tab | What it answers |
+|---|---|
+| **Services** | Which services need work first? |
+| **Problems** | Where is this CVE? Open one for the services that have it, those free of it, and those nobody scanned |
+| **Accepted** | Which problems need no fix, who decided so, and until when? |
+| **Not scanned** | What don't we know about, and why? |
+| **Teams** | How did each team stand, today or on a day you choose? |
+
+**Download CSV** saves the tab you are on, with its filters. On **Teams** it is a report by team, for example for an audit.
+
+**Accept risk**, on a problem's page, writes the [`RiskAcceptance`](#accept-a-risk) for you to copy or download. It changes nothing by itself: add the file to your catalog's repository.
+
+### In the calendar
+
+With the [calendar](../calendar/README.md) plugin, the layer **Security due dates** has the day by which each service's problems are to be fixed, for the services whose problems you can see. People turn it on themselves.
+
+## Scan what runs
+
+A CI job can ask which images to scan, so that nobody keeps a list:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$KIGUMI/api/security/images?format=text"
+```
+
+Each line is an image by its digest, once, however many services run it. The caller needs `security.image.read`. [This job](../scan-upload/examples/scan-images.yaml) scans them all each night.
 
 ## Accept a risk
 

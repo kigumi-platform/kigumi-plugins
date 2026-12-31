@@ -40,14 +40,14 @@ flowchart TB
 ```mermaid
 flowchart TB
     p_catalog("<b>catalog</b>"):::plugin
-    p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>end-of-life<br/>event-intake<br/>notify-webhook<br/>registry<br/>scan-upload<br/>scm<br/>scorecards<br/>secrets<br/>workflows"):::plugin
+    p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_security_workflows("audit<br/>auth-token<br/>calendar<br/>catalog-api-docs<br/>deployments<br/>docs<br/>end-of-life<br/>event-intake<br/>notify-webhook<br/>registry<br/>scan-upload<br/>scm<br/>scorecards<br/>secrets<br/>security<br/>workflows"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
     p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins("catalog-source-fs<br/>catalog-source-git<br/>catalog-source-ical<br/>catalog-source-signins"):::plugin
     p_catalog_defaults("<b>catalog-defaults</b>"):::plugin
     p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows("event-intake<br/>notifications<br/>notify-webhook<br/>permission-rbac<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
 
-    p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_workflows
-    p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_workflows
+    p_catalog -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_security_workflows
+    p_workflow_dagu -- "catalog-entity-ui.v1" --> p_audit_auth_token_calendar_catalog_api_docs_deployments_docs_end_of_life_event_intake_notify_webhook_registry_scan_upload_scm_scorecards_secrets_security_workflows
     p_catalog -- "catalog-source.v1" --> p_catalog_source_fs_catalog_source_git_catalog_source_ical_catalog_source_signins
     p_catalog -- "entity-defaults.v1" --> p_catalog_defaults
     p_event_intake_notifications_notify_webhook_permission_rbac_secrets_workflow_dagu_workflows -- "entity-status.v1" --> p_catalog
@@ -79,7 +79,7 @@ flowchart TB
 
 | Contract | Provided by | Used by |
 |---|---|---|
-| `catalog-entity-ui.v1` | [audit](../audit/README.md), [auth-token](../auth-token/README.md), [calendar](../calendar/README.md), [catalog-api-docs](../catalog-api-docs/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notify-webhook](../notify-webhook/README.md), [registry](../registry/README.md), [scan-upload](../scan-upload/README.md), [scm](../scm/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md), [workflow-dagu](../workflow-dagu/README.md) |
+| `catalog-entity-ui.v1` | [audit](../audit/README.md), [auth-token](../auth-token/README.md), [calendar](../calendar/README.md), [catalog-api-docs](../catalog-api-docs/README.md), [deployments](../deployments/README.md), [docs](../docs/README.md), [end-of-life](../end-of-life/README.md), [event-intake](../event-intake/README.md), [notify-webhook](../notify-webhook/README.md), [registry](../registry/README.md), [scan-upload](../scan-upload/README.md), [scm](../scm/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [security](../security/README.md), [workflows](../workflows/README.md) | [catalog](../catalog/README.md), [workflow-dagu](../workflow-dagu/README.md) |
 | `catalog-source.v1` | [catalog-source-fs](../catalog-source-fs/README.md), [catalog-source-git](../catalog-source-git/README.md), [catalog-source-ical](../catalog-source-ical/README.md), [catalog-source-signins](../catalog-source-signins/README.md) | [catalog](../catalog/README.md) |
 | `catalog.v1` | [catalog](../catalog/README.md) | Core and most plugins |
 | `entity-defaults.v1` | [catalog-defaults](../catalog-defaults/README.md) | [catalog](../catalog/README.md) |
@@ -180,13 +180,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     p_calendar("<b>calendar</b>"):::plugin
-    p_calendar_end_of_life_notifications("calendar<br/>end-of-life<br/>notifications"):::plugin
+    p_calendar_end_of_life_notifications_security("calendar<br/>end-of-life<br/>notifications<br/>security"):::plugin
     browser("<b>Browser,<br/>API clients</b>"):::user
     p_notifications("<b>notifications</b>"):::plugin
     p_notify_email_notify_webhook("notify-email<br/>notify-webhook"):::plugin
     p_auth_token_end_of_life_scorecards_secrets_workflow_dagu_workflows("auth-token<br/>end-of-life<br/>scorecards<br/>secrets<br/>workflow-dagu<br/>workflows"):::plugin
 
-    p_calendar -- "calendar-source.v1" --> p_calendar_end_of_life_notifications
+    p_calendar -- "calendar-source.v1" --> p_calendar_end_of_life_notifications_security
     browser -- "inbox.v1" --> p_notifications
     p_notifications -- "notify-channel.v1" --> p_notify_email_notify_webhook
     p_auth_token_end_of_life_scorecards_secrets_workflow_dagu_workflows -- "notify.v1" --> p_notifications
@@ -197,7 +197,7 @@ flowchart TB
 
 | Contract | Provided by | Used by |
 |---|---|---|
-| `calendar-source.v1` | [calendar](../calendar/README.md), [end-of-life](../end-of-life/README.md), [notifications](../notifications/README.md) | [calendar](../calendar/README.md) |
+| `calendar-source.v1` | [calendar](../calendar/README.md), [end-of-life](../end-of-life/README.md), [notifications](../notifications/README.md), [security](../security/README.md) | [calendar](../calendar/README.md) |
 | `inbox.v1` | [notifications](../notifications/README.md) | Pages and API clients |
 | `notify-channel.v1` | [notify-email](../notify-email/README.md), [notify-webhook](../notify-webhook/README.md) | [notifications](../notifications/README.md) |
 | `notify.v1` | [notifications](../notifications/README.md) | [auth-token](../auth-token/README.md), [end-of-life](../end-of-life/README.md), [scorecards](../scorecards/README.md), [secrets](../secrets/README.md), [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md) |
@@ -207,14 +207,14 @@ flowchart TB
 ```mermaid
 flowchart TB
     browser("<b>Browser,<br/>API clients</b>"):::user
-    p_deployments_end_of_life_notifications_scorecards_workflows("deployments<br/>end-of-life<br/>notifications<br/>scorecards<br/>workflows"):::plugin
+    p_deployments_end_of_life_notifications_scorecards_security_workflows("deployments<br/>end-of-life<br/>notifications<br/>scorecards<br/>security<br/>workflows"):::plugin
     p_workflow_dagu("<b>workflow-dagu</b>"):::plugin
     p_audit_catalog_picker_static_secrets_workflows("audit<br/>catalog<br/>picker-static<br/>secrets<br/>workflows"):::plugin
     p_workflows("<b>workflows</b>"):::plugin
     core("<b>kigumi core</b>"):::core
     p_ui_shell("<b>ui-shell</b>"):::plugin
 
-    browser -- "badge.v1" --> p_deployments_end_of_life_notifications_scorecards_workflows
+    browser -- "badge.v1" --> p_deployments_end_of_life_notifications_scorecards_security_workflows
     p_workflow_dagu -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
     p_workflows -- "picker.v1" --> p_audit_catalog_picker_static_secrets_workflows
     core -- "ui.v1" --> p_ui_shell
@@ -226,7 +226,7 @@ flowchart TB
 
 | Contract | Provided by | Used by |
 |---|---|---|
-| `badge.v1` | [deployments](../deployments/README.md), [end-of-life](../end-of-life/README.md), [notifications](../notifications/README.md), [scorecards](../scorecards/README.md), [workflows](../workflows/README.md) | Pages and API clients |
+| `badge.v1` | [deployments](../deployments/README.md), [end-of-life](../end-of-life/README.md), [notifications](../notifications/README.md), [scorecards](../scorecards/README.md), [security](../security/README.md), [workflows](../workflows/README.md) | Pages and API clients |
 | `picker.v1` | [audit](../audit/README.md), [catalog](../catalog/README.md), [picker-static](../picker-static/README.md), [secrets](../secrets/README.md), [workflows](../workflows/README.md) | [workflow-dagu](../workflow-dagu/README.md), [workflows](../workflows/README.md), pages and API clients |
 | `ui.v1` | [ui-shell](../ui-shell/README.md) | Core |
 
@@ -291,7 +291,7 @@ What each plugin gives and takes. It is degraded without what it **needs**. What
 | [scorecards](../scorecards/README.md) | `badge.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `scorecard.v1` | `catalog.v1` | `fact-source.v1`, `notify.v1`, `permission.v1` |
 | [secret-store-vault](../secret-store-vault/README.md) | `secret-store.v1` | `catalog.v1` | — |
 | [secrets](../secrets/README.md) | `catalog-entity-ui.v1`, `entity-validator.v1`, `picker.v1`, `secrets.v1` | `catalog.v1` | `entity-status.v1`, `notify.v1`, `permission.v1`, `secret-store.v1` |
-| [security](../security/README.md) | `entity-validator.v1`, `fact-source.v1` | `catalog.v1` | `deployment-source.v1`, `permission.v1`, `registry.v1`, `security-source.v1` |
+| [security](../security/README.md) | `badge.v1`, `calendar-source.v1`, `catalog-entity-ui.v1`, `entity-validator.v1`, `fact-source.v1` | `catalog.v1` | `deployment-source.v1`, `permission.v1`, `registry.v1`, `security-source.v1` |
 | [software-source-prometheus](../software-source-prometheus/README.md) | `software-source.v1` | `catalog.v1` | `permission.v1` |
 | [ui-shell](../ui-shell/README.md) | `ui.v1` | — | — |
 | [workflow-dagu](../workflow-dagu/README.md) | `entity-validator.v1`, `workflow.v1` | `catalog.v1` | `catalog-entity-ui.v1`, `entity-status.v1`, `notify.v1`, `permission.v1`, `picker.v1`, `secrets.v1` |

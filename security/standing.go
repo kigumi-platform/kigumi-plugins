@@ -38,6 +38,7 @@ type standing struct {
 	// Outcomes are what became of the RiskAcceptances that are about one of
 	// its problems, by ref.
 	Outcomes map[string]outcome `json:"outcomes,omitempty"`
+	Hash     string             `json:"hash,omitempty"` // of its problems, as they are kept
 }
 
 // counts are the open problems by what matters of them, and how many don't
@@ -72,7 +73,7 @@ func (s *standing) sum() string {
 		return ""
 	}
 	n := *s
-	n.At = time.Time{}
+	n.At, n.Hash = time.Time{}, ""
 	late, most := s.late(dayOf(s.At))
 	b, _ := json.Marshal([]any{n, late, most})
 	return string(b)
@@ -83,6 +84,9 @@ type stands struct {
 	*problem
 	level level
 	due   day
+	first day    // since when it is known there
+	marks marked // what makes it urgent
+	where where
 	by    string // who decided that it needs no fix: a RiskAcceptance's ref or inTool, "" for nobody
 }
 
@@ -92,22 +96,25 @@ type judged map[string]*stands
 
 // add adds a problem, or what is worse of it when it is there. One that is
 // open somewhere is open.
-func (j judged) add(p *problem, l level, due day, by string) {
+func (j judged) add(p *stands) {
 	was := j[p.Key]
-	if was == nil || was.by != "" && by == "" {
-		j[p.Key] = &stands{p, l, due, by}
+	if was == nil || was.by != "" && p.by == "" {
+		j[p.Key] = p
 		return
 	}
-	if was.by == "" && by != "" {
+	if was.by == "" && p.by != "" {
 		return
 	}
 	n := *was
-	n.level = max(n.level, l)
-	if due != 0 && (n.due == 0 || due < n.due) {
-		n.due = due
+	if p.level > n.level {
+		n.level, n.by = p.level, p.by
+	}
+	n.marks, n.where, n.first = n.marks|p.marks, max(n.where, p.where), min(n.first, p.first)
+	if p.due != 0 && (n.due == 0 || p.due < n.due) {
+		n.due = p.due
 	}
 	if p.Severity.Worse(n.Severity) {
-		n.problem = p
+		n.problem = p.problem
 	}
 	j[p.Key] = &n
 }
@@ -376,7 +383,7 @@ func (w *world) judgeAll(ctx context.Context, of *kept, all map[string]outcome, 
 			c.see(marksOf(p, w.lists, w.config), w.today)
 		}
 		l, due := judge(c, &from, at, w.config.within())
-		j.add(p, l, due, w.decide(of, all, p, l, reached(c, &from, at, l)))
+		j.add(&stands{problem: p, level: l, due: due, first: max(c.First, from.From[notDeployed]), marks: c.has(), where: at, by: w.decide(of, all, p, l, reached(c, &from, at, l))})
 	}
 	return nil
 }
@@ -470,18 +477,22 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 			of = ms // with all its instances
 		}
 		n := *m.k
-		n.since, n.standing = m.since, w.settle(of, m)
+		all := judged{}
+		n.since, n.standing = m.since, w.settle(of, m, all)
+		if err := n.keepItems(m.k, all); err != nil {
+			return nil, err
+		}
 		out = append(out, &n)
 	}
 	return out, nil
 }
 
-// settle is how m stands with all of ms. What is known to run counts, and
+// settle is how m stands with all of ms, and puts its problems in all. What is known to run counts, and
 // the newest image in a registry only while nothing is.
-func (w *world) settle(ms []*member, m *member) *standing {
+func (w *world) settle(ms []*member, m *member, all judged) *standing {
 	st := &standing{At: w.now, Searched: m.searched}
 	st.Outcomes = map[string]outcome{}
-	all, scans := judged{}, map[string]time.Time{}
+	scans := map[string]time.Time{}
 	deployed := slices.ContainsFunc(ms, func(m *member) bool { return m.stands.How == running.Deployed })
 	lost := false
 	for _, x := range ms {
@@ -491,7 +502,7 @@ func (w *world) settle(ms []*member, m *member) *standing {
 		}
 		if x == m || x.stands.How != running.Newest {
 			for _, p := range x.own {
-				all.add(p.problem, p.level, p.due, p.by)
+				all.add(p)
 			}
 		}
 		if deployed && x.stands.How != running.Deployed || !deployed && x != m {
@@ -500,7 +511,7 @@ func (w *world) settle(ms []*member, m *member) *standing {
 		st.How = x.stands.How
 		maps.Copy(scans, x.scans)
 		for _, p := range x.images {
-			all.add(p.problem, p.level, p.due, p.by)
+			all.add(p)
 		}
 	}
 	if len(scans) == 0 && !m.ownScan.IsZero() {
@@ -551,5 +562,8 @@ func (w *world) repository(ctx context.Context, ref string) ([]*kept, error) {
 	n.standing.Scanned = !n.standing.Oldest.IsZero()
 	n.standing.Searched = w.searched(code, "")
 	j.count(n.standing)
+	if err := n.keepItems(k, j); err != nil {
+		return nil, err
+	}
 	return []*kept{n}, nil
 }

@@ -494,6 +494,14 @@ async function start(init, port) {
     });
   }).observe(document.body);
 
+  // A dialog keeps the height it has grown to until someone folds a part of
+  // it, which its page can't see (ext/dialog.js).
+  if (init.dialog) {
+    addEventListener("click", (e) => {
+      if (e.composedPath().some((n) => n.localName === "summary")) port.postMessage({ type: "refit" });
+    }, true);
+  }
+
   // pickerFrame makes <kigumi-picker> work here: the icon sprite goes inline
   // at the start of the body, since a sprite from another origin does not
   // draw in an opaque one, and picker.js takes its calls from the page. The

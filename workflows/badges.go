@@ -99,15 +99,15 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case waiting == 1:
-		items[runsBadgeID] = map[string]any{"count": 1, "tone": "warning", "label": "1 run waiting for your approval"}
+		items[runsBadgeID] = map[string]any{"subject": "Workflow runs", "icon": "rocket", "count": 1, "tone": "warning", "label": "1 run waiting for your approval"}
 	case waiting > 1:
-		items[runsBadgeID] = map[string]any{"count": waiting, "tone": "warning", "label": fmt.Sprintf("%d runs waiting for your approval", waiting)}
+		items[runsBadgeID] = map[string]any{"subject": "Workflow runs", "icon": "rocket", "count": waiting, "tone": "warning", "label": fmt.Sprintf("%d runs waiting for your approval", waiting)}
 	case going == 1:
-		items[runsBadgeID] = map[string]any{"count": 1, "tone": "info", "label": "1 run in progress"}
+		items[runsBadgeID] = map[string]any{"subject": "Workflow runs", "icon": "rocket", "count": 1, "tone": "info", "label": "1 run in progress"}
 	case going > 1:
-		items[runsBadgeID] = map[string]any{"count": going, "tone": "info", "label": fmt.Sprintf("%d runs in progress", going)}
+		items[runsBadgeID] = map[string]any{"subject": "Workflow runs", "icon": "rocket", "count": going, "tone": "info", "label": fmt.Sprintf("%d runs in progress", going)}
 	case len(runs) > 0 && runs[0]["status"] == "failed":
-		items[runsBadgeID] = map[string]any{"text": "failed", "tone": "danger", "label": "The latest run failed"}
+		items[runsBadgeID] = map[string]any{"subject": "Workflow runs", "icon": "rocket", "text": "Failed", "tone": "danger", "label": "The latest run failed"}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

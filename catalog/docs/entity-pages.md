@@ -250,13 +250,17 @@ config:
         match: { tiers: [production] }
         tone: danger
         bar: true
-        badge: "env: production"
+        badge: Production
+        icon: cloud
+        subject: Environment
         banner: Production environment. Make changes with care.
       - name: development
         match: { tiers: [development, testing] }
         tone: ok
         bar: true
-        badge: "env: development"
+        badge: Development
+        icon: cloud
+        subject: Environment
       - name: deprecated
         match: { lifecycles: [deprecated] }
         tone: warning
@@ -270,6 +274,8 @@ The first rule whose `match` selects the entity applies, whatever its layout. `m
 | `tone` | `info`, `ok`, `warning` or `danger`. Colours a line over the header, the current tab, the badge and the banner, on every tab. |
 | `bar` | `true` colours the site's top bar instead of the line, so nobody can miss it. |
 | `badge` | A badge beside the kind and lifecycle, to say why the page is coloured. Up to 30 characters. |
+| `icon` | The badge's icon, such as `cloud` for an environment. One of [kigumi's icons](../../ui-shell/docs/plugin-pages.md#icons). |
+| `subject` | What the badge is about, such as `Environment`. The hover text is then "Environment: Production". Up to 24 characters. |
 | `banner` | A notice under the title. Up to 200 characters. |
 
 Tones are the UI kit's colours, with light and dark values. A rule can't set a colour of its own.

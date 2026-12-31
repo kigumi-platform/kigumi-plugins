@@ -1,10 +1,11 @@
 {{define "title"}}{{template "label" .Entity}}{{end}}
 {{define "content"}}
 {{with .Entity}}
-<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span> <span class="k-badge" title="You can find this entity but not open it">Limited</span></p>
+<nav class="k-crumbs" aria-label="Breadcrumbs"><a href="{{$.Prefix}}/">Entities</a> <span aria-hidden="true">›</span> <span aria-current="page">{{template "label" .}}</span></nav>
 <div class="k-title">
 <h1><span>{{template "label" .}}{{template "aka" .}}</span></h1>
 </div>
+<p class="k-badges"><span class="k-badge kind {{$.KindClass .KindRef}}" title="Kind: {{.Kind}}"><svg aria-hidden="true"><use href="{{$.KindIcon .KindRef}}"/></svg>{{.Kind}}</span> <span class="k-badge" title="Access: You can find this entity but not open it">Limited</span></p>
 <p>You can see that this exists and who owns it, but not its details.{{with $.Owner}} To see more, ask its owner for access.{{end}}</p>
 <dl class="limited">
 <dt>Entity ref</dt><dd><code>{{.Ref}}</code></dd>

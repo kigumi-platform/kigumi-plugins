@@ -223,7 +223,9 @@ h1 .avatar { width: 2.6rem; height: 2.6rem; font-size: 1.4rem; }
    sight, but in view so that the browser keeps it running. */
 .ext-sandbox { position: fixed; left: 0; bottom: 0; height: 1px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 /* A kit extension draws inside its own box, under the page. */
-.ext-kit { display: block; min-width: 0; contain: paint; }
+/* Nothing is painted outside its box, which is 4px larger all round for the
+   focus ring of what is at its edge. */
+.ext-kit.ext-kit { display: block; min-width: 0; margin: -4px; padding: 4px; contain: paint; }
 .ext-kit > * > :first-child { margin-top: 0; }
 .ext-kit > * > :last-child { margin-bottom: 0; }
 .ext-dialog { width: min(var(--w), calc(100vw - 2rem)); height: fit-content; max-width: none; --most: min(var(--h), calc(100dvh - 2rem)); max-height: var(--most); min-height: min(var(--grown, 9rem), var(--most));

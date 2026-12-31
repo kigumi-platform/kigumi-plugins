@@ -189,7 +189,7 @@ export function openFramedDialog(d, data, options) {
   } catch (err) {
     return Promise.reject(err);
   }
-  return openDialog(o, async (body, close) => {
+  return openDialog(o, async (body, close, refit) => {
     const stop = new AbortController();
     const frame = document.createElement("iframe");
     frame.className = "ext-dialog-frame";
@@ -205,6 +205,7 @@ export function openFramedDialog(d, data, options) {
         place: (f) => body.replaceChildren(f),
         onMessage: (m) => {
           if (m?.type === "dialog-close") close(m.result);
+          else if (m?.type === "refit") refit();
           else if (m?.type === "resize") frame.style.height = `${Math.min(Math.max(0, Math.ceil(Number(m.height) || 0)), MAX_DIALOG)}px`;
         },
       });

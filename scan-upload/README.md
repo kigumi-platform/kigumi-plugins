@@ -37,7 +37,7 @@ These examples are whole CI jobs, and need no stored secret:
 
 | Example | What it does |
 |---|---|
-| [`scan-images.yaml`](examples/scan-images.yaml) | Scans a list of images each night |
+| [`scan-images.yaml`](examples/scan-images.yaml) | Scans every image that runs, each night. [security](../security/README.md#scan-what-runs) tells which |
 | [`gitlab-ci.yml`](examples/gitlab-ci.yml) | Scans the image a GitLab pipeline built |
 | [`scan-code.yaml`](examples/scan-code.yaml) | Scans a repository's code with Semgrep and Gitleaks |
 | [`github-actions.yaml`](examples/github-actions.yaml) | Sends the SBOM of a service without an image |

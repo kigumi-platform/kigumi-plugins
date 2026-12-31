@@ -823,7 +823,7 @@ func (e *engine) settleAll(ctx context.Context, w *world, families []string) err
 			told = append(told, k.entity)
 		}
 		late, _ := k.standing.late(w.today)
-		counts, _ := json.Marshal(dayCounts{k.standing.counts, late})
+		counts, _ := json.Marshal(dayCounts{k.standing.counts, late, k.standing.Scanned})
 		c.days = append(c.days, stood{k.entity, w.today, string(counts)})
 	}
 	if err := e.s.save(ctx, c); err != nil {
@@ -838,5 +838,6 @@ func (e *engine) settleAll(ctx context.Context, w *world, families []string) err
 // dayCounts are what is kept of a day.
 type dayCounts struct {
 	counts
-	Late int `json:"late,omitempty"`
+	Late    int  `json:"late,omitempty"`
+	Scanned bool `json:"scanned,omitempty"`
 }

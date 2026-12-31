@@ -149,6 +149,21 @@ func reached(c *clock, s *since, w where, l level) day {
 	return max(out, c.First)
 }
 
+// has are the marks that count now.
+func (c *clock) has() (out marked) {
+	for m := range marks {
+		if c.On[m] != 0 {
+			out |= 1 << m
+		}
+	}
+	return out
+}
+
+// marked is a set of marks.
+type marked uint8
+
+func (m marked) is(of mark) bool { return m&(1<<of) != 0 }
+
 // judge is how urgent the problem of c is for an entity, and its due day, 0
 // for none. The days count from when the problem got a mark there, or from
 // when the entity got it, whichever is later. Of all that led to a due day

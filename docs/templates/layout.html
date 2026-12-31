@@ -11,7 +11,7 @@
 </head>
 <body>
 <kigumi-shell>
-{{if .Crumbs}}<nav class="doc-crumbs" aria-label="Breadcrumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span aria-hidden="true">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Title}}</a>{{else}}<span aria-current="page">{{$c.Title}}</span>{{end}}{{end}}</nav>{{end}}
+{{if .Crumbs}}<nav class="k-crumbs" aria-label="Breadcrumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span aria-hidden="true">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Title}}</a>{{else}}<span aria-current="page">{{$c.Title}}</span>{{end}}{{end}}</nav>{{end}}
 {{end}}
 
 {{define "bottom"}}

@@ -249,6 +249,10 @@ var whys = map[string]string{
 
 func (s *server) permRead() string { return s.name + ".finding.read" }
 
+// permImages is for a job that scans everything, so it is on nothing in
+// particular.
+func (s *server) permImages() string { return s.name + ".image.read" }
+
 // canSee are those of refs whose problems the caller can see: none for a
 // check that nobody asked for.
 func (s *server) canSee(ctx context.Context, identity string, refs []string) (map[string]bool, error) {
@@ -258,7 +262,7 @@ func (s *server) canSee(ctx context.Context, identity string, refs []string) (ma
 	}
 	checks := make([]authz.Check, len(refs))
 	for i, ref := range refs {
-		checks[i] = authz.Check{Permission: s.permRead(), Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}}
+		checks[i] = s.mayRead(ref)
 	}
 	allow, err := s.authz.AllowedBatch(ctx, identity, checks)
 	if err != nil {

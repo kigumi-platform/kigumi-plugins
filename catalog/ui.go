@@ -12,10 +12,13 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -229,10 +232,13 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	// Before entity pages, which /assets/ext/<file> would look like.
 	case webAssets[rest] != nil:
 		h := w.Header()
-		if strings.HasSuffix(rest, ".html") {
+		switch path.Ext(rest) {
+		case ".html":
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			h.Set("Content-Security-Policy", frameCSP)
-		} else {
+		case ".svg":
+			h.Set("Content-Type", "image/svg+xml")
+		default:
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 		}
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -1077,6 +1083,12 @@ func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index,
 	render(w, http.StatusOK, "extension", v)
 }
 
+// Capital is s with a capital first letter, as badges are written.
+func (v *view) Capital(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
 // HasBadges reports whether the header or a tab shows a badge.v1 badge, so
 // the page loads what asks for them.
 func (v *view) HasBadges() bool {
@@ -1107,8 +1119,15 @@ var knownKinds = func() map[string]bool {
 // KindClass is the CSS class that colours an entity of kind.
 func (v *view) KindClass(kind string) string { return v.styles.style(kind).Class }
 
-// KindIcon is the href of the symbol of an entity of kind.
-func (v *view) KindIcon(kind string) string { return v.styles.style(kind).Icon }
+// KindIcon is the href of the symbol of an entity of kind: one of web/kinds.svg,
+// or of the shell's icons.
+func (v *view) KindIcon(kind string) string {
+	icon := v.styles.style(kind).Icon
+	if strings.HasPrefix(icon, "#") {
+		return v.Prefix + "/assets/kinds.svg" + icon
+	}
+	return icon
+}
 
 // SpecStr returns a string field of the entity's spec, or "".
 func (v *view) SpecStr(e *Entity, key string) string {

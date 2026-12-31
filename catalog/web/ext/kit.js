@@ -379,7 +379,7 @@ export async function mount(slot, d, data) {
     place: (f) => {
       slot.replaceChildren(box, f);
       // The frame lays the element out at the width it has here.
-      new ResizeObserver(() => (f.style.width = `${box.clientWidth}px`)).observe(box);
+      new ResizeObserver(() => (f.style.width = `${host.clientWidth}px`)).observe(host);
     },
     onMessage: (m, port) => {
       switch (m?.type) {

@@ -1,7 +1,7 @@
 {{define "title"}}{{.Entity.Metadata.Name}} source{{end}}
 {{define "content"}}
 {{with .Entity}}
-<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span> / <a href="{{$.Href .}}">{{template "label" .}}</a></p>
+<nav class="k-crumbs" aria-label="Breadcrumbs"><a href="{{$.Prefix}}/">Entities</a> <span aria-hidden="true">›</span> <a href="{{$.Href .}}">{{template "label" .}}</a> <span aria-hidden="true">›</span> <span aria-current="page">Source</span></nav>
 <div class="k-title">
 <h1>Source</h1>
 <button type="button" class="secondary" data-k-copy="entity-source"><svg aria-hidden="true" width="16" height="16"><use href="/_kigumi/ui/icons.svg#i-copy"/></svg>Copy</button>

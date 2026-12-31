@@ -1,8 +1,3 @@
-/* Breadcrumbs above every page. */
-.doc-crumbs { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 1rem; color: var(--k-muted); font-size: .9rem; }
-.doc-crumbs a { color: inherit; }
-.doc-crumbs [aria-current] { color: var(--k-fg); }
-
 /* The Docs page. */
 .doc-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0 1.4rem; }
 .doc-group { margin: 0 0 1.8rem; }

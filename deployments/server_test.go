@@ -373,8 +373,8 @@ func TestAssetsPublic(t *testing.T) {
 func TestStatusBadge(t *testing.T) {
 	wd := newWorld(t)
 	for ref, want := range map[string]string{
-		"component:default/receipts": `{"items":{"status":{"label":"The latest deployment failed","text":"failed","tone":"danger"}}}`,
-		"component:default/solo":     `{"items":{"status":{"label":"A deployment is going","text":"deploying","tone":"info"}}}`,
+		"component:default/receipts": `{"items":{"status":{"icon":"cloud","label":"The latest deployment failed","subject":"Deployment","text":"Failed","tone":"danger"}}}`,
+		"component:default/solo":     `{"items":{"status":{"icon":"cloud","label":"A deployment is going","subject":"Deployment","text":"In progress","tone":"info"}}}`,
 		"component:default/quiet":    `{"items":{}}`,
 		"group:default/dev":          `{"items":{}}`,
 		"":                           `{"items":{}}`,
@@ -385,7 +385,7 @@ func TestStatusBadge(t *testing.T) {
 		}
 	}
 	wd.sources["dagu"]["instance:default/receipts-prod"] = `{"source": {"title": "Dagu"}, "items": [` + dep("d~2", "1.4.2", "succeeded") + `]}`
-	if got := strings.TrimSpace(wd.get("/_kigumi/cap/badge.v1/badges?entity=component:default/receipts", "alice").Body.String()); got != `{"items":{"status":{"label":"Live version is degraded","text":"degraded","tone":"warning"}}}` {
+	if got := strings.TrimSpace(wd.get("/_kigumi/cap/badge.v1/badges?entity=component:default/receipts", "alice").Body.String()); got != `{"items":{"status":{"icon":"cloud","label":"Live version is degraded","subject":"Deployment","text":"Degraded","tone":"warning"}}}` {
 		t.Errorf("degraded: %s", got)
 	}
 }
