@@ -292,6 +292,7 @@ func (w *world) where(k *kept) where {
 // member is what is worked out of one entity of a family.
 type member struct {
 	k      *kept
+	itself *subject // what sources tell of itself, nil for nothing
 	since  map[string]since
 	images judged // what is in the images it runs
 	own    judged // what was found in itself, or its code
@@ -444,7 +445,7 @@ func (w *world) work(ctx context.Context, ref string) ([]*kept, error) {
 			m.stands.How = k.how
 		}
 		itself := w.subjects[r]
-		m.ownScan = w.newestScan(itself)
+		m.itself, m.ownScan = itself, w.newestScan(itself)
 		if err := w.judgeAll(ctx, k, m.all, m.own, itself, r, own, at, nil); err != nil {
 			return nil, err
 		}
@@ -516,6 +517,8 @@ func (w *world) settle(ms []*member, m *member, all judged) *standing {
 	}
 	if len(scans) == 0 && !m.ownScan.IsZero() {
 		scans[m.k.entity] = m.ownScan // a tool that knows the service, not its images
+	} else if len(scans) == 0 {
+		scans = instanceScans(ms)
 	} else {
 		st.Images = len(scans)
 	}
@@ -529,6 +532,32 @@ func (w *world) settle(ms []*member, m *member, all judged) *standing {
 	st.Scanned = len(scans) > 0 && st.Unscanned == 0 && !lost
 	all.count(st)
 	return st
+}
+
+// instanceScans are the newest scans of the instances in ms by tools that know
+// what each one runs, but not its images. An instance that such a tool has no
+// scan of has a zero one.
+func instanceScans(ms []*member) map[string]time.Time {
+	tools := map[string]bool{}
+	for _, x := range ms {
+		if x.itself != nil && !x.ownScan.IsZero() {
+			for source, a := range x.itself.answers {
+				tools[source] = tools[source] || slices.ContainsFunc(a.Scans, func(s findings.Scan) bool { return slices.Contains(s.Kinds, findings.Vulnerability) })
+			}
+		}
+	}
+	scans := map[string]time.Time{}
+	for _, x := range ms {
+		if x.itself == nil {
+			continue
+		}
+		for source := range x.itself.answers {
+			if tools[source] {
+				scans[x.k.entity] = x.ownScan
+			}
+		}
+	}
+	return scans
 }
 
 // repository works out what is in files of a Repository that are in no

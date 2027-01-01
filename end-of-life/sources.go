@@ -83,7 +83,7 @@ func (s *server) contentsOf(ctx context.Context, sources []core.Provider, about 
 			var a software.Answer
 			err := s.calls().JSON(ctx, core.Request{Method: http.MethodPost, Path: core.Path(software.Capability, p.Name, "/software/query"), Body: map[string]any{about: subjects}, MaxAnswer: 4 * software.MaxAnswer, Repeatable: true}, &a)
 			if err != nil {
-				f := failure{software.Failure{Reason: software.Unavailable, Message: p.Label() + " doesn't answer right now."}, true}
+				f := failure{software.Failure{Reason: software.Unavailable, Message: "Couldn't reach " + p.Label() + "."}, true}
 				if errors.Is(err, core.ErrForbidden) {
 					f.Reason, f.Message = software.Refused, "The end-of-life plugin isn't allowed to read what "+about+" contain."
 				}

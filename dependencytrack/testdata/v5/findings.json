@@ -1,0 +1,109 @@
+[
+ {
+  "component": {
+   "uuid": "e7bc5744-7471-4e73-8374-64a1b2c1e1d5",
+   "name": "lodash",
+   "version": "4.17.15",
+   "purl": "pkg:npm/lodash@4.17.15",
+   "project": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "hasOccurrences": false,
+   "projectName": "dev-receipts",
+   "projectVersion": "1.4.0"
+  },
+  "vulnerability": {
+   "uuid": "9f45304e-11f9-4573-b802-5072e4a0460a",
+   "source": "INTERNAL",
+   "vulnId": "INT-1",
+   "title": "Test hole 0",
+   "description": "Long text",
+   "recommendation": "Update it",
+   "severity": "HIGH",
+   "severityRank": 1,
+   "isKev": false,
+   "cwes": [
+    {
+     "cweId": 79,
+     "name": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+    }
+   ],
+   "aliases": []
+  },
+  "analysis": {
+   "isSuppressed": false
+  },
+  "attribution": {
+   "analyzerIdentity": "none",
+   "attributedOn": 1798785319768
+  },
+  "matrix": "1c00724e-ca0e-4f57-9770-301f3ce48336:e7bc5744-7471-4e73-8374-64a1b2c1e1d5:9f45304e-11f9-4573-b802-5072e4a0460a"
+ },
+ {
+  "component": {
+   "uuid": "bf76db05-5fc3-403d-b323-28d0f5693736",
+   "name": "ghost",
+   "version": "1.0",
+   "purl": "pkg:npm/ghost@1.0",
+   "project": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "hasOccurrences": false,
+   "projectName": "dev-receipts",
+   "projectVersion": "1.4.0"
+  },
+  "vulnerability": {
+   "uuid": "3125c568-58e6-445c-9ac0-886f7da9eb97",
+   "source": "INTERNAL",
+   "vulnId": "INT-2",
+   "title": "Test hole 1",
+   "description": "Long text",
+   "recommendation": "Update it",
+   "severity": "CRITICAL",
+   "severityRank": 0,
+   "isKev": false,
+   "aliases": []
+  },
+  "analysis": {
+   "state": "NOT_AFFECTED",
+   "isSuppressed": true,
+   "detail": "Never called"
+  },
+  "attribution": {
+   "analyzerIdentity": "none",
+   "attributedOn": 1798785319864
+  },
+  "matrix": "1c00724e-ca0e-4f57-9770-301f3ce48336:bf76db05-5fc3-403d-b323-28d0f5693736:3125c568-58e6-445c-9ac0-886f7da9eb97"
+ },
+ {
+  "component": {
+   "uuid": "fe660e85-cd07-414f-8c53-c7ff401b2fae",
+   "name": "nolicense",
+   "version": "0.1",
+   "purl": "pkg:npm/nolicense@0.1",
+   "project": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "hasOccurrences": false,
+   "projectName": "dev-receipts",
+   "projectVersion": "1.4.0"
+  },
+  "vulnerability": {
+   "uuid": "5d9a1db5-d74c-49bb-90f6-3ba96ed6ddfd",
+   "source": "INTERNAL",
+   "vulnId": "INT-3",
+   "title": "Test hole 2",
+   "description": "Long",
+   "severity": "HIGH",
+   "severityRank": 1,
+   "cvssV2BaseScore": 7.5,
+   "cvssV3BaseScore": 9.8,
+   "cvssV2Vector": "(AV:N/AC:L/Au:N/C:P/I:P/A:P)",
+   "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+   "isKev": false,
+   "aliases": []
+  },
+  "analysis": {
+   "isSuppressed": false
+  },
+  "attribution": {
+   "analyzerIdentity": "none",
+   "attributedOn": 1798785914058
+  },
+  "matrix": "1c00724e-ca0e-4f57-9770-301f3ce48336:fe660e85-cd07-414f-8c53-c7ff401b2fae:5d9a1db5-d74c-49bb-90f6-3ba96ed6ddfd"
+ }
+]

@@ -1,0 +1,41 @@
+{
+  "notification": {
+    "id": "01a2cff5-f39b-71ec-b16c-743b50aab2c0",
+    "level": "LEVEL_INFORMATIONAL",
+    "scope": "SCOPE_PORTFOLIO",
+    "group": "GROUP_POLICY_VIOLATION",
+    "timestamp": "2027-01-01T06:35:32.123Z",
+    "title": "Policy Violation on Project: [dev-receipts : 1.5.0]",
+    "content": "A license policy violation occurred",
+    "subject": {
+  "component": {
+    "uuid": "23f41109-8272-4cee-967b-047d3ace8daf",
+    "name": "lodash",
+    "version": "4.17.15",
+    "purl": "pkg:npm/lodash@4.17.15"
+  },
+  "project": {
+    "uuid": "44554e91-f347-42e5-8c7a-d9325339b155",
+    "name": "dev-receipts",
+    "version": "1.5.0",
+    "isActive": true
+  },
+  "policyViolation": {
+    "uuid": "8c0cb18e-32fc-4d09-a2af-302f8fa831b9",
+    "type": "LICENSE",
+    "timestamp": "2027-01-01T06:35:32.093Z",
+    "condition": {
+      "uuid": "67e8c0a0-50ce-4a03-9c12-a0e364232a3d",
+      "subject": "LICENSE",
+      "operator": "IS",
+      "value": "unresolved",
+      "policy": {
+        "uuid": "0e024427-b948-40b2-ac22-1ba33aad3bcf",
+        "name": "Known licenses",
+        "violationState": "WARN"
+      }
+    }
+  }
+}
+  }
+}

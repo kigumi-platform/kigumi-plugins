@@ -452,6 +452,31 @@ func TestStands(t *testing.T) {
 	})
 }
 
+// TestOnlyInstances: a tool can know what each instance runs, and no image.
+// The component is scanned once each of them is.
+func TestOnlyInstances(t *testing.T) {
+	onEach(t, func(t *testing.T, env *storetest.Env) {
+		w := newTestWorld(t, env.Open(t), shop()...)
+		for _, ref := range []string{prod, dev} {
+			w.live[ref] = map[string]any{"id": ref, "version": "1.0", "status": "succeeded", "startedAt": "2026-12-01T00:00:00Z"}
+			w.s.pending.Run(ref)
+		}
+		w.scan("scans", prod, vulnerabilities, vuln("CVE-2026-1000", findings.Critical, "a@1"))
+		w.scan("scans", dev, vulnerabilities)
+		w.step()
+		if st := w.standing(web); !st.Scanned || st.Unscanned != 0 || st.Critical != 1 {
+			t.Errorf("both are scanned: %+v", st)
+		}
+		delete(w.found["scans"], dev)
+		w.reasons["scans "+dev] = findings.NotScanned
+		w.s.pending.Image(dev)
+		w.step()
+		if st := w.standing(web); st.Scanned || st.Unscanned != 1 || st.Critical != 1 {
+			t.Errorf("one isn't scanned: %+v", st)
+		}
+	})
+}
+
 // TestAway: a source that is away never makes anything clean, and what
 // isn't scanned is told as that.
 func TestAway(t *testing.T) {

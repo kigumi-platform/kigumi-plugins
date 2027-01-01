@@ -184,3 +184,31 @@ spec:
       weight: 1
       expression: facts.quality.reliabilityRating in ["A", "B"]
       message: Fix its worst bugs first.
+---
+# Whether what a service runs has licenses the company allows, from
+# Dependency-Track (dependencytrack).
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: licenses
+  namespace: kigumi-system
+  title: Licenses
+  description: Whether the software in a service has licenses we can use.
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  method: score
+  scale: {preset: letters}
+  checks:
+    - id: checked
+      title: Its licenses are checked
+      weight: 1
+      expression: facts.licenses.checkedAt != null
+      message: Upload an SBOM to Dependency-Track in the build.
+    - id: allowed
+      title: No forbidden licenses
+      weight: 2
+      expression: facts.licenses.violations == 0
+      message: Replace the components its Dependency-Track tab lists as violations.

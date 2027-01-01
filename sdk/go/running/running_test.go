@@ -3,9 +3,12 @@ package running
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/core"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 )
 
@@ -86,6 +89,30 @@ func TestPinned(t *testing.T) {
 		if got := u.Pinned(); got != want {
 			t.Errorf("%+v is pinned as %q, want %q", u, got, want)
 		}
+	}
+}
+
+// TestRuns: each deploy tool's live version is told, also without images.
+func TestRuns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_kigumi/cap/deployment-source.v1@first/deployments":
+			w.Write([]byte(`{"current": {"id": "7", "version": "1.4.0", "images": [{"image": "ghcr.io/acme/web:1.4.0", "digest": "sha256:aa"}]}}`))
+		case "/_kigumi/cap/deployment-source.v1@second/deployments":
+			w.Write([]byte(`{"current": {"id": "x", "version": "abc"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "not_found", "message": "none"}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	f := &Finder{Plugin: "The test", Core: func() *core.Client { return &core.Client{URL: srv.URL, HTTP: srv.Client()} }}
+	k, err := f.Look(t.Context(), []core.Provider{{Name: "first"}, {Name: "second"}, {Name: "third"}}, &Target{Ref: "component:default/web"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Run{{"first/7", "1.4.0"}, {"second/x", "abc"}}; !slices.Equal(k.Runs, want) || len(k.Uses) != 1 || k.Uses[0].Deployment != "first/7" {
+		t.Errorf("%+v, want %+v", k, want)
 	}
 }
 

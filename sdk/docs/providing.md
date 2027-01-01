@@ -197,6 +197,9 @@ found, err := finder.Look(ctx, tools, target, what.Images(target), before)
 for _, u := range found.Uses {
 	use(u.Pinned()) // by its digest, "" when that isn't known
 }
+for _, r := range found.Runs {
+	use(r.Version) // as the deploy tool names it
+}
 ```
 
 - **`found.How`** is `running.Deployed`, `running.Newest`, or `""` when no image is known. `found.Message` then says why.
@@ -206,6 +209,39 @@ for _, u := range found.Uses {
 - **`what.Owners(ref)`** tells which services a file in a Repository belongs to.
 
 The plugin asks as itself, so it needs `deployment-source.history.read`, `registry.tag.read` and `registry.image.read`.
+
+## `toolprojects`
+
+Connects entities to projects in a tool such as SonarQube, and keeps what the tool knows of them. [sonarqube](../../sonarqube/README.md) and [dependencytrack](../../dependencytrack/README.md) are made with it:
+
+```go
+projects := toolprojects.New(toolprojects.Options[report]{
+	Plugin:  name,
+	Tool:    toolprojects.Tool{Name: "SonarQube", Key: "key", Project: keyRE, Limit: limitRE, Invalid: "This is no project key."},
+	Catalog: catalogClient,
+	Health:  &health,
+	Metrics: registry,
+	Hook:    toolprojects.Hook{Signature: "X-Signature", Project: projectOf},
+	Events:  func(refs []string) []events.Event { return facts.ChangedEvents(refs) },
+})
+projects.Connect(core, token)
+projects.Configure(toolprojects.Config[report]{Servers: servers, Rules: rules, SecretsDir: dir, Read: read})
+go projects.Run(ctx)
+
+found, err := projects.Resolve(ctx, "component:default/web")
+if found.Target != nil {
+	state := projects.Look(found.Target) // never waits for the tool
+	use(state.Data)                      // what Read answered, nil until then
+}
+```
+
+- **You write `Read`.** It reads one project of one server. It runs in the background, again after each webhook, and when an entity gets another project.
+- **The rules are in your config.** `ParseRules` checks them, `ServerConfig.Check` the servers, and `Schema` gives the config's schema. Each rule has limits, so no team can show another team's project.
+- **`Target.NotFound()`** is the message for a project that isn't there, and for one outside the limits. They are the same on purpose.
+- **`Instances`** gives an Instance the project of its Component. **`ByEntity`** is for a tool where the result depends on the entity, such as on the version it runs.
+- **`projects.Webhook`** is the handler for `findings.Source`. It checks the signature or token, and audits what it refuses.
+
+Put `toolprojects.Event(name, tool)` in `events.publishes` of your manifest, and `toolprojects.Changed(name)` in `subscribes`, so that replicas hear of each other's webhooks. It also gives the metrics and health conditions that [sonarqube's README](../../sonarqube/README.md#is-it-working) lists.
 
 ## `download`
 

@@ -261,7 +261,8 @@ plugins:
               - { ref: scorecards/summary, width: full }
               - { ref: security/summary, width: full }        # which security problems to fix first
               - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
-              - [{ ref: sonarqube/summary, width: medium, grow: true }, { ref: catalog/repositories, width: medium }]   # how good its code is, and where it is: left out when it names none
+              - [{ ref: sonarqube/summary, width: medium, grow: true }, { ref: dependencytrack/summary, width: medium, grow: true }]   # how good its code is, and whether the licenses in it are allowed
+              - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }
           - name: instances              # where something runs: what to do there, and what was done
@@ -278,6 +279,7 @@ plugins:
               - { ref: catalog/related, width: medium }
               - { ref: security/summary, width: full }
               - { ref: end-of-life/summary, width: full }
+              - { ref: dependencytrack/summary, width: full } # whether the licenses in the version that runs are allowed
               - { ref: catalog/repositories, width: full }    # what Argo CD deploys it from
               - { ref: workflows/runs-card, width: full }
           - name: resources
@@ -374,6 +376,22 @@ plugins:
       servers:
         - id: forge                  # its webhooks come to /api/_cap/security-source.v1@sonarqube/tools/forge/hooks
           url: https://127.0.0.1:8097/sonarqube   # forge (run.sh) answers as SonarQube would
+          caFile: data/forge/cert.pem
+          webhookSecret: forge-hook
+          read: {source: token, token: {file: forge-read}}
+      projects:
+        - match: {kinds: [component], types: [service]}
+          project: "{spec.owner|name}-{name}"
+          limits: ["{spec.owner|name}-*"]   # a team's own projects only
+
+  - name: dependencytrack   # the licenses in what dev's services run, and its vulnerabilities
+    run: ../../dependencytrack/bin/dependencytrack
+    requires: [catalog.v1, permission.v1]
+    config:
+      secretsDir: data/dependencytrack-secrets
+      servers:
+        - id: forge                  # its webhooks come to /api/_cap/security-source.v1@dependencytrack/tools/forge/hooks
+          url: https://127.0.0.1:8097/dependencytrack   # forge (run.sh) answers as Dependency-Track would
           caFile: data/forge/cert.pem
           webhookSecret: forge-hook
           read: {source: token, token: {file: forge-read}}

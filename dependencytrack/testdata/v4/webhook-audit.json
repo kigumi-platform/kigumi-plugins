@@ -1,0 +1,10 @@
+{
+  "notification": {
+    "level": "INFORMATIONAL",
+    "scope": "PORTFOLIO",
+    "group": "PROJECT_AUDIT_CHANGE",
+    "timestamp": "2027-01-01T06:32:54.403091961",
+    "title": "Analysis Decision: In Triage on Project: [dev-receipts : 1.5.0]",
+    "content": "An analysis decision was made to a finding affecting a project",
+    "subject": {"component":{"uuid":"1565bfbc-6f16-458f-bd7b-e397f7da7195","name":"lodash","version":"4.17.15","purl":"pkg:npm/lodash@4.17.15"},"vulnerability":{"uuid":"e9fb12d1-9c76-4657-a5db-559d430ede44","vulnId":"INT-1","source":"INTERNAL","aliases":[],"title":"Test hole 0","description":"Long text","recommendation":"Update it","severity":"HIGH","cwe":{"cweId":79,"name":"Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"},"cwes":[{"cweId":79,"name":"Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"}]},"analysis":{"suppressed":false,"state":"IN_TRIAGE","project":"584a83db-4f8d-421e-a269-051a0b8d0b4b","component":"1565bfbc-6f16-458f-bd7b-e397f7da7195","vulnerability":"e9fb12d1-9c76-4657-a5db-559d430ede44"},"affectedProjects":[{"uuid":"584a83db-4f8d-421e-a269-051a0b8d0b4b","name":"dev-receipts","version":"1.5.0"}]}  }
+}

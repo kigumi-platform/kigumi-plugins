@@ -1,0 +1,10 @@
+{
+  "notification": {
+    "level": "INFORMATIONAL",
+    "scope": "PORTFOLIO",
+    "group": "POLICY_VIOLATION",
+    "timestamp": "2027-01-01T06:32:46.360327727",
+    "title": "Policy Violation on Project: [dev-receipts : 1.5.0]",
+    "content": "A license policy violation occurred",
+    "subject": {"project":{"uuid":"584a83db-4f8d-421e-a269-051a0b8d0b4b","name":"dev-receipts","version":"1.5.0"},"component":{"uuid":"1565bfbc-6f16-458f-bd7b-e397f7da7195","name":"lodash","version":"4.17.15","purl":"pkg:npm/lodash@4.17.15"},"policyViolation":{"uuid":"8953054c-d2ea-47b0-a9a4-02d60caaa235","type":"LICENSE","timestamp":"2027-01-01T06:32:46Z","policyCondition":{"uuid":"f5ea8a90-26cb-4178-b04f-1858676fb3a5","subject":"LICENSE","operator":"IS","value":"unresolved","policy":{"uuid":"789ecec7-1157-4ef6-9dfe-7190fba965f8","name":"Known licenses","violationState":"WARN"}}}}  }
+}

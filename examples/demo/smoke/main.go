@@ -2876,7 +2876,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 4 && got.Items[2].Ref == ready && len(got.Items[2].Levels) == 3 && len(got.Items[2].Checks) == 7 {
+			if got.Complete && len(got.Items) == 5 && got.Items[3].Ref == ready && len(got.Items[3].Levels) == 3 && len(got.Items[3].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2895,10 +2895,10 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 4 && got.Items[2].Scorecard == ready && got.Items[2].State == "rated" && len(got.Items[2].Checks) == 7 {
+		if len(got.Items) == 5 && got.Items[3].Scorecard == ready && got.Items[3].State == "rated" && len(got.Items[3].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
-			for _, c := range got.Items[2].Checks {
+			for _, c := range got.Items[3].Checks {
 				status[c.ID] = c.Status
 				unknown = unknown || c.Status == "unknown"
 			}
@@ -3146,6 +3146,7 @@ func sentSBOM(alice *user) {
 	securityProblems("decided", 1) // by the RiskAcceptance payments-left-pad
 	securityPages(alice)
 	codeQuality(alice)
+	licenses(alice)
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
 }
 
@@ -3219,6 +3220,54 @@ func codeQuality(alice *user) {
 	until("/api/security/entity/problems?ref="+receipts, `internal/store/search.go`)
 	until("/api/_cap/scorecard.v1/entities/component/default/receipts/results", `kigumi-system/code-quality`)
 	alice.postJSON("/api/_cap/security-source.v1@sonarqube/tools/forge/hooks", map[string]any{"project": map[string]any{"key": "dev-receipts"}}, http.StatusUnauthorized)
+}
+
+// licenses asks for what the dependencytrack plugin reads from forge, of the
+// versions that run, and has an SBOM uploaded, which its webhook tells at once.
+func licenses(alice *user) {
+	const receipts = "component:default/receipts"
+	project, forge := "/api/dependencytrack/project?entity="+receipts, forgeClient()
+	if forge == nil {
+		return
+	}
+	var production struct {
+		Because string
+		RunsIn  []struct{ Entity string }
+		Total   struct{ Violations int }
+	}
+	until := func(violations int) {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			var got struct{ Versions []json.RawMessage }
+			alice.getJSON(project, &got)
+			for _, v := range got.Versions {
+				production.RunsIn = nil
+				if json.Unmarshal(v, &production) == nil && production.Because == "deployed" && len(production.RunsIn) == 1 &&
+					production.RunsIn[0].Entity == "instance:default/receipts-prod" && production.Total.Violations == violations {
+					return
+				}
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, project, fmt.Sprintf("production has no version with %d violations: %s", violations, got.Versions))
+				return
+			}
+		}
+	}
+	upload := func(license string) {
+		resp, err := forge.Post("https://127.0.0.1:8097/-/sbom", "application/json", strings.NewReader(fmt.Sprintf(`{"project": "dev-receipts", "version": "1.4.2", "license": %q}`, license)))
+		if err != nil {
+			failed("forge SBOM: " + err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"status":202`) {
+			failed("the webhook of an SBOM: " + string(b))
+		}
+	}
+	upload("MIT")
+	until(0)
+	upload("AGPL-3.0-only")
+	until(1)
+	alice.postJSON("/api/_cap/security-source.v1@dependencytrack/tools/forge/hooks", map[string]any{"notification": map[string]any{"group": "BOM_PROCESSED"}}, http.StatusUnauthorized)
 }
 
 // securityProblems waits until the security plugin counts at least n problems

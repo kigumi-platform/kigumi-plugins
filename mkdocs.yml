@@ -75,6 +75,7 @@ nav:
       - end-of-life: end-of-life/README.md
       - software-source-prometheus: software-source-prometheus/README.md
       - sonarqube: sonarqube/README.md
+      - dependencytrack: dependencytrack/README.md
       - security: security/README.md
       - scan-upload: scan-upload/README.md
   - Workflows and deployments:

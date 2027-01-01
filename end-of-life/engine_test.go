@@ -299,7 +299,7 @@ func TestDeployToolDown(t *testing.T) {
 	}
 	w.now = w.now.Add(2 * 24 * time.Hour)
 	w.step()
-	if st := w.state(web); st.state != stateUnknown || st.known || !strings.Contains(w.state(prod).message, "Deployer can't tell") {
+	if st := w.state(web); st.state != stateUnknown || st.known || !strings.Contains(w.state(prod).message, "Couldn't load deployments from Deployer") {
 		t.Errorf("after 31 days: %+v", st)
 	}
 	if f := w.facts(web); len(f) != 1 || f["softwareKnown"] != false {

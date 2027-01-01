@@ -64,7 +64,7 @@ func (s *server) ask(ctx context.Context, sources []core.Provider, images bool, 
 			var a findings.Answer
 			err := s.calls().JSON(ctx, core.Request{Method: http.MethodPost, Path: core.Path(findings.Capability, p.Name, "/findings/query"), Body: map[string]any{about: subjects}, MaxAnswer: 2 * findings.MaxAnswer, Repeatable: true}, &a)
 			if err != nil {
-				f := sourceAnswer{reason: findings.Unavailable, message: p.Label() + " doesn't answer right now.", unasked: true}
+				f := sourceAnswer{reason: findings.Unavailable, message: "Couldn't reach " + p.Label() + ".", unasked: true}
 				if errors.Is(err, core.ErrForbidden) {
 					f.reason, f.message = findings.Refused, "The security plugin isn't allowed to read what "+p.Label()+" found."
 				}

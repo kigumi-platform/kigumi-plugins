@@ -1,0 +1,51 @@
+{
+ "name": "dev-empty",
+ "version": "1.0",
+ "classifier": "APPLICATION",
+ "uuid": "c71833a7-2b15-47b6-9c99-981d851bfc64",
+ "tags": [],
+ "lastInheritedRiskScore": 0.0,
+ "isLatest": false,
+ "active": true,
+ "metrics": {
+  "critical": 0,
+  "high": 0,
+  "medium": 0,
+  "low": 0,
+  "unassigned": 0,
+  "kev": 0,
+  "vulnerabilities": 0,
+  "vulnerableComponents": 0,
+  "components": 0,
+  "suppressed": 0,
+  "findingsTotal": 0,
+  "findingsAudited": 0,
+  "findingsUnaudited": 0,
+  "inheritedRiskScore": 0.0,
+  "policyViolationsFail": 0,
+  "policyViolationsWarn": 0,
+  "policyViolationsInfo": 0,
+  "policyViolationsTotal": 0,
+  "policyViolationsAudited": 0,
+  "policyViolationsUnaudited": 0,
+  "policyViolationsSecurityTotal": 0,
+  "policyViolationsSecurityAudited": 0,
+  "policyViolationsSecurityUnaudited": 0,
+  "policyViolationsLicenseTotal": 0,
+  "policyViolationsLicenseAudited": 0,
+  "policyViolationsLicenseUnaudited": 0,
+  "policyViolationsOperationalTotal": 0,
+  "policyViolationsOperationalAudited": 0,
+  "policyViolationsOperationalUnaudited": 0,
+  "firstOccurrence": 1798785384756,
+  "lastOccurrence": 1798785384756
+ },
+ "versions": [
+  {
+   "uuid": "c71833a7-2b15-47b6-9c99-981d851bfc64",
+   "version": "1.0",
+   "isLatest": false,
+   "active": true
+  }
+ ]
+}

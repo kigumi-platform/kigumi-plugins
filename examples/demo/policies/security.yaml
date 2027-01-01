@@ -30,7 +30,8 @@ spec:
       permissions: [catalog.entity.read, scan-upload.scan.create]
       resources: {types: [catalog-entity], refs: ["repository:default/acme-platform"]}
 ---
-# Everyone who can read a service sees its code quality.
+# Everyone who can read a service sees its code quality, and which licenses in
+# it aren't allowed.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: code-quality}
@@ -38,5 +39,5 @@ spec:
   rules:
     - effect: allow
       subjects: ["*"]
-      permissions: [sonarqube.project.read]
+      permissions: [sonarqube.project.read, dependencytrack.project.read]
       resources: {types: [catalog-entity]}

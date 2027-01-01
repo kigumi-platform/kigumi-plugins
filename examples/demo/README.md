@@ -188,6 +188,12 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 curl --cacert data/forge/cert.pem -X POST https://127.0.0.1:8097/-/analysis -d '{"project":"dev-receipts","newCoverage":91.5}'
 ```
 
+**Are its licenses allowed?** The **Dependency-Track** card beside it shows each version that runs. Production has a component with a forbidden license, and development no longer does. Its answers are made up too. Upload an SBOM for production, where that component has another license:
+
+```sh
+curl --cacert data/forge/cert.pem -X POST https://127.0.0.1:8097/-/sbom -d '{"project":"dev-receipts","version":"1.4.2","license":"MIT"}'
+```
+
 ### The audit trail
 
 Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:

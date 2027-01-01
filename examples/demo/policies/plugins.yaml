@@ -184,6 +184,32 @@ spec:
   plugins: [sonarqube]
   resources: {types: [catalog-entity], kinds: [component, group]}
 ---
+# The same, and it finds which version runs, and which image that is.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: dependencytrack-reads-services}
+spec:
+  role: plugin-reader
+  plugins: [dependencytrack]
+  resources: {types: [catalog-entity], kinds: [component, instance, environment, repository, group]}
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dependencytrack-reads-deployments}
+spec:
+  rules:
+    - effect: allow
+      plugins: [dependencytrack]
+      permissions: [deployment-source.history.read]
+      resources: {types: [catalog-entity], kinds: [component, instance]}
+    - effect: allow
+      plugins: [dependencytrack]
+      permissions: [registry.tag.read]
+      resources: {types: [catalog-entity], kinds: [repository]}
+    - effect: allow
+      plugins: [dependencytrack]
+      permissions: [registry.image.read]
+---
 # Whose images a file can be sent for, by their Repositories.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

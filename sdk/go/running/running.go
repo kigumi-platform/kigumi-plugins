@@ -131,9 +131,9 @@ func (f *Finder) deployed(ctx context.Context, tools []core.Provider, ref string
 		case errors.Is(err, core.ErrForbidden):
 			return nil, awayf("%s isn't allowed to read its deployments.", f.Plugin)
 		case err != nil:
-			return nil, awayf("%s can't tell what is deployed right now.", p.Label())
+			return nil, awayf("Couldn't load deployments from %s.", p.Label())
 		case len(a.Warnings) > 0:
-			return nil, awayf("%s can't tell all of what is deployed right now.", p.Label())
+			return nil, awayf("Couldn't load all deployments from %s.", p.Label())
 		}
 		if a.Current != nil {
 			a.Current.plugin = p.Name
@@ -165,14 +165,14 @@ func (f *Finder) resolve(ctx context.Context, images []string) (map[string]strin
 		case errors.Is(err, core.ErrForbidden):
 			return nil, awayf("%s isn't allowed to look up images.", f.Plugin)
 		case err != nil:
-			return nil, awayf("The registry plugin can't look up images right now.")
+			return nil, awayf("Couldn't look up images in the registry.")
 		}
 		for _, i := range a.Items {
 			out[i.Image] = i.Digest
 		}
 		for _, x := range a.Failures {
 			if x.Reason == "unavailable" {
-				return nil, awayf("The registry of %s doesn't answer right now.", x.Image)
+				return nil, awayf("Couldn't reach the registry of %s.", x.Image)
 			}
 		}
 	}
@@ -197,7 +197,7 @@ func (f *Finder) newest(ctx context.Context, r *Repository) (*Use, error) {
 	case errors.Is(err, core.ErrForbidden):
 		return nil, awayf("%s isn't allowed to list its images.", f.Plugin)
 	case err != nil:
-		return nil, awayf("Its registry doesn't answer right now.")
+		return nil, awayf("Couldn't reach its registry.")
 	}
 	for _, t := range a.Items { // versions first, newest first
 		if (t.Kind == "image" || t.Kind == "index") && t.Digest != "" {
@@ -207,8 +207,15 @@ func (f *Finder) newest(ctx context.Context, r *Repository) (*Use, error) {
 	return nil, nil
 }
 
+// Run is a deployment that is live.
+type Run struct {
+	Deployment string // plugin and id, as a Use has it
+	Version    string // as the deploy tool names it
+}
+
 // Found is what an entity runs.
 type Found struct {
+	Runs    []Run  // by each deploy tool, nil for none
 	Uses    []Use  // never nil
 	How     string // Deployed or Newest, "" when no image is known
 	Message string // why none is
@@ -244,6 +251,7 @@ func (f *Finder) Look(ctx context.Context, tools []core.Provider, t *Target, rep
 	}
 	for _, l := range runs {
 		id := l.plugin + "/" + l.ID
+		k.Runs = append(k.Runs, Run{Deployment: id, Version: l.Version})
 		for _, i := range l.Images {
 			if r, err := imageref.Parse(i.Image); err == nil {
 				add(Use{Image: r.Tagged(), Digest: i.Digest, Deployment: id}, false)

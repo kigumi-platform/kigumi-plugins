@@ -141,7 +141,7 @@ var Reasons = map[Reason]string{
 	NotFound:    "The tool doesn't have it any more.",
 	Refused:     "kigumi doesn't have access to it.",
 	Unreadable:  "Its scan can't be read.",
-	Unavailable: "Its scan can't be looked up right now.",
+	Unavailable: "Couldn't load its scan.",
 	AskAlone:    "It has too many problems to answer together with others.",
 }
 
@@ -301,7 +301,7 @@ func (s *Source) query(w http.ResponseWriter, r *http.Request) {
 		ans, err := part.read(r.Context(), slices.Clone(part.asked))
 		if err != nil {
 			slog.WarnContext(r.Context(), "can't look up security problems", "err", err)
-			subjects.WriteError(w, http.StatusServiceUnavailable, "source_unavailable", "security problems can't be looked up right now")
+			subjects.WriteError(w, http.StatusServiceUnavailable, "source_unavailable", "couldn't load security problems; try again")
 			return
 		}
 		if ans != nil {
