@@ -35,7 +35,8 @@ CREATE INDEX entities_rev ON entities (rev);
 -- vulnerability itself is in vulnerabilities.
 CREATE TABLE problems (
 	entity TEXT PRIMARY KEY,
-	body   BYTEA NOT NULL        -- gzipped JSON, the most urgent first
+	body   BYTEA NOT NULL,       -- gzipped JSON, the most urgent first
+	rest   BYTEA NOT NULL        -- those after them that can wait or need no fix, which most requests leave out
 );
 
 -- What can have problems: an image by its digest, or an entity.
@@ -101,6 +102,16 @@ CREATE INDEX days_rev ON days (rev);
 CREATE TABLE acceptances (
 	ref  TEXT PRIMARY KEY,
 	body TEXT NOT NULL           -- JSON
+);
+
+-- What teams were told. Without about, when somebody was last told on the topic.
+CREATE TABLE told (
+	recipient TEXT NOT NULL,
+	topic     TEXT NOT NULL,
+	about     TEXT NOT NULL,     -- an entity or RiskAcceptance, or ''
+	what      BYTEA NOT NULL,    -- hashes of the problems, see packTold
+	at        BIGINT NOT NULL,
+	PRIMARY KEY (recipient, topic, about)
 );
 
 -- Counts up with each change, so replicas read only what is new.

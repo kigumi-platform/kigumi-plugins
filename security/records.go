@@ -40,6 +40,7 @@ type kept struct {
 	since                       map[string]since // by place; its own is ""
 	standing                    *standing        // nil before it was worked out
 	items                       []byte           // its problems, only to save them; nil when they are the same
+	rest                        []byte           // those after them that can wait or need no fix
 	looked, next                time.Time
 	tries                       int
 	gone                        bool
@@ -209,7 +210,7 @@ func (s *server) save(ctx context.Context, c *change) error {
 			if k.gone {
 				_, err = tx.Exec(`DELETE FROM problems WHERE entity = ?`, k.entity)
 			} else if k.items != nil {
-				_, err = tx.Exec(`INSERT INTO problems (entity, body) VALUES (?, ?) ON CONFLICT (entity) DO UPDATE SET body = excluded.body`, k.entity, k.items)
+				_, err = tx.Exec(`INSERT INTO problems (entity, body, rest) VALUES (?, ?, ?) ON CONFLICT (entity) DO UPDATE SET body = excluded.body, rest = excluded.rest`, k.entity, k.items, k.rest)
 			}
 			if err != nil {
 				return err

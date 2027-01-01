@@ -34,6 +34,8 @@ Scanners find hundreds of problems in a common image, and most never matter. Thi
           cards: [catalog/metadata, security/summary]
     ```
 
+The guide [Fix what matters first](../guides/security.md) goes on from here: who sees what, a scorecard, and bringing it to your teams.
+
 ### What it may read
 
 The plugin works as itself, `plugin:default/security`. With [permission-rbac](../permission-rbac/README.md), grant it:
@@ -154,6 +156,34 @@ The chart **Over time** shows whether it gets better: the open problems on each 
 ### In the calendar
 
 With the [calendar](../calendar/README.md) plugin, the layer **Security due dates** has the day by which each service's problems are to be fixed, for the services whose problems you can see. People turn it on themselves.
+
+### Notifications
+
+With a plugin that sends notifications, such as [notifications](../notifications/README.md), teams hear about what they own:
+
+| Topic | When | At most |
+|---|---|---|
+| `fix-now` | There is something new to **Fix now** | One an hour |
+| `new-problems` | There is something new to **Fix soon** | One a day |
+| `late` | Problems are past their due date | One a week |
+| `acceptance-ending` | An [accepted risk](#accept-a-risk) ends within 14 days, or has ended | One a day |
+| `not-scanned` | Something that was scanned hasn't been for 3 days | One a week |
+
+- **One for the whole team.** What comes up in between waits for the next one. So a new plugin, scanner or list brings one summary, and not one notification for each problem.
+- **No problem is named.** Notifications go to everyone in a group, and to mail and chat. They have how many problems there are, in which services and until when. The link opens the page, which shows the rest to those who can see it.
+- **Nothing is told twice.** A problem that is gone for a while and comes back isn't new.
+
+[`notify.topics`](#configuration) turns topics off for everyone. Each person chooses theirs in their settings.
+
+### On the command line
+
+```sh
+kigumi security show checkout             # what to fix in one service
+kigumi security list --owner shop         # how a team's services stand
+kigumi security problem CVE-2021-44228    # who has it, and until when to fix it
+```
+
+[The command line's docs](../../kigumi/docs/cli.md#see-what-to-fix-first) have the flags.
 
 ## Scan what runs
 
@@ -343,6 +373,7 @@ A decision counts only once it is in the audit log. Who merged it is in your git
 | `fixWithin.fixNow` | `7` | Days to fix what is **Fix now** |
 | `fixWithin.fixSoon` | `30` | Days for **Fix soon** |
 | `fixWithin.plan` | `90` | Days for **Plan** |
+| `notify.topics` | all | Which [notifications](#notifications) are sent: `fix-now`, `new-problems`, `late`, `acceptance-ending`, `not-scanned`. `[]` for none |
 | `scanWithin` | `10` | For how many days a scan counts. With weekly scans, leave some days more than a week |
 | `maxAgeDays` | `30` | For how many days the plugin goes by what a service last ran, when its deployments can't be read |
 
@@ -377,6 +408,7 @@ Several replicas can run on PostgreSQL. One does the work, and all answer.
 | `security_acceptances` | RiskAcceptances that are applied |
 | `security_images` | Images that run, by whether a tool has `scanned` them |
 | `security_validations_total` | Checks of RiskAcceptances, by `mode`: `load` or `check` |
+| `security_notifications_total` | Notifications to teams, by `topic` and `result`: `sent`, `refused`, `failed` (tried again) or `not_installed` |
 | `security_waiting` | What is due but has to wait, by `what`: `entities`, `subjects`, `places` or `standings` |
 
 Only the replica that does the work has the numbers of problems, RiskAcceptances, images and what waits.

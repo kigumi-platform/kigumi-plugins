@@ -57,6 +57,7 @@ plugins:
       sources:
         - files: {dir: %[4]s/permission-rbac/examples/policies}
         - files: {dir: %[4]s/permission-rbac/examples/plugins-open}
+        - files: {dir: company/policies}
       resourceGrants: {allowedPermissions: [catalog.entity.read]}
   - name: catalog
     run: %[4]s/catalog/bin/catalog
@@ -218,6 +219,13 @@ func (s *server) prepare(ctx context.Context, people []string) error {
 	if err := writeDates(s.plugins, filepath.Join(s.dir, "company", "dates.json")); err != nil {
 		return err
 	}
+	policies := filepath.Join(s.dir, "company", "policies")
+	if err := os.MkdirAll(policies, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(policies, "security.yaml"), []byte(problemsPolicy), 0o600); err != nil {
+		return err
+	}
 	setup := exec.CommandContext(ctx, s.kigumi, "db", "setup", "-c", s.replicas[0].config)
 	setup.Dir = s.dir
 	if out, err := setup.CombinedOutput(); err != nil {
@@ -352,6 +360,32 @@ func (s *server) softwareKnown(ctx context.Context, entities float64) error {
 		}
 		if known < entities {
 			return fmt.Errorf("it knows the software of %.0f of %.0f", known, entities)
+		}
+		return nil
+	})
+}
+
+// problemsKnown waits until security has worked out what to fix in this many
+// services, each with an image of its own.
+func (s *server) problemsKnown(ctx context.Context, services float64) error {
+	return s.every(ctx, "what to fix first", 20*time.Minute, func(*replica) error {
+		scanned, waiting := 0.0, 0.0
+		for _, r := range s.replicas {
+			m, err := scrape("http://"+r.metrics+"/_kigumi/metrics", map[string]string{"security_images": "scanned", "security_waiting": "what"})
+			if err != nil {
+				return err
+			}
+			for what, n := range m {
+				switch {
+				case what == "security_images true":
+					scanned += n
+				case strings.HasPrefix(what, "security_waiting "):
+					waiting += n
+				}
+			}
+		}
+		if scanned < services || waiting > 0 {
+			return fmt.Errorf("it has the scans of %.0f of %.0f images, and %.0f wait", scanned, services, waiting)
 		}
 		return nil
 	})

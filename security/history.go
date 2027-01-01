@@ -298,7 +298,10 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := s.see(w, r)
-	if !ok || !byTeam && !s.openUp(w, r, p) {
+	if !ok {
+		return
+	}
+	if !byTeam && p.show == showProblems && !s.openUp(w, r, p.withProblems()) || !byTeam && p.show == showAccepted && !s.openUp(w, r, p.units) {
 		return
 	}
 	n := strconv.Itoa
@@ -336,10 +339,10 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		// Written as it is read: a company can have millions.
 		cw := s.csv(w, show, last)
 		cw.line(head...)
-		err = s.items(r.Context(), refs, func(ref string, items []*item) {
+		err = s.fitting(r.Context(), p, refs, by, func(ref string, items []*item) {
 			u := by[ref]
 			for _, i := range items {
-				if !p.fits(i, p.today) {
+				if !p.fitsItem(i, p.today) {
 					continue
 				}
 				x := p.item(i, s.lists.Load(), about{})

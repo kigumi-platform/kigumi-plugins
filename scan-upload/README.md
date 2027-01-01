@@ -7,7 +7,7 @@ Takes the results of your security scanners and SBOMs, from CI or by hand, and t
 
 kigumi doesn't scan anything itself. Keep the scanners you have, and add one step that sends their result.
 
-New to SBOMs? Most services don't need to send one: when your images have theirs in the registry, the [registry plugin](../registry/docs/software.md) reads it there. The guide [Turn on SBOMs](../guides/sboms.md) helps you choose.
+New to SBOMs? Most services don't need to send one: when your images have theirs in the registry, the [registry plugin](../registry/docs/software.md) reads it there. The guide [Turn on SBOMs](../guides/sboms.md) helps you choose. For vulnerabilities, [Scan your images](../guides/scan-images.md) goes step by step.
 
 ## Quick start
 

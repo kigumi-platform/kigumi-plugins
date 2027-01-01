@@ -76,6 +76,16 @@ func (k *kept) keepItems(was *kept, all judged) error {
 		items = append(items, p.item())
 	}
 	slices.SortFunc(items, urgency)
+	tools, urgent := map[string]bool{}, 0
+	for n, i := range items {
+		for _, t := range i.Tools {
+			tools[t.Tool] = true
+		}
+		if i.urgent() {
+			urgent = n + 1 // they are all before the others
+		}
+	}
+	k.standing.Tools = sortedKeys(tools)
 	raw, err := json.Marshal(items)
 	if err != nil {
 		return err
@@ -85,28 +95,51 @@ func (k *kept) keepItems(was *kept, all judged) error {
 	if was != nil && was.standing != nil && was.standing.Hash == k.standing.Hash {
 		return nil
 	}
-	k.items, err = pack(json.RawMessage(raw))
+	if k.items, err = pack(items[:urgent]); err != nil {
+		return err
+	}
+	k.rest, err = pack(items[urgent:])
 	return err
 }
+
+// urgent says that i is to be fixed, and can't wait.
+func (i *item) urgent() bool { return i.By == "" && i.Level > later }
 
 const entitiesARead = 200
 
 // items gives each the problems of each of the entities that has any.
 func (s *server) items(ctx context.Context, refs []string, each func(ref string, items []*item)) error {
+	return s.readItems(ctx, "rest", refs, each)
+}
+
+// urgentItems are only those that can't wait: a few of the many, so it takes
+// a fraction of the time.
+func (s *server) urgentItems(ctx context.Context, refs []string, each func(ref string, items []*item)) error {
+	return s.readItems(ctx, "NULL", refs, each)
+}
+
+func (s *server) readItems(ctx context.Context, rest string, refs []string, each func(ref string, items []*item)) error {
 	for part := range slices.Chunk(refs, entitiesARead) {
 		args := make([]any, len(part))
 		for i, ref := range part {
 			args[i] = ref
 		}
-		err := s.db.Each(ctx, `SELECT entity, body FROM problems WHERE entity IN `+marksFor(1, len(part)), args, func(scan func(...any) error) error {
+		err := s.db.Each(ctx, `SELECT entity, body, `+rest+` FROM problems WHERE entity IN `+marksFor(1, len(part)), args, func(scan func(...any) error) error {
 			var ref string
-			var body []byte
-			if err := scan(&ref, &body); err != nil {
+			var body, rest []byte
+			if err := scan(&ref, &body, &rest); err != nil {
 				return err
 			}
 			var items []*item
 			if err := unpack(body, &items); err != nil {
 				return err
+			}
+			if rest != nil {
+				var more []*item
+				if err := unpack(rest, &more); err != nil {
+					return err
+				}
+				items = append(items, more...)
 			}
 			each(ref, items)
 			return nil

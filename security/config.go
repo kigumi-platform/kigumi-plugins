@@ -60,6 +60,9 @@ type config struct {
 		FixSoon *int `json:"fixSoon"`
 		Plan    *int `json:"plan"`
 	} `json:"fixWithin"`
+	Notify struct {
+		Topics []string `json:"topics"`
+	} `json:"notify"`
 }
 
 // listConfig says where one of the public lists comes from.
@@ -220,6 +223,14 @@ func parseConfig(raw []byte) (*config, error) {
 	for i, s := range soon.Severities {
 		if !slices.Contains(findings.Severities, s) || slices.Contains(soon.Severities[:i], s) {
 			return nil, fmt.Errorf("invalid config: levels.fixSoon.severities[%d]: %q is no severity, or there twice", i, s)
+		}
+	}
+	if c.Notify.Topics == nil {
+		c.Notify.Topics = topicIDs()
+	}
+	for i, t := range c.Notify.Topics {
+		if !slices.Contains(topicIDs(), t) || slices.Contains(c.Notify.Topics[:i], t) {
+			return nil, fmt.Errorf("invalid config: notify.topics[%d]: %q is no topic, or there twice", i, t)
 		}
 	}
 	return c, nil

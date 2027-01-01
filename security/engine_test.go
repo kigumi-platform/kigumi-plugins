@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,6 +78,7 @@ type testWorld struct {
 	partly   bool                      // the catalog hasn't listed everything
 	live     map[string]map[string]any // current, by entity
 	down     map[string]bool           // capabilities, and sources by name
+	checks   atomic.Int64              // how many permissions were asked about
 	sources  []string
 	found    map[string]map[string]findings.Item // by source, then image or entity
 	reasons  map[string]findings.Reason          // by source and subject
@@ -84,6 +86,8 @@ type testWorld struct {
 	asked    map[string]int
 	hidden   map[string]bool                       // what people can't read
 	make     func(of string) (findings.Item, bool) // for what isn't in found
+	owners   map[string]string                     // in the outline, when it isn't team-web
+	sent     []map[string]any                      // to notify.v1
 }
 
 func newTestWorld(t *testing.T, db *store.DB, entities ...map[string]any) *testWorld {
@@ -143,13 +147,22 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if slices.Contains(r.URL.Query()["kind"], "component") { // a page asks
 			for _, e := range w.entities {
 				if ref := refOf(e); !w.hidden[ref] {
-					items = append(items, map[string]any{"ref": ref, "title": "", "owner": "group:default/team-web", "ancestors": []string{"system:default/shop"}})
+					owner := "group:default/team-web"
+					if o, ok := w.owners[ref]; ok {
+						owner = o
+					}
+					items = append(items, map[string]any{"ref": ref, "title": "", "owner": owner, "ancestors": []string{"system:default/shop"}})
 				}
 			}
 		}
 		writeJSON(rw, 200, map[string]any{"complete": !w.partly, "items": items})
-	case path == "providers/"+calendarCapability:
-		writeJSON(rw, 200, map[string]any{"items": []any{map[string]any{"name": "security", "mount": "/safe", "status": "ready"}}})
+	case capability == notifyCapability:
+		var n map[string]any
+		json.Unmarshal(body, &n)
+		w.sent = append(w.sent, n)
+		writeJSON(rw, 202, map[string]any{"recipients": 1})
+	case path == "plugins":
+		writeJSON(rw, 200, []any{map[string]any{"name": "security", "mount": "/safe"}})
 	case capability == "catalog.v1" && rest == "entities/query": // by kinds alone
 		var q struct {
 			Selector struct{ Kinds []string }
@@ -169,6 +182,7 @@ func (w *testWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		var q struct{ Checks []any }
 		json.Unmarshal(body, &q)
 		results := []any{}
+		w.checks.Add(int64(len(q.Checks)))
 		for range q.Checks {
 			results = append(results, map[string]any{"allow": r.Header.Get("X-Kigumi-Identity") == "alice"})
 		}

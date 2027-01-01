@@ -69,14 +69,15 @@ func TestConfig(t *testing.T) {
 		`{"epss": {"file": {"path": "/x"}}}`: "epss.file",
 		`{"epss": {"source": "off", "url": {"address": "https://x.example.com"}}}`: "epss.url",
 		`{"kev": {"url": {"address": "http://x.example.com"}}}`:                    "kev.url.address",
-		`{"scanWithin": 0}`:                                         "scanWithin",
-		`{"maxAgeDays": 366}`:                                       "maxAgeDays",
-		`{"fixWithin": {"plan": 0}}`:                                "fixWithin.plan",
-		`{"fixWithin": {"fixNow": 31}}`:                             "fixWithin",
-		`{"levels": {"fixSoon": {"likely": 0}}}`:                    "levels.fixSoon.likely",
-		`{"levels": {"fixSoon": {"likely": 1.1}}}`:                  "levels.fixSoon.likely",
-		`{"levels": {"fixSoon": {"severities": ["bad"]}}}`:          "levels.fixSoon.severities[0]",
-		`{"levels": {"fixSoon": {"severities": ["high", "high"]}}}`: "levels.fixSoon.severities[1]",
+		`{"notify": {"topics": ["news"]}}`:                                         "notify.topics[0]",
+		`{"scanWithin": 0}`:                                                        "scanWithin",
+		`{"maxAgeDays": 366}`:                                                      "maxAgeDays",
+		`{"fixWithin": {"plan": 0}}`:                                               "fixWithin.plan",
+		`{"fixWithin": {"fixNow": 31}}`:                                            "fixWithin",
+		`{"levels": {"fixSoon": {"likely": 0}}}`:                                   "levels.fixSoon.likely",
+		`{"levels": {"fixSoon": {"likely": 1.1}}}`:                                 "levels.fixSoon.likely",
+		`{"levels": {"fixSoon": {"severities": ["bad"]}}}`:                         "levels.fixSoon.severities[0]",
+		`{"levels": {"fixSoon": {"severities": ["high", "high"]}}}`:                "levels.fixSoon.severities[1]",
 	} {
 		if _, err := parseConfig([]byte(raw)); err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("%s: %v, want an error about %s", raw, err, field)
@@ -141,7 +142,10 @@ func TestOutages(t *testing.T) {
 	}}
 	coretest.Outages(t, contracts, w.s, faults, map[string]plugintest.Outage{
 		"permission.v1": check,
-		"catalog.v1":    stands, running.Deployments: stands, running.Registry: stands, findings.Capability: stands,
+		notifyCapability: {Request: stands.Request, Before: func() {
+			(&teller{s: w.s}).send(t.Context(), message{to: "group:default/shop", topic: topicNew, title: "x", severity: "info", dedupe: "x"})
+		}},
+		"catalog.v1": stands, running.Deployments: stands, running.Registry: stands, findings.Capability: stands,
 	})
 }
 

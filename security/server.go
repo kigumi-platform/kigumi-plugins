@@ -56,6 +56,7 @@ type server struct {
 	authz      *authz.Client
 	outline    atomic.Pointer[catalog.Outline] // a large one, to ask whether it changed
 	reading    chan struct{}                   // see heavy
+	urgents    urgents
 
 	lists      atomic.Pointer[lists] // never nil
 	usedLists  map[string]int64      // their read_at in the database, -1 when off; only takeLists uses it
@@ -123,6 +124,7 @@ func (s *server) run(ctx context.Context) {
 		wg.Go(func() { s.events.Run(ctx) })
 		wg.Go(func() { w.Run(ctx) })
 		wg.Go(func() { s.db.Lead(ctx, "results", s.lead) })
+		wg.Go(func() { s.db.Lead(ctx, "notices", (&teller{s: s}).run) }) // apart, so that a slow notify.v1 holds up no result
 	}
 	for _, name := range listNames {
 		wg.Go(func() { s.db.Lead(ctx, "list-"+name, func(ctx context.Context) { s.refreshList(ctx, name) }) })
@@ -303,11 +305,12 @@ func (s *server) manifest() map[string]any {
 			{"name": s.permRead(), "resource": "catalog-entity", "description": "See the security problems of an entity"},
 			{"name": s.permImages(), "description": "List all images that run, such as for a job that scans them"},
 		},
-		"optional":   []string{"permission.v1", running.Deployments, running.Registry, findings.Capability},
-		"whenDown":   map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale"},
-		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, running.Deployments: {}, running.Registry: {}, findings.Capability: {}},
-		"database":   true,
-		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged, running.DeploymentChanged, running.ImagePushed, findings.Changed}, "provides": []string{facts.Changed}},
+		"optional":      []string{"permission.v1", running.Deployments, running.Registry, findings.Capability, notifyCapability},
+		"whenDown":      map[string]string{"catalog.v1": "stale", "permission.v1": "refuse", running.Deployments: "stale", running.Registry: "stale", findings.Capability: "stale", notifyCapability: "hide"},
+		"notifications": topics,
+		"delegation":    map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, running.Deployments: {}, running.Registry: {}, findings.Capability: {}},
+		"database":      true,
+		"events":        map[string]any{"subscribes": []string{catalog.EntityChanged, running.DeploymentChanged, running.ImagePushed, findings.Changed}, "provides": []string{facts.Changed}},
 		"configSchema": object("", map[string]any{
 			"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()},
 				"description": "Namespaces whose RiskAcceptances can be for anything, and at any level. Let only the people who run kigumi write there; default is refused"},
@@ -336,6 +339,9 @@ func (s *server) manifest() map[string]any {
 				"fixNow":  days(maxFixWithin, "For Fix now; unset, 7"),
 				"fixSoon": days(maxFixWithin, "For Fix soon; unset, 30"),
 				"plan":    days(maxFixWithin, "For Plan; unset, 90"),
+			}),
+			"notify": object("What teams are told about their security problems", map[string]any{
+				"topics": map[string]any{"type": "array", "uniqueItems": true, "items": map[string]any{"type": "string", "enum": topicIDs()}, "description": "The topics to send; unset, all. Empty for none"},
 			}),
 		}),
 	}

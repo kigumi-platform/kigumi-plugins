@@ -25,6 +25,7 @@ type securityMetrics struct {
 	decided     *prometheus.GaugeVec
 	applied     *prometheus.GaugeVec
 	validations *prometheus.CounterVec
+	told        *prometheus.CounterVec
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -44,6 +45,7 @@ func (s *server) initMetrics() {
 		decided:     r.Gauge("decided_problems", "Problems that don't count because somebody decided so, by where: acceptance (a RiskAcceptance) or tool. Only the replica that does the work has it.", "by"),
 		applied:     r.Gauge("acceptances", "RiskAcceptances that are applied. Only the replica that does the work has it."),
 		validations: r.Counter("validations_total", "entity-validator.v1 validate requests with a RiskAcceptance, by mode: load (the catalog, as it loads) or check (a proposed change).", "mode"),
+		told:        r.Counter("notifications_total", "Notifications to teams, by topic and result: sent, refused, failed (tried again) or not_installed (no notify.v1).", "topic", "result"),
 		waiting:     r.Gauge("waiting", "What is due but has to wait for the next step, by what: entities, subjects (images and entities to ask sources about), places (whose dates to bring up to date) or standings.", "what"),
 	}
 	for _, x := range []string{running.Deployed, running.Newest, "none", "error"} {
@@ -51,6 +53,11 @@ func (s *server) initMetrics() {
 	}
 	for _, mode := range []string{"load", "check"} {
 		m.validations.WithLabelValues(mode)
+	}
+	for _, topic := range topics {
+		for _, x := range []string{"sent", "refused", "failed", "not_installed"} {
+			m.told.WithLabelValues(topic["id"].(string), x)
+		}
 	}
 	for _, name := range listNames {
 		for _, x := range []string{"new", "unchanged", "refused", "error"} {

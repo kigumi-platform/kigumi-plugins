@@ -38,7 +38,8 @@ type standing struct {
 	// Outcomes are what became of the RiskAcceptances that are about one of
 	// its problems, by ref.
 	Outcomes map[string]outcome `json:"outcomes,omitempty"`
-	Hash     string             `json:"hash,omitempty"` // of its problems, as they are kept
+	Tools    []string           `json:"tools,omitempty"` // that found any problem in it
+	Hash     string             `json:"hash,omitempty"`  // of its problems, as they are kept
 }
 
 // counts are the open problems by what matters of them, and how many don't

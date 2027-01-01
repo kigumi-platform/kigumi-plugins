@@ -448,7 +448,7 @@ func (s *server) handleEntityProblems(w http.ResponseWriter, r *http.Request) {
 		if a.level == "" && n.Level == later { // here all are listed
 			n.Level = plan
 		}
-		return !a.fits(&n, p.today)
+		return !a.fitsItem(&n, p.today)
 	})
 	type row struct {
 		itemJSON
@@ -552,7 +552,7 @@ func (s *server) handleProblem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := s.see(w, r)
-	if !ok || !s.openUp(w, r, p) {
+	if !ok || !s.openUp(w, r, p.units) {
 		return
 	}
 	done, err := s.heavy(r.Context())

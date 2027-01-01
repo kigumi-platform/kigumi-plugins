@@ -444,6 +444,8 @@ func TestCalendar(t *testing.T) {
 // Without the catalog or permissions nothing is told, rather than too much.
 func TestPagesWhenDown(t *testing.T) {
 	w := newTestWorld(t, storeOf(t), shop()...)
+	w.deploy(prod, "1.0", digest("a"))
+	w.scan("scans", imageName+"@"+digest("a"), vulnerabilities, vuln("CVE-2026-1", findings.Critical, "x@1"))
 	w.step()
 	paths := []string{"/overview", "/overview?show=problems", "/problem?id=CVE-2026-111497", "/entity?ref=" + web, "/entity/problems?ref=" + web, "/export?show=problems"}
 	for _, down := range []string{"permission.v1", "catalog.v1"} {

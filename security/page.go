@@ -235,14 +235,14 @@ func (s *server) see(w http.ResponseWriter, r *http.Request) (*seen, bool) {
 	return p, true
 }
 
-// openUp finds out whose problems the person can see. It is asked only for
-// what tells of problems and not just how many there are.
-func (s *server) openUp(w http.ResponseWriter, r *http.Request, p *seen) bool {
-	if len(p.units) == 0 {
+// openUp finds out which of units the person can see the problems of. It is
+// asked only about those an answer tells of: a company has many thousands.
+func (s *server) openUp(w http.ResponseWriter, r *http.Request, units []*unit) bool {
+	if len(units) == 0 {
 		return true
 	}
-	checks := make([]authz.Check, len(p.units))
-	for i, u := range p.units {
+	checks := make([]authz.Check, len(units))
+	for i, u := range units {
 		checks[i] = s.mayRead(u.Ref)
 	}
 	allow, err := s.authz.AllowedBatch(r.Context(), r.Header.Get(core.IdentityHeader), checks)
@@ -250,7 +250,7 @@ func (s *server) openUp(w http.ResponseWriter, r *http.Request, p *seen) bool {
 		s.unavailable(w, r, err, noPermissions)
 		return false
 	}
-	for i, u := range p.units {
+	for i, u := range units {
 		u.open = allow[i]
 	}
 	return true
@@ -268,6 +268,16 @@ func (s *server) heavy(ctx context.Context) (done func(), err error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// withProblems are the units that have any.
+func (p *seen) withProblems() (out []*unit) {
+	for _, u := range p.units {
+		if len(u.st().Tools) > 0 {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // opened are the refs of the units whose problems the person can see, and
@@ -423,15 +433,34 @@ func (p *seen) listed() []*unit {
 	return out
 }
 
-// fits says whether the person asked for i.
-func (p *asked) fits(i *item, today day) bool {
-	if p.level != "" && i.Level.String() != p.level || p.level == "" && p.q == "" && i.Level == later || i.By != "" {
+// asksUrgent says that only problems that can't wait fit.
+func (p *asked) asksUrgent() bool { return p.q == "" && p.level != later.String() }
+
+// fitting gives each the problems of the units in which one can fit.
+func (s *server) fitting(ctx context.Context, p *seen, refs []string, by map[string]*unit, each func(ref string, items []*item)) error {
+	if !p.asksUrgent() {
+		return s.items(ctx, refs, each)
+	}
+	return s.urgentItems(ctx, slices.DeleteFunc(slices.Clone(refs), func(ref string) bool { return !by[ref].standing.hasUrgent() }), each)
+}
+
+// fits says whether the person asked for b, besides a search.
+func (p *asked) fits(b *brief, today day) bool {
+	if p.level != "" && b.level.String() != p.level || p.level == "" && p.q == "" && b.level == later {
 		return false
 	}
-	if p.kind != "" && string(i.Kind) != p.kind || p.tool != "" && !slices.ContainsFunc(i.Tools, func(t says) bool { return t.Tool == p.tool }) || p.late && (i.Due == 0 || i.Due >= today) {
+	if p.kind != "" && string(b.of.Value().kind) != p.kind || p.tool != "" && !slices.Contains(lines(b.tools.Value()), p.tool) || p.late && (b.due == 0 || b.due >= today) {
 		return false
 	}
-	if p.fix != "" && (p.fix == "yes") != i.fixable() {
+	return p.fix == "" || (p.fix == "yes") == b.fixable
+}
+
+// fitsItem says whether the person asked for i, which is open.
+func (p *asked) fitsItem(i *item, today day) bool {
+	if i.By != "" {
+		return false
+	}
+	if b := i.brief(); !p.fits(&b, today) {
 		return false
 	}
 	return p.q == "" || strings.Contains(strings.ToLower(i.ID), p.q) || strings.Contains(strings.ToLower(i.Title), p.q) || i.Package != nil && strings.Contains(strings.ToLower(i.Package.Name), p.q) ||
@@ -446,7 +475,8 @@ func (i *item) fixable() bool {
 
 // problemRow is a problem in all entities that have it.
 type problemRow struct {
-	worst    *item
+	named
+	worst    brief
 	entities int
 	owners   map[string]int
 	packages map[string]bool
@@ -457,54 +487,86 @@ type problemRow struct {
 // gather are the problems in the units that were asked for, the most urgent
 // first, and the tools that found any.
 func (s *server) gather(ctx context.Context, p *seen) ([]*problemRow, []string, error) {
-	done, err := s.heavy(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer done()
 	refs, by := p.opened()
 	rows, tools := map[string]*problemRow{}, map[string]bool{}
-	err = s.items(ctx, refs, func(ref string, items []*item) {
-		had := map[string]bool{}
-		for _, i := range items {
-			for _, t := range i.Tools {
-				tools[t.Tool] = true
+	add := func(ref string, b *brief, had map[string]bool) {
+		of := b.of.Value()
+		r := rows[of.id]
+		if r == nil {
+			r = &problemRow{named: of, worst: *b, owners: map[string]int{}, packages: map[string]bool{}, tools: map[string]bool{}}
+			rows[of.id] = r
+		} else if b.before(&r.worst) {
+			r.named, r.worst = of, *b
+		}
+		r.fixable = r.fixable || b.fixable
+		if name := b.pkg.Value(); name != "" {
+			r.packages[name] = true
+		}
+		for _, t := range lines(b.tools.Value()) {
+			r.tools[t] = true
+		}
+		if !had[of.id] {
+			had[of.id] = true
+			r.entities++
+			if o := by[ref].Owner; o != "" {
+				r.owners[o]++
 			}
-			if !p.fits(i, p.today) {
-				continue
-			}
-			r := rows[i.ID]
-			if r == nil {
-				r = &problemRow{worst: i, owners: map[string]int{}, packages: map[string]bool{}, tools: map[string]bool{}}
-				rows[i.ID] = r
-			} else if urgency(i, r.worst) < 0 {
-				r.worst = i
-			}
-			r.fixable = r.fixable || i.fixable()
-			if i.Package != nil {
-				r.packages[i.Package.Name] = true
-			}
-			for _, t := range i.Tools {
-				r.tools[t.Tool] = true
-			}
-			if !had[i.ID] {
-				had[i.ID] = true
-				r.entities++
-				if o := by[ref].Owner; o != "" {
-					r.owners[o]++
+		}
+	}
+	units := make([]*unit, len(refs))
+	for i, ref := range refs {
+		units[i] = by[ref]
+		for _, t := range by[ref].st().Tools {
+			tools[t] = true
+		}
+	}
+	if p.asksUrgent() {
+		all, err := s.urgentOnes(ctx, p.records, units)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, ref := range refs {
+			had := map[string]bool{}
+			for i := range all[ref] {
+				if b := &all[ref][i]; p.fits(b, p.today) {
+					add(ref, b, had)
 				}
 			}
 		}
-	})
-	if err != nil {
-		return nil, nil, err
+	} else {
+		done, err := s.heavy(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer done()
+		err = s.items(ctx, refs, func(ref string, items []*item) {
+			had := map[string]bool{}
+			for _, i := range items {
+				if p.fitsItem(i, p.today) {
+					b := i.brief()
+					add(ref, &b, had)
+				}
+			}
+		})
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	out := make([]*problemRow, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, r)
 	}
 	slices.SortFunc(out, func(a, b *problemRow) int {
-		return cmp.Or(cmp.Compare(b.worst.Level, a.worst.Level), b.entities-a.entities, urgency(a.worst, b.worst))
+		if d := cmp.Or(cmp.Compare(b.worst.level, a.worst.level), b.entities-a.entities); d != 0 {
+			return d
+		}
+		switch {
+		case a.worst.before(&b.worst):
+			return -1
+		case b.worst.before(&a.worst):
+			return 1
+		}
+		return strings.Compare(a.named.id, b.named.id)
 	})
 	return out, sortedKeys(tools), nil
 }
@@ -540,9 +602,8 @@ type problemJSON struct {
 }
 
 func (p *seen) problem(r *problemRow, l *lists, abouts map[string]about) problemJSON {
-	i := r.worst
-	ids := append([]string{i.ID}, i.Aliases...)
-	out := problemJSON{ID: i.ID, Title: cmp.Or(i.Title, abouts[i.ID].title), Kind: i.Kind, Severity: i.Severity, Level: i.Level.String(), Due: i.Due.String(),
+	ids := r.ids()
+	out := problemJSON{ID: r.id, Title: cmp.Or(r.title, abouts[r.id].title), Kind: r.kind, Severity: r.worst.severity, Level: r.worst.level.String(), Due: r.worst.due.String(),
 		Likely: max(0, l.likely(ids...)), Fixable: r.fixable, Entities: r.entities, Owners: []refJSON{}, Teams: len(r.owners), Tools: sortedKeys(r.tools)}
 	if a, ok := l.attack(ids...); ok {
 		out.Exploit = &a
@@ -667,7 +728,7 @@ func (s *server) listsJSON(ctx context.Context) (map[string]listJSON, error) {
 // handleOverview answers the summary and one page of a list.
 func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.see(w, r)
-	if !ok || !s.openUp(w, r, p) {
+	if !ok {
 		return
 	}
 	ls, err := s.listsJSON(r.Context())
@@ -694,13 +755,16 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	items, total := []any{}, 0
 	switch p.show {
 	case showProblems:
+		if !s.openUp(w, r, p.withProblems()) {
+			return
+		}
 		rows, found, err := s.gather(r.Context(), p)
 		var abouts map[string]about
 		shown := cut(rows, p.page, p.limit)
 		if err == nil {
 			ids := make([]string, len(shown))
 			for i, x := range shown {
-				ids[i] = x.worst.ID
+				ids[i] = x.id
 			}
 			abouts, err = s.abouts(r.Context(), ids)
 		}
@@ -713,6 +777,9 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			items = append(items, p.problem(x, s.lists.Load(), abouts))
 		}
 	case showAccepted:
+		if !s.openUp(w, r, p.units) {
+			return
+		}
 		all, err := s.decided(r.Context(), p)
 		if err != nil {
 			s.unavailable(w, r, err, noResults)
@@ -725,7 +792,11 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	default:
 		us := p.listed()
 		total = len(us)
-		for _, u := range cut(us, p.page, p.limit) {
+		us = cut(us, p.page, p.limit)
+		if !s.openUp(w, r, us) {
+			return
+		}
+		for _, u := range us {
 			items = append(items, p.unit(u))
 		}
 	}

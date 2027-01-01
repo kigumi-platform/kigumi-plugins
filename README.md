@@ -73,6 +73,8 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 | Set a standard for services, and see which ones meet it | [Scorecards](guides/scorecards.md) |
 | Find software that is out of support, and move off it in time | [End of life](guides/end-of-life.md) |
 | Know what software is in your images and services | [Turn on SBOMs](guides/sboms.md) |
+| Decide which security problems to fix first, and by when | [Fix what matters first](guides/security.md) |
+| Scan every image that runs, each night | [Scan your images](guides/scan-images.md) |
 | Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
 | Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
 | Let a form field suggest values | [Pickers](guides/pickers.md) |

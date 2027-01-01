@@ -3147,6 +3147,7 @@ func sentSBOM(alice *user) {
 	securityPages(alice)
 	codeQuality(alice)
 	licenses(alice)
+	securityTold(alice)
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
 }
 
@@ -3173,13 +3174,32 @@ func securityPages(alice *user) {
 		"/api/security/problem?id=CVE-2026-90001":               `"ref":"` + receipts + `"`,
 		"/api/security/entity/problems?ref=" + receipts:         `"CVE-2026-90001"`,
 		"/api/_cap/badge.v1@security/badges?entity=" + receipts: `"icon":"shield","label":"2 problems to fix now","subject":"Security","text":"Fix now"`,
-		"/api/calendar/events?" + month.Encode():                "receipts: fix 1 security problem",
+		"/api/calendar/events?" + month.Encode():                `"link":"/security/?q=`,
 	} {
 		if b := alice.get(path); !strings.Contains(string(b), want) {
 			fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %.400s", want, b))
 		}
 	}
 	alice.get("/security/")
+}
+
+// securityTold waits until the team that owns receipts is told what to fix
+// now, without the name of any problem.
+func securityTold(alice *user) {
+	const path = "/api/notifications/deliveries?scope=all&limit=200"
+	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		b := string(alice.get(path))
+		if strings.Contains(b, "to fix now in ") && strings.Contains(b, `/security/?level=fixNow`) {
+			if strings.Contains(b, "CVE-") {
+				fail(alice, http.MethodGet, path, "a notification names a problem")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, path, "nobody was told what to fix now, with a link to the page")
+			return
+		}
+	}
 }
 
 // codeQuality asks for what the sonarqube plugin reads from forge, and has a
