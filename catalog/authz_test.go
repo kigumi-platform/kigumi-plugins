@@ -394,7 +394,9 @@ func TestAuthzChunking(t *testing.T) {
 		t.Fatalf("%d total %d", rec.Code, l.Total)
 	}
 	// One first, to hear what the provider reads of an entity.
-	if _, chunks := f.stats(); !slices.Equal(chunks, []int{1, 1000, 1000, 500}) {
+	_, chunks := f.stats()
+	slices.Sort(chunks[1:]) // several are asked at once
+	if !slices.Equal(chunks, []int{1, 500, 1000, 1000}) {
 		t.Fatalf("chunks %v", chunks)
 	}
 }

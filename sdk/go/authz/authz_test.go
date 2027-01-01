@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -244,5 +245,52 @@ func TestAsk(t *testing.T) {
 		if err != nil || !a.Enforced || len(a.Allow) != len(checks) || a.Revision != tc.revision || !slices.Equal(a.Reads, tc.reads) || (a.Reads == nil) != (tc.reads == nil) {
 			t.Errorf("%s: revision %q, reads %#v, %v", name, a.Revision, a.Reads, err)
 		}
+	}
+}
+
+// Checks for several calls are asked a few calls at a time, and answered in
+// their order. When one call fails all are denied, and no more are sent.
+func TestAuthorizeAtOnce(t *testing.T) {
+	var now, most, failing atomic.Int64
+	srv, calls := fakeCore(t, func(w http.ResponseWriter, checks []Check) {
+		most.Store(max(most.Load(), now.Add(1)))
+		defer now.Add(-1)
+		time.Sleep(20 * time.Millisecond)
+		res := []map[string]bool{}
+		for _, c := range checks {
+			if failing.Load() == 1 && c.Resource.Ref == "3000" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			n, _ := strconv.Atoi(c.Resource.Ref)
+			res = append(res, map[string]bool{"allow": n%7 == 0})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": res})
+	})
+	c := &Client{Core: srv.URL, Token: "tok"}
+	checks := make([]Check, 20*chunkSize)
+	for i := range checks {
+		checks[i] = Check{Permission: "a.read", Resource: &Resource{Type: "t", Ref: strconv.Itoa(i)}}
+	}
+	allow, _, err := c.Authorize(context.Background(), "id", checks)
+	if err != nil || len(allow) != len(checks) {
+		t.Fatalf("%d answers, %v", len(allow), err)
+	}
+	for i, a := range allow {
+		if a != (i%7 == 0) {
+			t.Fatalf("check %d has another's answer", i)
+		}
+	}
+	if most.Load() < 2 || most.Load() > atOnce {
+		t.Errorf("%d calls at once", most.Load())
+	}
+	calls.Store(0)
+	failing.Store(1)
+	allow, enforced, err := c.Authorize(context.Background(), "id", checks)
+	if !errors.Is(err, ErrUnavailable) || !enforced || allow != nil || !strings.Contains(err.Error(), "400") {
+		t.Errorf("one call failed: %v, %v, %v", allow, enforced, err)
+	}
+	if calls.Load() > 10 {
+		t.Errorf("%d calls sent after one failed", calls.Load())
 	}
 }
