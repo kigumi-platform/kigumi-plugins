@@ -128,6 +128,29 @@ func TestProviders(t *testing.T) {
 	}
 }
 
+func TestMount(t *testing.T) {
+	status, body := 200, `[{"name":"catalog","mount":"/catalog"},{"name":"me","mount":"/mine/"},{"name":"none"}]`
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/_kigumi/plugins" {
+			t.Errorf("asked %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	})
+	if m, err := c.Mount(context.Background(), "me"); m != "/mine" || err != nil {
+		t.Errorf("%q %v", m, err)
+	}
+	for _, name := range []string{"none", "other"} {
+		if m, err := c.Mount(context.Background(), name); m != "" || err == nil {
+			t.Errorf("%s: %q %v", name, m, err)
+		}
+	}
+	status, body = 503, ``
+	if _, err := c.Mount(context.Background(), "me"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("core down: %v", err)
+	}
+}
+
 // A call made while answering a request ends before the plugin's own time
 // does, one without an identity too; once the answer started, it is free.
 func TestTimeLimit(t *testing.T) {

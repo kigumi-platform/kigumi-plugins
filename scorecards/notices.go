@@ -568,7 +568,10 @@ func (t *teller) entityPage(ctx context.Context, ref string) string {
 
 // page is the Scorecards page on c, with what owner has.
 func (t *teller) page(ctx context.Context, c *card, owner string) string {
-	if m := t.mount(ctx, capability); m != "" {
+	m, err := t.s.calls().Mount(ctx, t.s.name)
+	if err != nil {
+		slog.WarnContext(ctx, "a link to the Scorecards page is left out", "err", err)
+	} else {
 		return m + "/?" + url.Values{"scorecard": {c.ref}, "owner": {owner}}.Encode()
 	}
 	return ""

@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -351,4 +352,20 @@ func (c *Client) Providers(ctx context.Context, capability, identity string) ([]
 		}
 	}
 	return ps, nil
+}
+
+// Mount is where core serves the plugin called name, such as /catalog, for
+// links to its pages. A plugin finds its own page with it too: Providers
+// never lists the plugin that asks.
+func (c *Client) Mount(ctx context.Context, name string) (string, error) {
+	var list []struct{ Name, Mount string }
+	if err := c.JSON(ctx, Request{Path: "/_kigumi/plugins", MaxAnswer: 4 << 20}, &list); err != nil {
+		return "", fmt.Errorf("/_kigumi/plugins: %w", err)
+	}
+	for _, p := range list {
+		if p.Name == name && strings.HasPrefix(p.Mount, "/") {
+			return strings.TrimRight(p.Mount, "/"), nil
+		}
+	}
+	return "", fmt.Errorf("/_kigumi/plugins has no mount of %s", name)
 }

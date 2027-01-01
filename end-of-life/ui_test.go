@@ -308,8 +308,8 @@ func TestTrend(t *testing.T) {
 
 func TestCalendar(t *testing.T) {
 	p := shop(t)
-	p.cat.others["providers/"+calendarCapability] = func(*http.Request, []byte) (int, any) {
-		return 200, map[string]any{"items": []any{map[string]any{"name": "end-of-life", "mount": "/eol", "status": "ready"}}}
+	p.cat.others["plugins"] = func(*http.Request, []byte) (int, any) {
+		return 200, []any{map[string]any{"name": "end-of-life", "mount": "/eol"}}
 	}
 	type events struct {
 		Complete bool

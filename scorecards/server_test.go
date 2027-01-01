@@ -88,8 +88,10 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			items = append(items, obj{"name": s.name, "title": strings.ToUpper(s.name), "status": "ready", "mount": "/" + s.name, "isolation": "full"})
 		}
 		writeJSON(w, http.StatusOK, obj{"items": items})
-	case path == "/_kigumi/providers/catalog.v1", path == "/_kigumi/providers/scorecard.v1":
-		name := map[string]string{"catalog.v1": "catalog", "scorecard.v1": "scorecards"}[strings.TrimPrefix(path, "/_kigumi/providers/")]
+	case path == "/_kigumi/plugins":
+		writeJSON(w, http.StatusOK, []obj{{"name": "catalog", "mount": "/catalog"}, {"name": "scorecards", "mount": "/scorecards"}})
+	case path == "/_kigumi/providers/catalog.v1":
+		const name = "catalog"
 		writeJSON(w, http.StatusOK, obj{"items": []obj{{"name": name, "title": name, "status": "ready", "mount": "/" + name, "isolation": "full"}}})
 	case path == "/_kigumi/events" && r.Method == "POST":
 		var in struct{ Events []obj }

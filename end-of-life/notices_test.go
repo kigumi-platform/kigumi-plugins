@@ -145,7 +145,7 @@ func TestNoticesTogether(t *testing.T) {
 	w.step()
 	got := m.round(0)
 	m.want("two versions", got, "2 versions you run aren't supported any more&PHP 7.4&PHP 7.3")
-	if link, _ := m.got[0]["link"].(string); link != "" && !strings.Contains(link, "owner=group") {
+	if link, _ := m.got[0]["link"].(string); !strings.HasPrefix(link, "/end-of-life/?") || !strings.Contains(link, "owner=group") {
 		t.Errorf("link %q", link)
 	}
 	w.live[dev] = deployedAs("1", "1.0", img("ghcr.io/acme/web:3.0", digest("c")))

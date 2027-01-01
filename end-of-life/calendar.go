@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -80,16 +81,11 @@ func (s *server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 
 // pageMount is where the plugin's page is, "" when that can't be told.
 func (s *server) pageMount(ctx context.Context) string {
-	ps, err := s.calls().Providers(ctx, calendarCapability, "")
+	mount, err := s.calls().Mount(ctx, s.name)
 	if err != nil {
-		return ""
+		slog.WarnContext(ctx, "links to the plugin's page are left out", "err", err)
 	}
-	for _, p := range ps {
-		if p.Name == s.name && strings.HasPrefix(p.Mount, "/") {
-			return strings.TrimRight(p.Mount, "/")
-		}
-	}
-	return ""
+	return mount
 }
 
 // events are the last days of the units' software in [from, to).

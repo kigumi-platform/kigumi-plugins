@@ -261,7 +261,8 @@ case errors.Is(err, core.ErrNotInstalled):
 - **`JSON`** reads a successful answer. Any other status is a `*core.Error`, with the status, code and message.
 - **`Do`** gives you the answer whatever its status, such as a `304`.
 - **`Open`** leaves the body to you, for a long log that you pass on as it comes.
-- **`Providers`** lists who provides a capability, also those that are down. None installed is an empty list, not an error. `Ready` is true for a provider you can call.
+- **`Providers`** lists who provides a capability, also those that are down. None installed is an empty list, not an error. `Ready` is true for a provider you can call. Your own plugin is never in it.
+- **`Mount`** is where a plugin's pages are, such as `/catalog`. Use it with your own plugin's name for links in notifications.
 
 A `GET` whose connection broke is tried once more. For a `POST` that changes nothing, such as a check, set `Repeatable` to get the same. A provider that is down or slow isn't asked again at once.
 
