@@ -13,13 +13,13 @@ import (
 	"net/http"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 // The SonarQube tab and card (catalog-entity-ui.v1), and the plugin's own
@@ -123,28 +123,10 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	w.Write(a.body)
 }
 
-// kinds have the tab and card: those its rules are for.
-func (st *settings) kinds() []string {
-	var out []string
-	for i := range st.rules {
-		ks := st.rules[i].match.Kinds
-		if len(ks) == 0 {
-			ks = factKinds
-		}
-		for _, k := range ks {
-			if !slices.Contains(out, k) {
-				out = append(out, k)
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 	items := []any{}
 	if st := s.settings.Load(); st != nil && st.quality {
-		match := map[string]any{"kinds": st.kinds()}
+		match := map[string]any{"kinds": st.config.Rules.Kinds(factKinds)}
 		items = append(items,
 			map[string]any{"id": tabID, "title": "SonarQube", "placement": "tab",
 				"module": "/assets/quality.js", "element": "sonarqube-quality", "match": match, "kit": true, "presence": true},
@@ -165,7 +147,7 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 // asker answers the project of the entity that the signed-in person asks
 // about, when they may see it. t is nil when it has none, and may false
 // without the permission. When ok is false, the answer is written.
-func (s *server) asker(w http.ResponseWriter, r *http.Request) (ref string, t *target, why string, may, ok bool) {
+func (s *server) asker(w http.ResponseWriter, r *http.Request) (ref string, t *toolprojects.Target, why string, may, ok bool) {
 	st, who := s.settings.Load(), r.Header.Get("X-Kigumi-Identity")
 	if who == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
@@ -176,7 +158,7 @@ func (s *server) asker(w http.ResponseWriter, r *http.Request) (ref string, t *t
 		return
 	}
 	ref = strings.ToLower(r.URL.Query().Get("entity"))
-	if !refRE.MatchString(ref) {
+	if !toolprojects.IsRef(ref) {
 		writeError(w, http.StatusBadRequest, "bad_entity", "entity is kind:namespace/name")
 		return
 	}
@@ -203,12 +185,12 @@ func (s *server) asker(w http.ResponseWriter, r *http.Request) (ref string, t *t
 	if !st.quality || !may {
 		return ref, nil, "", may, true
 	}
-	t, why, _, err = s.resolve(r.Context(), st, ref)
+	found, err := s.projects.Resolve(r.Context(), ref)
 	if err != nil {
 		away(err)
 		return
 	}
-	return ref, t, why, true, true
+	return ref, found.Target, found.Why, true, true
 }
 
 // handlePresence says whether the tab and card have something to show. An
@@ -220,8 +202,8 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	}
 	has := false
 	if may && t != nil {
-		h := t.look()
-		has = t.annotated || h.data != nil || h.tried && !h.missing
+		h := s.projects.Look(t)
+		has = t.Annotated || h.Data != nil || h.Tried && !h.Missing
 	}
 	one := map[string]bool{"present": has}
 	writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{tabID: one, cardID: one}})
@@ -264,9 +246,7 @@ type qualityJSON struct {
 	Lines           *pair  `json:"lines,omitempty"`
 	Reliability     *rated `json:"reliability,omitempty"`
 	Maintainability *rated `json:"maintainability,omitempty"`
-	// Security is left out when a plugin that asks for the findings shows
-	// them.
-	Security *rated `json:"security,omitempty"`
+	Security        *rated `json:"security,omitempty"`
 }
 
 type projectJSON struct {
@@ -294,22 +274,22 @@ func (s *server) handleQuality(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, qualityJSON{State: stateNoProject, Message: why})
 		return
 	}
-	h := t.look()
-	p := h.data
+	h := s.projects.Look(t)
+	p := h.Data
 	switch {
-	case h.missing:
-		writeJSON(w, http.StatusOK, qualityJSON{State: stateNoProject, Message: t.notFound()})
+	case h.Missing:
+		writeJSON(w, http.StatusOK, qualityJSON{State: stateNoProject, Message: t.NotFound()})
 		return
-	case p == nil && !h.tried:
-		writeJSON(w, http.StatusOK, qualityJSON{State: statePending, Message: "Reading its project in " + t.server.title + "."})
+	case p == nil && !h.Tried:
+		writeJSON(w, http.StatusOK, qualityJSON{State: statePending, Message: "Reading its project in " + t.Title + "."})
 		return
 	case p == nil:
-		writeJSON(w, http.StatusOK, qualityJSON{State: stateUnavailable, Message: t.server.title + " can't be read right now."})
+		writeJSON(w, http.StatusOK, qualityJSON{State: stateUnavailable, Message: "Couldn't reach " + t.Title + ". Trying again soon."})
 		return
 	}
-	at := h.at.UTC()
+	at := h.At.UTC()
 	out := qualityJSON{State: stateNotAnalyzed, ReadAt: &at,
-		Project: &projectJSON{Key: t.key, Name: p.Name, Version: p.Version, Server: t.server.title, URL: t.server.projectURL(t.key)}}
+		Project: &projectJSON{Key: t.Project, Name: p.Name, Version: p.Version, Server: t.Title, URL: s.link(t)}}
 	if p.AnalyzedAt.IsZero() {
 		writeJSON(w, http.StatusOK, out)
 		return
@@ -339,8 +319,6 @@ func (s *server) handleQuality(w http.ResponseWriter, r *http.Request) {
 	out.Lines = both(p.number("new_lines"), p.number("ncloc"))
 	out.Reliability = rate("reliability_rating", "reliability_rating", "new_reliability_rating", "reliability_issues", "bugs")
 	out.Maintainability = rate("maintainability_rating", "sqale_rating", "new_maintainability_rating", "maintainability_issues", "code_smells")
-	if !s.asked.Load() {
-		out.Security = rate("security_rating", "security_rating", "new_security_rating", "security_issues", "vulnerabilities")
-	}
+	out.Security = rate("security_rating", "security_rating", "new_security_rating", "security_issues", "vulnerabilities")
 	writeJSON(w, http.StatusOK, out)
 }

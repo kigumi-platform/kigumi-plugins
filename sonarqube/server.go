@@ -14,13 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/buildinfo"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/controller"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
@@ -29,6 +25,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -46,6 +43,7 @@ type server struct {
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux      *http.ServeMux
 	settings atomic.Pointer[settings] // nil until configured
+	projects *toolprojects.Projects[snapshot]
 
 	// core is core's local URL; coreToken our token.
 	core      string
@@ -53,52 +51,29 @@ type server struct {
 	client    *http.Client
 	authz     *authz.Client // permissions() makes it
 	authzOnce sync.Once
-	index     index
 	now       func() time.Time
-
-	// Set by watch, nil until then.
-	entities     *controller.Controller
-	catalogWatch *catalog.Watcher
-	events       *events.Publisher
-	projectWatch *events.Informer
-	status       *catalog.StatusReporter
-	audit        *audit.Recorder
-	refused      refusals
-	// asked is set once another plugin asked for the findings, and so shows
-	// them.
-	asked atomic.Bool
-
-	m struct {
-		reg      *metrics.Registry
-		up       *prometheus.GaugeVec
-		projects *prometheus.GaugeVec
-		read     *prometheus.GaugeVec
-		expires  *prometheus.GaugeVec
-		entities *prometheus.GaugeVec
-		webhooks *prometheus.CounterVec
-	}
 }
 
-// permRead is the plugin's own permission, and projectChanged its event.
-func (s *server) permRead() string       { return s.name + ".project.read" }
-func (s *server) projectChanged() string { return s.name + ".project.changed.v1" }
+// permRead is the plugin's own permission.
+func (s *server) permRead() string { return s.name + ".project.read" }
 
-func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token,
+// timing is how often projects are read. Tests change it.
+var timing toolprojects.Timing
+
+func newServer(name, token string) *server {
+	s := &server{name: name, token: sha256.Sum256([]byte(token)), coreToken: token,
 		client: &http.Client{Timeout: 2 * catalogTimeout, Transport: logs.Transport(nil)}, now: time.Now}
-	s.index.reset()
 	// Only its config gates traffic; the other conditions are for admins.
 	s.health.ReadyWhen(health.Configured)
-	s.health.SetSeverity(condToken, health.SeverityWarning)
-	s.health.SetSeverity(condWatching, health.SeverityWarning)
 	r := metrics.New(defaultPluginName)
-	s.m.reg = r
-	s.m.up = r.Gauge("server_up", "Whether the SonarQube answers, 1 or 0.", "server")
-	s.m.projects = r.Gauge("projects", "Projects read from the SonarQube, of those that entities use.", "server")
-	s.m.read = r.Gauge("last_read_timestamp_seconds", "When a project was last read from the SonarQube.", "server")
-	s.m.expires = r.Gauge("token_expiry_timestamp_seconds", "When the token for the SonarQube expires. Left out when the SonarQube doesn't tell.", "server")
-	s.m.entities = r.Gauge("entities", "Entities the rules select, by how finding their project went.", "result")
-	s.m.webhooks = r.Counter("webhooks_total", "Webhooks received, by what became of them.", "server", "result")
+	s.projects = toolprojects.New(toolprojects.Options[snapshot]{Plugin: name, Tool: tool, Catalog: s.catalog, Health: &s.health, Metrics: r,
+		Hook: hook, Events: s.changed, About: "code quality", Now: func() time.Time { return s.now() }, Timing: timing,
+		Expires: func(id string) time.Time {
+			if st := s.settings.Load(); st != nil && st.servers[id] != nil {
+				return st.servers[id].client.expiry()
+			}
+			return time.Time{}
+		}})
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -107,7 +82,7 @@ func newServer(token string) *server {
 	// Made for each request: core's address is known later.
 	s.mux.HandleFunc("POST /_kigumi/cap/"+findings.Capability+"/", func(w http.ResponseWriter, r *http.Request) {
 		mux := http.NewServeMux()
-		(&findings.Source{Authz: s.permissions(), Catalog: s.catalog(), Entities: s.readFindings, Webhook: s.handleHook}).Routes(mux)
+		(&findings.Source{Authz: s.permissions(), Catalog: s.catalog(), Entities: s.readFindings, Webhook: s.projects.Webhook}).Routes(mux)
 		mux.ServeHTTP(w, r)
 	})
 	(&facts.Source{Facts: offeredFacts, Read: s.readFacts}).Routes(s.mux)
@@ -115,6 +90,30 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
+}
+
+// connect makes what talks to core, before a config starts what uses it.
+func (s *server) connect(core string) {
+	s.core = core
+	s.projects.Connect(core, s.coreToken)
+}
+
+// changed are the contracts' events that tell that what is known of refs
+// changed.
+func (s *server) changed(refs []string) (out []events.Event) {
+	st := s.settings.Load()
+	if st == nil {
+		return nil
+	}
+	if st.findings {
+		for _, ref := range refs {
+			out = append(out, events.Event{Type: findings.Changed, Subject: ref})
+		}
+	}
+	if st.quality {
+		out = append(out, facts.ChangedEvents(refs)...)
+	}
+	return out
 }
 
 func (s *server) catalog() *catalog.Client {
@@ -158,53 +157,24 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 }
 
 // applyConfig checks raw, starts reading its servers and makes the plugin
-// ready. The servers of the config before are read no more.
+// ready.
 func (s *server) applyConfig(raw []byte) error {
 	st, err := parseConfig(raw)
 	if err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	st.stop = cancel
-	for _, srv := range st.servers {
-		srv.now, srv.read = s.now, s.projectRead
-		srv.start()
-	}
-	old := s.settings.Swap(st)
-	if old != nil {
-		old.end()
-		for _, id := range old.order {
-			if st.servers[id] == nil {
-				for _, g := range []*prometheus.GaugeVec{s.m.up, s.m.projects, s.m.read, s.m.expires} {
-					g.DeleteLabelValues(id)
-				}
-			}
+	for id, v := range st.servers {
+		v.now = s.now
+		if strings.HasPrefix(v.client.api.Base, "http://") {
+			slog.Warn("the token is sent without TLS; use an https address unless the network between is trusted", "server", id)
 		}
 	}
-	s.index.reset()
-	for _, srv := range st.servers {
-		if u := srv.client.base; strings.HasPrefix(u, "http://") {
-			slog.Warn("the token is sent without TLS; use an https address unless the network between is trusted", "sonarqube", srv.id)
-		}
-		st.stopped.Go(func() { srv.run(ctx) })
+	st.config.Read = func(ctx context.Context, id, project string, _ []string) (*snapshot, error) {
+		return st.servers[id].fetch(ctx, project)
 	}
-	if s.entities != nil {
-		s.entities.Enqueue(everything)
-	}
+	s.settings.Store(st)
+	s.projects.Configure(st.config)
 	return nil
-}
-
-// end stops reading the servers and waits until none is.
-func (st *settings) end() {
-	st.stop()
-	st.stopped.Wait()
-}
-
-// stop ends what the config started, as the plugin does.
-func (s *server) stop() {
-	if st := s.settings.Load(); st != nil {
-		st.end()
-	}
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -251,9 +221,8 @@ func (s *server) manifest() map[string]any {
 		// What it may make the catalog do when it reads for a person.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"events": map[string]any{
-			"publishes": []map[string]any{{"type": s.projectChanged(), "visibility": "plugins",
-				"description": "A project in SonarQube was analyzed or changed; subject is the server's id and the project's key. The plugin's replicas tell each other"}},
-			"subscribes": []string{catalog.EntityChanged, s.projectChanged()},
+			"publishes":  []map[string]any{toolprojects.Event(s.name, tool)},
+			"subscribes": []string{catalog.EntityChanged, toolprojects.Changed(s.name)},
 			"provides":   []string{facts.Changed, findings.Changed}, // the contracts' own
 		},
 		"configSchema": configSchema(),

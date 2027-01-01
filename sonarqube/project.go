@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,27 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/controller"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
-)
-
-// How often a project is read, and again after a failure. Tests change them.
-var (
-	readEvery = 15 * time.Minute
-	retryMin  = 5 * time.Second
-	retryMax  = 5 * time.Minute
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 const (
-	// staleAfter is for how long what was read counts when the server is
-	// away since.
-	staleAfter = 24 * time.Hour
-	// keepAsked is how long a project is read that somebody asked about and
-	// no entity of the index has, such as one that is new.
-	keepAsked = time.Hour
 	// learnEvery is how often what the server measures is read.
 	learnEvery = time.Hour
-	atOnce     = 4 // projects read at once, of one server
+	staleAfter = toolprojects.StaleAfter
 )
 
 // condition is one that the quality gate sets.
@@ -91,40 +75,18 @@ func (p *snapshot) either(quality, standard string) *float64 {
 	return p.number(standard)
 }
 
-// held is what is kept of a project.
-type held struct {
-	refs  map[string]bool // the entities that show it
-	asked time.Time
-
-	tried   bool
-	data    *snapshot // nil while unknown, or when missing
-	missing bool      // not there, or it can't be read
-	at      time.Time // when that was so
-	err     error     // of the last try, nil when it worked
-	due     time.Time
-	now     bool // read it without waiting until then
-	digest  string
-}
-
-// sonarServer is one SonarQube and the projects that entities use.
+// sonarServer is one SonarQube.
 type sonarServer struct {
-	id, title  string
+	title      string
 	public     string // the address people open
 	client     *client
-	secret     string // the file with its webhook's secret, "" for none
 	withIssues bool
 	now        func() time.Time
-	// read is told of a project that was tried: whether that worked, and
-	// whether it changed.
-	read func(v *sonarServer, key string, ok, changed bool)
-	loop *controller.Controller
 
 	mu       sync.Mutex
-	projects map[string]*held
 	metrics  map[string]metric
 	standard bool
 	learned  time.Time
-	lastErr  error // of the last call, nil when it worked
 }
 
 // wanted are the measures asked for, of those the server has.
@@ -136,126 +98,6 @@ var wanted = []string{
 	"reliability_rating", "new_reliability_rating", "bugs", "new_bugs",
 	"sqale_rating", "new_maintainability_rating", "code_smells", "new_code_smells",
 	"security_rating", "new_security_rating", "vulnerabilities", "new_vulnerabilities",
-}
-
-func (v *sonarServer) run(ctx context.Context) { v.loop.Run(ctx) }
-
-func (v *sonarServer) start() {
-	v.loop = controller.New("projects", v.reconcile, controller.Options{Workers: atOnce, BaseBackoff: retryMin, MaxBackoff: retryMax})
-}
-
-// use says that the entity ref shows the project.
-func (v *sonarServer) use(key, ref string) {
-	v.mu.Lock()
-	h := v.projects[key]
-	fresh := h == nil
-	if fresh {
-		h = &held{refs: map[string]bool{}}
-		v.projects[key] = h
-	}
-	h.refs[ref] = true
-	v.mu.Unlock()
-	if fresh {
-		v.loop.Enqueue(key)
-	}
-}
-
-func (v *sonarServer) unuse(key, ref string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if h := v.projects[key]; h != nil {
-		delete(h.refs, ref)
-	}
-}
-
-func (v *sonarServer) usedBy(key string) []string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	var out []string
-	if h := v.projects[key]; h != nil {
-		for ref := range h.refs {
-			out = append(out, ref)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// again reads the project at once, when one of its entities is known.
-func (v *sonarServer) again(key string) {
-	v.mu.Lock()
-	h := v.projects[key]
-	if h != nil {
-		h.now = true
-	}
-	v.mu.Unlock()
-	if h != nil {
-		v.loop.Enqueue(key)
-	}
-}
-
-// look is what is held of the project. It is read when it wasn't yet.
-func (v *sonarServer) look(key string) held {
-	v.mu.Lock()
-	h := v.projects[key]
-	fresh := h == nil
-	if fresh {
-		h = &held{refs: map[string]bool{}}
-		v.projects[key] = h
-	}
-	h.asked = v.now()
-	out := *h
-	v.mu.Unlock()
-	if fresh {
-		v.loop.Enqueue(key)
-	}
-	if !out.at.IsZero() && v.now().Sub(out.at) > staleAfter {
-		out.data, out.missing = nil, false
-	}
-	return out
-}
-
-func (v *sonarServer) reconcile(ctx context.Context, key string) (controller.Result, error) {
-	now := v.now()
-	v.mu.Lock()
-	h := v.projects[key]
-	switch {
-	case h == nil:
-		v.mu.Unlock()
-		return controller.Result{}, nil
-	case len(h.refs) == 0 && now.Sub(h.asked) > keepAsked:
-		delete(v.projects, key)
-		v.mu.Unlock()
-		return controller.Result{}, nil
-	case !h.now && now.Before(h.due): // an earlier round's turn
-		v.mu.Unlock()
-		return controller.Result{}, nil
-	}
-	h.now = false
-	v.mu.Unlock()
-
-	data, err := v.fetch(ctx, key)
-	if ctx.Err() != nil {
-		return controller.Result{}, ctx.Err()
-	}
-	// Not all at the same moment.
-	wait := readEvery - time.Duration(rand.Int64N(int64(readEvery/10)+1))
-	v.mu.Lock()
-	h.tried, h.err, v.lastErr = true, err, err
-	changed := false
-	if err != nil {
-		h.due = time.Time{} // the next try is not too early
-	} else {
-		b, _ := json.Marshal(data)
-		sum := sha256.Sum256(b)
-		digest := hex.EncodeToString(sum[:12])
-		changed = h.digest != "" && h.digest != digest
-		h.data, h.missing, h.at, h.digest = data, data == nil, v.now(), digest
-		h.due = now.Add(wait * 9 / 10)
-	}
-	v.mu.Unlock()
-	v.read(v, key, err == nil, changed)
-	return controller.Result{RequeueAfter: wait}, err
 }
 
 // fetch reads a project, nil when it is missing.
@@ -284,7 +126,7 @@ func (v *sonarServer) fetch(ctx context.Context, key string) (*snapshot, error) 
 		}
 	}
 	if out.Values, err = v.client.measures(ctx, key, ask); err != nil {
-		if statusOf(err) == http.StatusNotFound { // a measure is gone, after an upgrade
+		if toolprojects.Status(err) == http.StatusNotFound { // a measure is gone, after an upgrade
 			v.mu.Lock()
 			v.learned = time.Time{}
 			v.mu.Unlock()
@@ -375,6 +217,14 @@ func gateOf(raw string, metrics map[string]metric) *gate {
 
 func (v *sonarServer) projectURL(key string) string {
 	return v.public + "/dashboard?id=" + url.QueryEscape(key)
+}
+
+// link is t's page, "" when its server is no longer in the config.
+func (s *server) link(t *toolprojects.Target) string {
+	if v := s.settings.Load().servers[t.Server]; v != nil {
+		return v.projectURL(t.Project)
+	}
+	return ""
 }
 
 // secretRules tell of passwords and keys in code, besides the rules of the

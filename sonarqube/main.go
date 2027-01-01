@@ -94,10 +94,10 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
-	s := newServer(token)
-	if name != "" {
-		s.name = name
+	if name == "" {
+		name = defaultPluginName
 	}
+	s := newServer(name, token)
 	if core = strings.TrimRight(core, "/"); core == "" {
 		slog.Warn("KIGUMI_CORE is not set; nothing can be read")
 	} else {
@@ -123,9 +123,9 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	if s.core != "" {
-		s.watch(ctx)
+		go s.projects.Run(ctx)
 	}
-	defer s.stop()
+	defer s.projects.Stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String())

@@ -81,7 +81,7 @@ components:
         lines: { $ref: "#/components/schemas/Pair", description: "Lines of code." }
         reliability: { $ref: "#/components/schemas/Rated" }
         maintainability: { $ref: "#/components/schemas/Rated" }
-        security: { $ref: "#/components/schemas/Rated", description: "Left out when another plugin shows the security problems." }
+        security: { $ref: "#/components/schemas/Rated" }
     Gate:
       type: object
       additionalProperties: false

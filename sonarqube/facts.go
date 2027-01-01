@@ -7,6 +7,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/facts"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 // fact-source.v1: how good an entity's code is, for scorecards. The names
@@ -54,28 +55,23 @@ func (s *server) readFacts(ctx context.Context, q facts.Query) (*facts.Answer, e
 		return out, nil
 	}
 	for _, ref := range q.Entities {
-		var t *target
-		if en := s.index.get(ref); en != nil {
-			t = en.target
-		} else {
-			var err error
-			if t, _, _, err = s.resolve(ctx, st, ref); err != nil {
-				return nil, err
-			}
+		t, err := s.projects.Known(ctx, ref)
+		if err != nil {
+			return nil, err
 		}
 		if t == nil {
 			continue
 		}
-		h := t.look()
-		if h.data == nil {
-			if h.tried && !h.missing {
-				out.Failures = append(out.Failures, facts.Failure{Entity: ref, Message: t.server.title + " can't be read right now."})
-			} else if !h.tried {
-				s.index.wait(ref, t)
+		h := s.projects.Look(t)
+		if h.Data == nil {
+			if h.Tried && !h.Missing {
+				out.Failures = append(out.Failures, facts.Failure{Entity: ref, Message: "Couldn't reach " + t.Title + "."})
+			} else if !h.Tried {
+				s.projects.Tell(ref, t)
 			}
 			continue
 		}
-		p := h.data
+		p := h.Data
 		var analyzed, passed any
 		if !p.AnalyzedAt.IsZero() {
 			analyzed = p.AnalyzedAt
@@ -83,7 +79,7 @@ func (s *server) readFacts(ctx context.Context, q facts.Query) (*facts.Answer, e
 		if p.Gate != nil {
 			passed = p.Gate.Passed
 		}
-		link := t.server.projectURL(t.key)
+		link := s.link(t)
 		e := facts.EntityFacts{Entity: ref}
 		for _, f := range []struct {
 			name  string
@@ -97,19 +93,11 @@ func (s *server) readFacts(ctx context.Context, q facts.Query) (*facts.Answer, e
 			{"maintainabilityRating", letter(p.either("software_quality_maintainability_rating", "sqale_rating"))},
 			{"analyzedAt", analyzed},
 		} {
-			e.Facts = append(e.Facts, facts.Value{Name: "quality." + f.name, Value: f.value, ObservedAt: h.at, URL: link})
+			e.Facts = append(e.Facts, facts.Value{Name: "quality." + f.name, Value: f.value, ObservedAt: h.At, URL: link})
 		}
 		out.Items = append(out.Items, e)
 	}
 	return out, nil
-}
-
-// wait notes that ref was asked about before its project was read, so who
-// asked is told once it is.
-func (x *index) wait(ref string, t *target) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	x.pending[ref] = t.server.id + "/" + t.key
 }
 
 // readFindings answers security-source.v1. An entity that no rule selects is
@@ -123,44 +111,44 @@ func (s *server) readFindings(ctx context.Context, refs []string) (*findings.Ans
 	if !st.findings {
 		return out, nil
 	}
-	s.asked.Store(true)
 	for _, ref := range refs {
-		t, why, ok, err := s.resolve(ctx, st, ref)
+		found, err := s.projects.Resolve(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
+		if !found.Selected {
 			continue
 		}
 		fail := func(r findings.Reason, message string) {
 			out.Failures = append(out.Failures, findings.Failure{Entity: ref, Reason: r, Message: message})
 		}
+		t := found.Target
 		if t == nil {
-			fail(findings.NotScanned, why)
+			fail(findings.NotScanned, found.Why)
 			continue
 		}
-		h := t.look()
-		switch p := h.data; {
-		case h.missing:
-			fail(findings.NotScanned, t.notFound())
-		case p == nil && !h.tried:
-			s.index.wait(ref, t)
-			fail(findings.Pending, "Its project in "+t.server.title+" is being read.")
-		case p == nil && (statusOf(h.err) == 401 || statusOf(h.err) == 403):
-			s.index.wait(ref, t)
-			fail(findings.Refused, "kigumi doesn't have access to "+t.server.title+".")
+		h := s.projects.Look(t)
+		switch p := h.Data; {
+		case h.Missing:
+			fail(findings.NotScanned, t.NotFound())
+		case p == nil && !h.Tried:
+			s.projects.Tell(ref, t)
+			fail(findings.Pending, "Its project in "+t.Title+" is being read.")
+		case p == nil && (toolprojects.Status(h.Err) == 401 || toolprojects.Status(h.Err) == 403):
+			s.projects.Tell(ref, t)
+			fail(findings.Refused, "kigumi doesn't have access to "+t.Title+".")
 		case p == nil:
-			s.index.wait(ref, t)
-			fail(findings.Unavailable, t.server.title+" can't be read right now.")
+			s.projects.Tell(ref, t)
+			fail(findings.Unavailable, "Couldn't reach "+t.Title+".")
 		case p.AnalyzedAt.IsZero():
-			fail(findings.NotScanned, "Its project in "+t.server.title+" was never analyzed.")
+			fail(findings.NotScanned, "Its project in "+t.Title+" was never analyzed.")
 		case p.Indexing:
-			s.index.wait(ref, t)
-			fail(findings.Pending, t.server.title+" is still preparing its list of problems.")
+			s.projects.Tell(ref, t)
+			fail(findings.Pending, t.Title+" is still preparing its list of problems.")
 		default:
 			out.Items = append(out.Items, findings.Item{Entity: ref, Findings: p.Findings, Truncated: p.More, Scans: []findings.Scan{{
 				ID: scanID, Tool: "SonarQube", Kinds: []findings.Kind{findings.Code, findings.Secret, findings.Configuration},
-				ObservedAt: p.AnalyzedAt.Truncate(time.Second), Version: p.Version, URL: t.server.projectURL(t.key)}}})
+				ObservedAt: p.AnalyzedAt.Truncate(time.Second), Version: p.Version, URL: s.link(t)}}})
 		}
 	}
 	return out, nil

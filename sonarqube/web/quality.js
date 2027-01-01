@@ -114,9 +114,9 @@ class Summary extends Quality {
     const measures = [
       ["Coverage", got.coverage?.overall == null ? null : percent(got.coverage.overall)],
       ["Duplication", got.duplication?.overall == null ? null : percent(got.duplication.overall)],
+      ["Security", rating(got.security?.rating)],
       ["Reliability", rating(got.reliability?.rating)],
       ["Maintainability", rating(got.maintainability?.rating)],
-      ["Security", rating(got.security?.rating)],
     ].filter(([, v]) => v != null);
     return [
       el("p", {}, gateBadge(got.gate)),

@@ -86,7 +86,7 @@ Everything is about the main branch, as of its last analysis. New code is what S
 - **The quality gate,** with the conditions that failed and what they need.
 - **Coverage and duplication,** of new code and of all code.
 - **Reliability and maintainability,** from A to E, with the number of problems.
-- **Security,** the same way. This row goes away once the security plugin shows the problems themselves.
+- **Security,** the same way. The problems themselves are in the [security](../security/README.md) plugin.
 
 ### Security problems
 

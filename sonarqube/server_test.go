@@ -15,6 +15,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/findings"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 const testToken = "test-token"
@@ -22,7 +23,7 @@ const testToken = "test-token"
 var realNow = time.Now
 
 func TestMain(m *testing.M) {
-	readEvery, retryMin, retryMax, noteEvery = time.Hour, 10*time.Millisecond, 50*time.Millisecond, 20*time.Millisecond
+	timing = toolprojects.Timing{ReadEvery: time.Hour, RetryMin: 10 * time.Millisecond, RetryMax: 50 * time.Millisecond, NoteEvery: 20 * time.Millisecond, TellEvery: 300 * time.Millisecond}
 	os.Exit(contracts.Main(m))
 }
 
@@ -161,7 +162,7 @@ const (
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	wd := &world{s: newServer(testToken), sonar: newSonar(t), dir: t.TempDir(), status: map[string]string{}, entities: map[string]string{
+	wd := &world{s: newServer(defaultPluginName, testToken), sonar: newSonar(t), dir: t.TempDir(), status: map[string]string{}, entities: map[string]string{
 		"component:default/checkout":  entity("Component", "checkout", "payments", ""),
 		"component:default/empty":     entity("Component", "empty", "payments", ""),
 		"component:default/closed":    entity("Component", "closed", "payments", ""),
@@ -185,7 +186,7 @@ func newWorld(t *testing.T) *world {
 	core := httptest.NewServer(contracts.Core(http.HandlerFunc(wd.core)))
 	t.Cleanup(core.Close)
 	wd.s.connect(core.URL)
-	t.Cleanup(wd.s.stop)
+	t.Cleanup(wd.s.projects.Stop)
 	wd.configure(t, wd.config(projects))
 	return wd
 }
@@ -352,10 +353,10 @@ func TestQuality(t *testing.T) {
 	if n := wd.sonar.count("/api/components/show orders-api"); n != 0 {
 		t.Errorf("orders-api was asked for %d times", n)
 	}
-	// Once security asked, it shows them.
+	// Its rating doesn't depend on who asked for the problems before.
 	wd.problems(t, "component:default/checkout")
-	if q := wd.quality(t, "component:default/checkout"); q.Security != nil {
-		t.Error("its security problems show twice")
+	if q := wd.quality(t, "component:default/checkout"); q.Security == nil || q.Security.Rating == "" {
+		t.Errorf("no security rating: %+v", q.Security)
 	}
 }
 
@@ -580,9 +581,12 @@ func (wd *world) heard(what string) bool {
 // A webhook has its project read at once, and only its secret lets it.
 func TestWebhook(t *testing.T) {
 	wd := newWorld(t)
-	wd.s.watch(t.Context())
+	go wd.s.projects.Run(t.Context())
 	wd.quality(t, "component:default/checkout")
-	eventually(t, "the index", func() bool { return len(wd.s.settings.Load().servers["main"].usedBy("payments-checkout")) == 2 })
+	eventually(t, "the index", func() bool {
+		_, body := wd.call("GET", "/_kigumi/metrics", "", "")
+		return strings.Contains(body, `sonarqube_entities{result="found"} 4`)
+	})
 	body, err := os.ReadFile("testdata/webhook.json")
 	if err != nil {
 		t.Fatal(err)
@@ -600,23 +604,24 @@ func TestWebhook(t *testing.T) {
 		{"changed", path, string(body) + " ", signature},
 		{"unknown tool", strings.Replace(path, "main", "other", 1), string(body), signature},
 	} {
-		if code, _ := wd.call("POST", c.path, "", c.body, hookHeader, c.signature); code != 401 {
+		if code, _ := wd.call("POST", c.path, "", c.body, hook.Signature, c.signature); code != 401 {
 			t.Errorf("%s: %d", c.name, code)
 		}
 	}
-	wd.s.refused.flush(t.Context(), wd.s)
 	eventually(t, "the audit events", func() bool {
-		var got []string
+		got := map[string]int{} // in one event or more, as the minute is short here
 		for _, e := range contracts.AuditEvents() {
-			got = append(got, fmt.Sprint(e.Type, " ", e.Data["tool"], " ", e.Data["reason"], " ", e.Data["count"]))
+			if n, ok := e.Data["count"].(float64); ok {
+				got[fmt.Sprint(e.Type, " ", e.Data["tool"], " ", e.Data["reason"])] += int(n)
+			}
 		}
-		return slices.Contains(got, auditRefuse+" main bad_secret 3") && slices.Contains(got, auditRefuse+" unknown no_secret 1")
+		return got[toolprojects.AuditRefuse+" main bad_secret"] == 3 && got[toolprojects.AuditRefuse+" unknown no_secret"] == 1
 	})
 	before := wd.sonar.count("/api/components/show payments-checkout")
 	wd.sonar.set(func() {
 		wd.sonar.files["measures"] = strings.ReplaceAll(wd.sonar.files["measures"], "ERROR", "OK")
 	})
-	if code, got := wd.call("POST", path, "", string(body), hookHeader, signature); code != 202 {
+	if code, got := wd.call("POST", path, "", string(body), hook.Signature, signature); code != 202 {
 		t.Fatal(code, got)
 	}
 	eventually(t, "the new analysis", func() bool {
@@ -629,11 +634,23 @@ func TestWebhook(t *testing.T) {
 	}
 }
 
+// tellAnalyzed sends the webhook of a real SonarQube.
+func (wd *world) tellAnalyzed(t *testing.T) {
+	t.Helper()
+	body, err := os.ReadFile("testdata/webhook.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, got := wd.call("POST", "/_kigumi/cap/security-source.v1/tools/main/hooks", "", string(body), hook.Signature, "90fa565451e06a32098a19135b3d714ea6629d8f75efcf9311c68b850be09035"); code != 202 {
+		t.Fatal(code, got)
+	}
+}
+
 // The page of an entity with the annotation tells how it does, and one text
 // is for a project that isn't there and for another team's.
 func TestAnnotationStatus(t *testing.T) {
 	wd := newWorld(t)
-	wd.s.watch(t.Context())
+	go wd.s.projects.Run(t.Context())
 	for name, want := range map[string]string{
 		"renamed": "ProjectFound", "spoof": "SonarQube has no project orders-api that this entity can show. Check the key, and ask your platform team which are allowed.",
 		"star": "ProjectInvalid", "file": "ProjectNotFound",
@@ -654,7 +671,7 @@ func TestAnnotationStatus(t *testing.T) {
 // What was read still counts while SonarQube is away, for a day.
 func TestAway(t *testing.T) {
 	wd := newWorld(t)
-	wd.s.watch(t.Context())
+	go wd.s.projects.Run(t.Context())
 	wd.quality(t, "component:default/checkout")
 	cond := func(name string) (c health.Condition) {
 		code, body := wd.call("GET", "/_kigumi/health", "", "")
@@ -669,10 +686,12 @@ func TestAway(t *testing.T) {
 		}
 		return c
 	}
-	eventually(t, "reachable", func() bool { return cond(condReachable).Status == "True" && cond(condToken).Status == "True" })
+	eventually(t, "reachable", func() bool {
+		return cond(tool.Reachable()).Status == "True" && cond(toolprojects.CondToken).Status == "True"
+	})
 	wd.sonar.set(func() { wd.sonar.down = 401 })
-	wd.s.settings.Load().servers["main"].again("payments-checkout")
-	eventually(t, "the refused token", func() bool { return strings.Contains(cond(condReachable).Message, "main: it refused the token") })
+	wd.tellAnalyzed(t)
+	eventually(t, "the refused token", func() bool { return strings.Contains(cond(tool.Reachable()).Message, "main: it refused the token") })
 	if q := wd.quality(t, "component:default/checkout"); q.State != stateMeasured {
 		t.Errorf("%+v", q)
 	}
@@ -688,32 +707,8 @@ func TestAway(t *testing.T) {
 	wd.sonar.set(func() { wd.sonar.down, wd.sonar.expires = 0, wd.s.now().Add(5*24*time.Hour).Format(sonarTime) })
 	eventually(t, "it is back", func() bool { return wd.quality(t, "component:default/checkout").State == stateMeasured })
 	eventually(t, "the token's end", func() bool {
-		c := cond(condToken)
+		c := cond(toolprojects.CondToken)
 		return c.Status == "False" && c.Reason == "ExpiresSoon" && strings.Contains(c.Message, "main: the token expires on ")
-	})
-}
-
-// Projects that no entity uses any more are read no more, and a change isn't
-// read twice as often ever after.
-func TestReadsNoMoreThanNeeded(t *testing.T) {
-	wd := newWorld(t)
-	wd.quality(t, "component:default/checkout")
-	v := wd.s.settings.Load().servers["main"]
-	for range 5 {
-		v.loop.Enqueue("payments-checkout")
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n := wd.sonar.count("/api/components/show payments-checkout"); n != 1 {
-		t.Errorf("read %d times before it was due", n)
-	}
-	wd.mu.Lock()
-	wd.later = 2 * keepAsked
-	wd.mu.Unlock()
-	v.loop.Enqueue("payments-checkout")
-	eventually(t, "it is forgotten", func() bool {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		return v.projects["payments-checkout"] == nil
 	})
 }
 

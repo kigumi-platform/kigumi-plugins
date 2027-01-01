@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/toolprojects"
 )
 
 // TestRealSonarQube reads a project of a real SonarQube: what the fake one
@@ -13,11 +15,12 @@ func TestRealSonarQube(t *testing.T) {
 	if url == "" || token == "" || project == "" {
 		t.Skip("KIGUMI_TEST_SONARQUBE_URL, KIGUMI_TEST_SONARQUBE_TOKEN_FILE and KIGUMI_TEST_SONARQUBE_PROJECT are not set")
 	}
-	c, err := newClient(url, token, os.Getenv("KIGUMI_TEST_SONARQUBE_ORGANIZATION"), "")
+	api, err := toolprojects.NewClient(url, token, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := &sonarServer{id: "real", public: url, client: c, withIssues: true, now: realNow, projects: map[string]*held{}}
+	c := &client{api: api, org: os.Getenv("KIGUMI_TEST_SONARQUBE_ORGANIZATION")}
+	v := &sonarServer{public: url, client: c, withIssues: true, now: realNow}
 	p, err := v.fetch(t.Context(), project)
 	if err != nil || p == nil {
 		t.Fatal(p, err)

@@ -847,6 +847,7 @@ label.k-beside {
 /* A few figures beside each other: a dl with a div for each, its name over its
    value. They share the row's width, and wrap when it is too narrow. */
 .k-figures { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0.75rem 1rem; }
+.k-figures:has(> :nth-child(5):last-child) { grid-template-columns: repeat(auto-fit, minmax(7.75rem, 1fr)); } /* five: no single one on a row of its own in half a page */
 .k-figures dt { font-size: 0.85rem; }
 .k-figures dd { margin-top: 0.15rem; font-size: 1.15rem; font-weight: 600; }
 
