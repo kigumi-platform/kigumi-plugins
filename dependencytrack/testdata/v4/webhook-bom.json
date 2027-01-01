@@ -1,0 +1,10 @@
+{
+  "notification": {
+    "level": "INFORMATIONAL",
+    "scope": "PORTFOLIO",
+    "group": "BOM_PROCESSED",
+    "timestamp": "2027-01-01T06:32:46.349560503",
+    "title": "Bill of Materials Consumed",
+    "content": "A CycloneDX BOM was processed",
+    "subject": {"project":{"uuid":"584a83db-4f8d-421e-a269-051a0b8d0b4b","name":"dev-receipts","version":"1.5.0"},"bom":{"content":"eyJib21Gb3JtYXQiOiAiQ3ljbG9uZURYIiwgInNwZWNWZXJzaW9uIjogIjEuNSIsICJ2ZXJzaW9uIjogMSwgImNvbXBvbmVudHMiOiBbeyJ0eXBlIjogImxpYnJhcnkiLCAiYm9tLXJlZiI6ICJiIiwgIm5hbWUiOiAiZ2hvc3QiLCAidmVyc2lvbiI6ICIxLjE2NiIsICJwdXJsIjogInBrZzpucG0vZ2hvc3RAMS4xIiwgImxpY2Vuc2VzIjogW3sibGljZW5zZSI6IHsiaWQiOiAiQUdQTC0zLjAtb25seSJ9fV19LCB7InR5cGUiOiAibGlicmFyeSIsICJib20tcmVmIjogImEiLCAibmFtZSI6ICJsb2Rhc2giLCAidmVyc2lvbiI6ICI0LjE3LjE1IiwgInB1cmwiOiAicGtnOm5wbS9sb2Rhc2hANC4xNy4xNSJ9XX0=","format":"CycloneDX","specVersion":"1.5"}}  }
+}

@@ -1,0 +1,243 @@
+openapi: 3.1.0
+info:
+  title: scan-upload
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/scan-upload`
+    by default): CI or a person sends the SBOM of a service or image that has
+    none in its registry, and what security scanners found in them.
+paths:
+  /sboms:
+    parameters:
+      - { name: entity, in: query, description: "What it is of: an entity's ref, such as component:default/receipts. Give this or image.", schema: { type: string, maxLength: 512 } }
+      - { name: image, in: query, description: "What it is of: an image with its digest, such as ghcr.io/acme/receipts@sha256:.... Give this or entity.", schema: { type: string, maxLength: 600 } }
+    get:
+      operationId: getSBOM
+      summary: What was sent for an entity
+      description: >
+        Who sent the SBOM that is kept for the entity, when, and until when it
+        counts. For an entity only. Needs the same permission as sending one.
+      responses:
+        "200":
+          description: What is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject]
+                properties:
+                  subject: { type: string, description: The entity's full ref. }
+                  sent:
+                    type: object
+                    description: Left out when nothing is kept.
+                    required: [sentBy, sentAt, software, truncated, observedAt, countsUntil, counts]
+                    properties:
+                      sentBy: { type: string, description: "The ref of who sent it, such as user:default/alice." }
+                      sentAt: { type: string, format: date-time }
+                      software: { type: integer, description: How many pieces of software it has. }
+                      truncated: { type: boolean, description: "It had more than the 20,000 pieces that are kept." }
+                      observedAt: { type: string, format: date-time, description: When the SBOM was made. }
+                      countsUntil: { type: string, format: date-time }
+                      counts: { type: boolean, description: "It still counts. When it doesn't, the entity's software is not known until a new one is sent." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: sendSBOM
+      summary: Send the SBOM of an entity or image
+      description: >
+        The body is an SPDX 2.2 or 2.3, or CycloneDX 1.4 to 1.7, SBOM in
+        JSON, or an attestation with one, gzipped or not, at most 32 MiB
+        unpacked. It takes the place of the one before.
+
+
+        Needs scan-upload.sbom.create on the entity. For an image,
+        on every Repository in the catalog that has it, or
+        scan-upload.image.create. Each call is audited.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object } }
+          application/spdx+json: { schema: { type: object } }
+          application/vnd.cyclonedx+json: { schema: { type: object } }
+          application/gzip: { schema: {} }
+      responses:
+        "201":
+          description: What was found in it is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject, software, observedAt, truncated]
+                properties:
+                  subject: { type: string, description: "The entity's full ref, or the image with its digest." }
+                  software: { type: integer, description: How many pieces of software it has. }
+                  truncated: { type: boolean, description: "It has more than the 20,000 pieces that are kept." }
+                  observedAt: { type: string, format: date-time, description: When the SBOM was made. }
+                  countsUntil: { type: string, format: date-time, description: "For an entity: when it stops counting unless a new one is sent." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeSBOM
+      summary: Remove the SBOM that was sent for an entity or image
+      description: Needs the same permission as sending one. Each call is audited.
+      responses:
+        "204": { description: It is removed. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /scans:
+    parameters:
+      - { name: entity, in: query, description: "What was scanned: an entity's ref, such as component:default/receipts. Give one of this, image and repository.", schema: { type: string, maxLength: 512 } }
+    get:
+      operationId: getScans
+      summary: Which scans were sent for an entity
+      description: >
+        Who sent the scans that are kept for the entity, when, and until when
+        they count, without what they found. For an entity only, which can be
+        a Repository. Needs the same permission as sending one.
+      responses:
+        "200":
+          description: What is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject, scans]
+                properties:
+                  subject: { type: string, description: The entity's full ref. }
+                  scans: { type: array, items: { $ref: "#/components/schemas/Scan" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: sendScan
+      summary: Send what a scanner found
+      description: >
+        The body is CycloneDX 1.4 to 1.7 with vulnerabilities, or SARIF 2.1.0,
+        in JSON, or an attestation with one, gzipped or not, at most 32 MiB
+        unpacked. It takes the place of the scan of the same entity or image
+        by the same tool, with the same category and path.
+
+
+        Needs scan-upload.scan.create on the entity or Repository. For an
+        image, on every Repository in the catalog that has it, or
+        scan-upload.image.create. Each call is audited.
+      parameters:
+        - { $ref: "#/components/parameters/Image" }
+        - { $ref: "#/components/parameters/Repository" }
+        - { $ref: "#/components/parameters/Category" }
+        - { $ref: "#/components/parameters/Path" }
+        - { name: branch, in: query, description: "The branch of the Repository that was scanned. One that isn't its spec.defaultBranch is refused.", schema: { type: string, maxLength: 255 } }
+        - { name: kinds, in: query, description: "What the tool looked for, of vulnerability, code, secret and configuration, with commas between them. It adds to what the file tells. Needed for a SARIF file without results of a tool that can look for several.", schema: { type: string, maxLength: 64 } }
+        - { name: sbom, in: query, description: "The file also lists all the software, not only what is unsafe: keep it as the SBOM too. For CycloneDX. Also needs scan-upload.sbom.create.", schema: { type: boolean, default: false } }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object } }
+          application/sarif+json: { schema: { type: object } }
+          application/vnd.cyclonedx+json: { schema: { type: object } }
+          application/gzip: { schema: {} }
+      responses:
+        "201":
+          description: What was found in it is kept.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject, scans]
+                properties:
+                  subject: { type: string, description: "The entity's full ref, or the image with its digest." }
+                  scans: { type: array, items: { $ref: "#/components/schemas/Scan" }, description: "One for each tool in the file." }
+                  software: { type: integer, description: "With sbom=true: how many pieces of software it has." }
+                  notes: { type: array, items: { type: string }, description: "What was left out, or could be sent better, for people." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeScan
+      summary: Remove the scans that were sent for an entity or image
+      description: Needs the same permission as sending one. Each call is audited.
+      parameters:
+        - { $ref: "#/components/parameters/Image" }
+        - { $ref: "#/components/parameters/Repository" }
+        - { name: tool, in: query, description: "Only the scan of this tool, with the category and path given. Left out, all of them.", schema: { type: string, maxLength: 200 } }
+        - { $ref: "#/components/parameters/Category" }
+        - { $ref: "#/components/parameters/Path" }
+      responses:
+        "204": { description: They are removed. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  parameters:
+    Image: { name: image, in: query, description: "What was scanned: an image with its digest, such as ghcr.io/acme/receipts@sha256:....", schema: { type: string, maxLength: 600 } }
+    Repository: { name: repository, in: query, description: "What was scanned: the code of a git Repository, such as repository:default/receipts.", schema: { type: string, maxLength: 512 } }
+    Category: { name: category, in: query, description: "Keeps two scans of one tool apart, such as api and web.", schema: { type: string, maxLength: 64 } }
+    Path: { name: path, in: query, description: "The only folder of the Repository that was scanned, from its root. The files in the scan are from there.", schema: { type: string, maxLength: 1024 } }
+  responses:
+    Error:
+      description: >
+        An error. 413 too_large; 422 for a body that can't be used, such as
+        unreadable, empty, wrong_image, no_scan, no_tool, kinds_unknown or
+        too_many_scans, or a scan that doesn't count, other_branch or not_code; 429 rate_limited or full, and 503
+        unavailable or full, with Retry-After.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Scan:
+      type: object
+      required: [tool, kinds, findings, truncated, observedAt, sentBy, sentAt, countsUntil, counts]
+      properties:
+        tool: { type: string, examples: [trivy] }
+        toolVersion: { type: string }
+        category: { type: string }
+        path: { type: string, description: The folder of the Repository that was scanned. }
+        kinds: { type: array, items: { type: string, enum: [vulnerability, code, secret, configuration] }, description: What the tool looked for. }
+        findings: { type: integer, description: How many problems it has. }
+        truncated: { type: boolean, description: "It had more than the 5,000 problems that are kept, the worst first." }
+        observedAt: { type: string, format: date-time, description: "When it was scanned: as the file tells, or when it was sent." }
+        sentBy: { type: string, description: "The ref of who sent it, such as serviceaccount:default/receipts-ci." }
+        sentAt: { type: string, format: date-time }
+        countsUntil: { type: string, format: date-time }
+        counts: { type: boolean, description: "It still counts. When none does, the entity counts as not scanned." }
+        replaced:
+          type: object
+          description: "Only for one just sent: the scan it took the place of."
+          required: [findings, sentAt]
+          properties:
+            findings: { type: integer }
+            sentAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, bad_entity, forbidden, not_found, too_large, unreadable, empty, wrong_image, no_scan, no_tool, kinds_unknown, too_many_scans, other_branch, not_code, rate_limited, full, unavailable] }
+            message: { type: string }

@@ -1,0 +1,33 @@
+# The team's CI sends SBOMs and scans of what the team owns, and end-of-life
+# and security read them.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: scans-and-sboms}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/receipts-ci]
+      permissions: [plugin.access]
+      resources: {types: [plugin], refs: [scan-upload]}
+    - effect: allow
+      subjects: [serviceaccount:default/receipts-ci]
+      permissions: [catalog.entity.read, scan-upload.sbom.create, scan-upload.scan.create]
+      resources: {types: [catalog-entity], refs: [component:default/receipts, repository:default/receipts, repository:default/receipts-image]}
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [software-source.image.read]
+    - effect: allow
+      plugins: [end-of-life]
+      permissions: [software-source.software.read]
+      resources: {types: [catalog-entity]}
+    - effect: allow
+      plugins: [security]
+      permissions: [security-source.image.read]
+    - effect: allow
+      plugins: [security]
+      permissions: [security-source.finding.read]
+      resources: {types: [catalog-entity]}
+    - effect: allow
+      plugins: [scan-upload]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity], kinds: [repository, group]}

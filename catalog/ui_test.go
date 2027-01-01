@@ -212,7 +212,7 @@ func TestUIEntityTabs(t *testing.T) {
 		}
 		body := rec.Body.String()
 		for _, want := range []string{`<nav class="k-tabs" aria-label="Entity" data-entity="component:default/payments">`, `aria-current="page">` + current + `</a>`,
-			`<details class="k-menu">`, `<span class="k-badge kind kind-component">Component</span>`} {
+			`<details class="k-menu">`, `<span class="k-badge kind kind-component" title="Kind: Component"><svg aria-hidden="true"><use href="/catalog/assets/kinds.svg#kind-component"/></svg>Component</span>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", path, want)
 			}

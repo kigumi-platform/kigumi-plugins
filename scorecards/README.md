@@ -155,7 +155,10 @@ These plugins offer facts:
 | `facts.deployments.lastSucceededAt`, `facts.deployments.lastProductionAt`, `facts.deployments.failing`, `facts.deployments.healthy`, `facts.deployments.inSync` | [deployments](../deployments/README.md#in-a-scorecard) |
 | `facts.docs.count`, `facts.docs.pages`, `facts.docs.brokenLinks` | [docs](../docs/README.md#in-a-scorecard) |
 | `facts.endOfLife.daysLeft`, `facts.endOfLife.osDaysLeft`, `facts.endOfLife.runtimeDaysLeft`, `facts.endOfLife.databaseDaysLeft`, `facts.endOfLife.vendorDaysLeft`, `facts.endOfLife.ended`, `facts.endOfLife.softwareKnown` | [end-of-life](../end-of-life/README.md#in-a-scorecard) |
+| `facts.licenses.violations`, `facts.licenses.warnings`, `facts.licenses.checkedAt` | [dependencytrack](../dependencytrack/README.md#facts) |
+| `facts.quality.gatePassed`, `facts.quality.coverage`, `facts.quality.newCoverage`, `facts.quality.duplication`, `facts.quality.reliabilityRating`, `facts.quality.maintainabilityRating`, `facts.quality.analyzedAt` | [sonarqube](../sonarqube/README.md#facts) |
 | `facts.runs.lastStartedAt`, `facts.runs.lastSucceededAt`, `facts.runs.lastFailed` | [workflows](../workflows/README.md#in-a-scorecard) |
+| `facts.security.scanned`, `facts.security.oldestScanAt`, `facts.security.fixNow`, `facts.security.fixSoon`, `facts.security.late`, `facts.security.mostDaysLate`, `facts.security.critical`, `facts.security.high`, `facts.security.accepted`, `facts.security.secrets` | [security](../security/README.md#facts-for-scorecards) |
 
 Any plugin can offer facts with the contract `fact-source.v1`. [Facts about entities](../../kigumi/docs/plugins/providing.md#facts-about-entities) shows how to write one.
 
@@ -204,7 +207,7 @@ metadata:
 
 **On an entity's page,** the Scorecards card on the Overview shows its level on each scorecard, how many checks pass and what to fix for the next level. The one with `badge: true` comes first. "See all checks" opens every check with the facts behind it, and the history. A tab shows the same as the dialog.
 
-A scorecard with `badge: true` can show its level beside the entity's kind. [Put `scorecards/level` in the catalog's `entityPage.badges`](../catalog/docs/entity-pages.md) for that.
+A scorecard with `badge: true` can show its level beside the entity's kind, such as Gold. [Put `scorecards/level` in the catalog's `entityPage.badges`](../catalog/docs/entity-pages.md) for that.
 
 **On the Scorecards page,** in the menu, you see one scorecard for the whole catalog:
 

@@ -119,6 +119,58 @@ It takes SPDX 2.2 and 2.3 and CycloneDX 1.4 to 1.7 as JSON. They can also be gzi
 
 The package doesn't check signatures. `doc.Subjects` has the digests an attestation is about: compare them with your image's.
 
+## `findings`
+
+Tell which security problems a tool found in an image, a service or a repository ([`security-source.v1`](../../../kigumi/spec/capabilities/security-source.v1/openapi.yml)):
+
+```go
+src := &findings.Source{
+	Authz:   authzClient,
+	Catalog: catalogClient,
+	// Set Images instead, or as well, when you know what is in images.
+	Entities: func(ctx context.Context, refs []string) (*findings.Answer, error) {
+		return lookUp(ctx, refs) // up to 10 at once
+	},
+}
+src.Routes(mux)
+```
+
+Put `findings.Capability` in your manifest's `provides`, and `findings.Changed` in `events.provides`.
+
+If your tool can send a webhook when it is done, set `Webhook` to a handler that checks its secret. The tool's id is `r.PathValue("tool")`.
+
+- **Every item names its scans.** One without findings says that nothing was found. When there was no scan, answer the failure `findings.NotScanned`.
+- **`Key`** tells a finding from others, and must stay the same from scan to scan. Use the tool's own id for it. Without one, the package makes it from the rule, the software and the place.
+- **Never put code or a secret in a text.** Tell the rule, the file and the line.
+- **The package checks the rest:** the request, the permissions, and that the answer fits the contract. It keeps the 5,000 worst findings.
+
+[Security problems](../../../kigumi/docs/plugins/providing.md#security-problems) says more about a good answer.
+
+## `scanfile`
+
+Reads the file a security scanner wrote:
+
+```go
+file, err := scanfile.Read(body) // or scanfile.ReadFrom(r)
+switch {
+case errors.Is(err, scanfile.ErrTooLarge): // over 32 MiB, unpacked
+case errors.Is(err, scanfile.ErrNoScan): // an SBOM, without results
+case errors.Is(err, scanfile.ErrNoTool): // it doesn't name its tool
+case errors.Is(err, scanfile.ErrFormat): // not a file it reads
+}
+for _, scan := range file.Scans { // one for each tool
+	use(scan.Tool, scan.Kinds, scan.Findings)
+}
+```
+
+It takes CycloneDX 1.4 to 1.7 with vulnerabilities, and SARIF 2.1.0, as JSON. They can also be gzipped or in an attestation.
+
+- **CycloneDX is better for images.** SARIF has no field for a package, so the reader looks for it in the text of Trivy and Grype.
+- **Code and secrets stay out.** The reader never takes the lines that a file quotes.
+- **`Kinds` can be empty.** A SARIF file without results doesn't tell what its tool looked for. Ask the sender, and don't take it for safe.
+- **`LeftOut`** counts results that aren't about security, such as a linter's.
+- **`file.Subjects`** has the digests of the image it is about, when the file tells. Compare them with your image's.
+
 ## `imageref`
 
 Reads an image's name as container tools do. `nginx` is then `docker.io/library/nginx`:
@@ -128,6 +180,84 @@ ref, err := imageref.Parse("nginx:1.28")
 ref.Tagged() // docker.io/library/nginx:1.28
 ref.Pinned() // host/path@digest, or "" without a digest
 ```
+
+## `running`
+
+Finds which images a Component, Instance or Resource runs, from the plugins that know deployments (`deployment-source.v1`). For what was never deployed, it finds the newest image in its registry:
+
+```go
+finder := &running.Finder{Core: s.core, Plugin: "The security plugin"}
+
+var what running.Map // what the catalog has that can run something
+err := what.List(ctx, catalogClient, time.Now())
+
+tools, err := finder.Providers(ctx, running.Deployments)
+target := what.Targets["component:default/web"]
+found, err := finder.Look(ctx, tools, target, what.Images(target), before)
+for _, u := range found.Uses {
+	use(u.Pinned()) // by its digest, "" when that isn't known
+}
+for _, r := range found.Runs {
+	use(r.Version) // as the deploy tool names it
+}
+```
+
+- **`found.How`** is `running.Deployed`, `running.Newest`, or `""` when no image is known. `found.Message` then says why.
+- **An error** means that a plugin is away. Keep what you knew, and try again after `running.Backoff`.
+- **`before`** is what `Look` found the last time. It is used again when nothing changed, so the registry is asked less.
+- **`running.Hints`** collects what events told of until you get to it. When there is too much, it says to look at everything.
+- **`what.Owners(ref)`** tells which services a file in a Repository belongs to.
+
+The plugin asks as itself, so it needs `deployment-source.history.read`, `registry.tag.read` and `registry.image.read`.
+
+## `toolprojects`
+
+Connects entities to projects in a tool such as SonarQube, and keeps what the tool knows of them. [sonarqube](../../sonarqube/README.md) and [dependencytrack](../../dependencytrack/README.md) are made with it:
+
+```go
+projects := toolprojects.New(toolprojects.Options[report]{
+	Plugin:  name,
+	Tool:    toolprojects.Tool{Name: "SonarQube", Key: "key", Project: keyRE, Limit: limitRE, Invalid: "This is no project key."},
+	Catalog: catalogClient,
+	Health:  &health,
+	Metrics: registry,
+	Hook:    toolprojects.Hook{Signature: "X-Signature", Project: projectOf},
+	Events:  func(refs []string) []events.Event { return facts.ChangedEvents(refs) },
+})
+projects.Connect(core, token)
+projects.Configure(toolprojects.Config[report]{Servers: servers, Rules: rules, SecretsDir: dir, Read: read})
+go projects.Run(ctx)
+
+found, err := projects.Resolve(ctx, "component:default/web")
+if found.Target != nil {
+	state := projects.Look(found.Target) // never waits for the tool
+	use(state.Data)                      // what Read answered, nil until then
+}
+```
+
+- **You write `Read`.** It reads one project of one server. It runs in the background, again after each webhook, and when an entity gets another project.
+- **The rules are in your config.** `ParseRules` checks them, `ServerConfig.Check` the servers, and `Schema` gives the config's schema. Each rule has limits, so no team can show another team's project.
+- **`Target.NotFound()`** is the message for a project that isn't there, and for one outside the limits. They are the same on purpose.
+- **`Instances`** gives an Instance the project of its Component. **`ByEntity`** is for a tool where the result depends on the entity, such as on the version it runs.
+- **`projects.Webhook`** is the handler for `findings.Source`. It checks the signature or token, and audits what it refuses.
+
+Put `toolprojects.Event(name, tool)` in `events.publishes` of your manifest, and `toolprojects.Changed(name)` in `subscribes`, so that replicas hear of each other's webhooks. It also gives the metrics and health conditions that [sonarqube's README](../../sonarqube/README.md#is-it-working) lists.
+
+## `download`
+
+Reads a public list from an `https` address, only when it changed:
+
+```go
+etag, changed, err := download.Read(ctx, download.From{Address: url, ETag: last}, func(r io.Reader) error {
+	return parse(r) // set a limit of your own
+})
+var later *download.Later
+if errors.As(err, &later) {
+	wait(later.Wait) // the server asked to be left alone for so long
+}
+```
+
+A request tells nothing about who asks. `CAFile` adds certificate authorities, such as those of a mirror. The usual proxy variables work.
 
 ## `workflowfields`
 

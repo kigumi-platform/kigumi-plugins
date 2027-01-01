@@ -1,0 +1,20 @@
+# Scans every image that runs and sends the results (scan-upload), from a
+# repository only the platform's owners can change. Here tools/scanner plays
+# it. What it may do is in policies/security.yaml.
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: image-scanner
+  title: Image scanner
+  description: Scans every image that runs, and sends what it found.
+spec:
+  type: ci
+  owner: admins
+  federation:
+    - name: scans-main
+      issuer: http://127.0.0.1:8093
+      claims:
+        repository_id: "987655"     # acme/scans
+        ref: refs/heads/main
+      maxLifetimeMinutes: 15
+      scopes: ["scan-upload:write", "security:read"]

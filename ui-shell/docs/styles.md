@@ -8,6 +8,7 @@ Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
 
 | Class | Use it for |
 |---|---|
+| `.k-crumbs` | Breadcrumbs, above the title: links with `›` between them, and the page itself last. |
 | `.k-title` | A heading with its actions on the right. |
 | `.k-subhead` | An `h2` or `h3` over a group, such as a grid of cards. |
 | `.k-card` | A box. |
@@ -28,6 +29,8 @@ Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
 | `.k-muted` | Less important text. |
 | `.k-meta` | Small details, such as when or by whom. |
 | `.k-badge` | A short label. |
+| `.k-badges` | A row of badges. They keep their distance when they wrap, on a phone, and one without a tone has the color of text. |
+| `.k-figures` | A few numbers beside each other, each with its name above. They wrap on a phone. |
 | `.k-banner` | A notice about the page. |
 | `.k-error` | An error. |
 | `.k-pulse` | A slow glow, for something that waits for a person. It stays still for people who prefer less motion. |
@@ -40,6 +43,15 @@ Colour a badge or a banner by what it means, with `.k-tone-info`, `.k-tone-ok`, 
 ```
 
 The tone sets `--k-tone`, which your own styles can use too.
+
+Figures are a `dl` with a `div` for each:
+
+```html
+<dl class="k-figures">
+  <div><dt>Coverage</dt><dd>78.4%</dd></div>
+  <div><dt>Duplication</dt><dd>2.1%</dd></div>
+</dl>
+```
 
 For a level or a category, where a tone would say good or bad, use a named colour: `.k-color-gray`, `.k-color-red`, `.k-color-orange`, `.k-color-yellow`, `.k-color-lime`, `.k-color-green`, `.k-color-teal`, `.k-color-blue`, `.k-color-purple`, `.k-color-pink`, `.k-color-bronze`, `.k-color-silver` or `.k-color-gold`. Each has a readable shade for light and for dark. Always show the name too, never the colour alone:
 
@@ -79,6 +91,7 @@ While you load something again, set `aria-busy="true"` on it. It stays, faded, u
 |---|---|
 | `.k-form` | Fields under each other, full width. Without it, fields don't stack. |
 | `.k-toolbar.k-fields` | Filters with their labels above them. The buttons line up with the fields. |
+| `label.k-beside` | One control beside its label, when the two read as a phrase, such as "On" and a date. |
 | `.k-toolbar` in a `.k-form` | Buttons that keep their own width, such as Back and Next. |
 | `input type="file"` | A file. It needs no class: its button looks like a secondary one. |
 | `button.secondary` | A less important action. |
@@ -97,8 +110,11 @@ While you load something again, set `aria-busy="true"` on it. It stays, faded, u
 | `.k-num` | A number, such as the `th` and `td` of a column of them. Digits line up at the row's end. |
 | `.k-middle` | On a `table` of one-line rows: centres the cells vertically. |
 | `.k-wide-only` | A less important column, on its `th` and `td`. Phones leave it out. |
-| `.k-lines` | A list of a few short lines in one cell. |
+| `.k-lines` | A list of a few short lines without bullets, such as in one cell. |
 | `.k-scroll` | A box around a wide table, so that it scrolls and the page doesn't. |
+| `.k-roomy` | On the cell with the most text: it keeps room for it on a phone. |
+| `.k-nowrap` | Text that stays on one line, such as a date. |
+| `.k-clip` | On the `th` and `td` of text that can be any length. It is cut to one line. Put the whole text in `title`, and show it in full somewhere. |
 
 For long lists, use [`pager.js`](plugin-pages.md#pagerjs). It draws `.k-pager` with its parts: `.k-pager-range`, `.k-pager-pages`, `.k-pager-gap` and, for pages that are links, `.k-pager-link`. The current page has `aria-current="page"`. Arrows that lead nowhere are disabled, not hidden.
 
@@ -133,8 +149,8 @@ Use a `<dialog class="k-dialog">`, and open it with `showModal()`. To ask only a
 ```
 
 - **A form** holds all parts of the dialog, as above. Don't close such a dialog when people click beside it.
-- **`<label class="k-check">`** inside a dialog asks one option.
-- **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body">`, where long code scrolls. Do close this one on a click beside it (`e.target === dialog`).
+- **`<label class="k-check">`** inside a dialog asks one option. In a form, several of them in a `<fieldset>` with a `<legend>` ask what applies.
+- **`.k-dialog-wide`** is for something to read, such as a record. Put its content in `<div class="k-dialog-body" tabindex="-1" autofocus>`, where long code scrolls. It takes the focus, so that no button in it looks chosen. Do close this one on a click beside it (`e.target === dialog`).
 
 ## Code colours
 

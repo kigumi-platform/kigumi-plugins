@@ -1,0 +1,136 @@
+openapi: 3.1.0
+info:
+  title: dependencytrack
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/dependencytrack` by
+    default): which components of an entity break a policy, as
+    Dependency-Track found.
+paths:
+  /project:
+    get:
+      operationId: getProject
+      summary: Read an entity's policy violations
+      description: >
+        Each version the entity runs, with its policy violations, as last read
+        from Dependency-Track. Needs dependencytrack.project.read on the
+        entity.
+      parameters:
+        - { name: entity, in: query, required: true, description: "The entity's full ref, such as component:default/receipts.", schema: { type: string, maxLength: 512 } }
+      responses:
+        "200":
+          description: What is known, or why nothing is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: >
+        400 bad_entity; 401 unauthenticated; 403 forbidden without the
+        permission; 404 not_found for an entity you can't read; 503 when the
+        catalog or permissions can't be asked.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_entity, forbidden, unavailable] }
+            message: { type: string }
+    Project:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [known, notDeployed, noProject, pending, unavailable]
+          description: >
+            known has versions. notDeployed is an instance that nothing was
+            deployed to. noProject is an entity without a project that it can
+            show. pending is being read for the first time. unavailable is a
+            Dependency-Track or deploy tool that can't be read.
+        message: { type: string, description: "Why there are no versions, for people." }
+        name: { type: string, description: "The project's name." }
+        server: { type: string, description: "The Dependency-Track's title." }
+        readAt: { type: string, format: date-time, description: "When kigumi read it." }
+        versions:
+          type: array
+          items: { $ref: "#/components/schemas/Version" }
+    Version:
+      type: object
+      additionalProperties: false
+      required: [version, because, found]
+      properties:
+        version: { type: string }
+        because:
+          type: string
+          enum: [deployed, latest, configured]
+          description: >
+            Why it is shown. deployed runs now. latest is the project's latest
+            version, for an entity that isn't deployed. configured is the
+            version that the plugin's config names.
+        runsIn:
+          type: array
+          description: The instances that run it, of those you can read.
+          items:
+            type: object
+            additionalProperties: false
+            required: [entity]
+            properties:
+              entity: { type: string }
+              environment: { type: string, description: "The ref of its environment, when it has one." }
+        found: { type: boolean, description: "Whether Dependency-Track has this version." }
+        url: { type: string, description: "Its page in Dependency-Track." }
+        uploadedAt: { type: string, format: date-time, description: "When its SBOM was uploaded. Left out without one, as is what follows." }
+        analyzedAt: { type: string, format: date-time, description: "When it was last analyzed for vulnerabilities." }
+        analyzing: { type: boolean, description: "The SBOM was just uploaded and isn't analyzed yet." }
+        components: { type: integer }
+        outdated: { type: integer, description: "Components with a newer version. Left out for none, and when Dependency-Track doesn't look for newer versions." }
+        violations:
+          type: array
+          description: The worst first, up to 500. Those that were approved or suppressed in Dependency-Track are left out.
+          items: { $ref: "#/components/schemas/Violation" }
+        total:
+          type: object
+          additionalProperties: false
+          required: [violations, warnings, infos]
+          description: How many there are in all, by level.
+          properties:
+            violations: { type: integer }
+            warnings: { type: integer }
+            infos: { type: integer }
+        vulnerabilities:
+          type: object
+          additionalProperties: false
+          required: [critical, high, medium, low, unassigned]
+          description: How many vulnerabilities there are.
+          properties:
+            critical: { type: integer }
+            high: { type: integer }
+            medium: { type: integer }
+            low: { type: integer }
+            unassigned: { type: integer }
+    Violation:
+      type: object
+      additionalProperties: false
+      required: [type, policy, level, component]
+      properties:
+        type: { type: string, description: "license, security or operational." }
+        policy: { type: string, description: "The policy's name." }
+        level: { type: string, enum: [violation, warning, info] }
+        component: { type: string }
+        version: { type: string, description: "The component's version." }
+        license: { type: string, description: "The component's license, when it has one." }

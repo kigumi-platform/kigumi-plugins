@@ -2,6 +2,7 @@ package sdk_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -95,6 +96,7 @@ var classDefs = []struct{ name, def string }{
 	{"signin", "fill:#db27771f,stroke:#db2777,stroke-width:1.5px"},
 	{"plugin", "fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px"},
 	{"data", "fill:#64748b1f,stroke:#64748b,stroke-width:1.5px"},
+	{"ext", "fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3"},
 }
 
 func (d *diagram) node(id, label, class string) {
@@ -146,7 +148,8 @@ func contractsPage(t *testing.T) string {
 	b.WriteString("<!-- Made from the plugins' manifests by `go test -run TestPluginDocs -update` in sdk/go/. Edit those, not this file. -->\n\n" +
 		"# How plugins connect\n\n" +
 		"Plugins never call each other directly. One plugin **provides** a contract, others **use** it, and kigumi core passes the calls on. So you can swap a plugin for any other that provides the same contract.\n\n" +
-		"An arrow goes from what uses a contract to the plugins that provide it. Most plugins also use `catalog.v1` and `permission.v1`, which the pictures leave out. [Contracts](../../kigumi/docs/plugins/contracts.md) in core's docs says what each is for.\n")
+		"An arrow goes from what uses a contract to the plugins that provide it. Most plugins also use `catalog.v1` and `permission.v1`, which the pictures leave out. [Contracts](../../kigumi/docs/plugins/contracts.md) in core's docs says what each is for.\n\n" +
+		"Looking for one plugin? See [each plugin's contracts](#each-plugins-contracts).\n")
 	link := func(names []string) string {
 		var out []string
 		for _, n := range names {
@@ -174,7 +177,10 @@ func contractsPage(t *testing.T) string {
 				}
 			}
 			if len(providers) == 0 {
-				t.Errorf("no plugin provides %s", c.Name)
+				// Core's contracts land before the plugins for them.
+				if len(users) > 0 && !slices.Contains(everyones, c.Name) {
+					t.Errorf("%s use %s, which no plugin provides", strings.Join(users, ", "), c.Name)
+				}
 				continue
 			}
 			by := link(users)
@@ -201,7 +207,42 @@ func contractsPage(t *testing.T) string {
 		}
 		fmt.Fprintf(&b, "\n## %s\n\n%s\n| Contract | Provided by | Used by |\n|---|---|---|\n%s", areaTitles[area], drawLinks(links), rows.String())
 	}
+	b.WriteString("\n## Each plugin's contracts\n\n" +
+		"What each plugin gives and takes. It is degraded without what it **needs**. What it **can use** adds to what it does, when a plugin for it is there.\n\n" +
+		"| Plugin | Provides | Needs | Can use |\n|---|---|---|---|\n")
+	codes := func(names []string) string {
+		if len(names) == 0 {
+			return "—"
+		}
+		names = slices.Sorted(slices.Values(names))
+		return "`" + strings.Join(names, "`, `") + "`"
+	}
+	for _, m := range ms {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", link([]string{m.Name}), codes(m.Provides), codes(m.Requires), codes(m.Optional))
+	}
 	return b.String()
+}
+
+// A plugin that only connects a tool to one contract is named after both,
+// <capability>-<tool>. So one with such a name provides the contract, and
+// others can be found by it. AGENTS.md has the rule.
+func TestPluginNames(t *testing.T) {
+	// The channels of notify.v1 are of its own contract for them.
+	of := map[string]string{"notify": "notify-channel.v1"}
+	for _, m := range readManifests(t) {
+		for i := range m.Name {
+			if m.Name[i] != '-' {
+				continue
+			}
+			c := cmp.Or(of[m.Name[:i]], m.Name[:i]+".v1")
+			if !slices.ContainsFunc(spec.Contracts(), func(k spec.Contract) bool { return k.Name == c }) || slices.Contains(everyones, c) {
+				continue
+			}
+			if !slices.Contains(m.Provides, c) {
+				t.Errorf("%s is named as a plugin for %s, which it doesn't provide", m.Name, c)
+			}
+		}
+	}
 }
 
 // A contractLink is an arrow of the guide: who uses contracts, and who
@@ -304,6 +345,7 @@ var kindDocs = map[string]struct {
 	"notify-webhook":     {"notify-webhook/README.md", true},
 	"permission-rbac":    {"permission-rbac/docs/policies.md", true},
 	"scorecards":         {"scorecards/README.md", true},
+	"security":           {"security/README.md", true},
 }
 
 func pluginKinds(t *testing.T) []pluginKind {
@@ -329,7 +371,8 @@ func pluginKinds(t *testing.T) []pluginKind {
 
 // kindClasses colour the built-in kinds a plugin's kinds name, as core's
 // How kinds connect does.
-var kindClasses = map[string]string{"Group": "core", "User": "user", "ServiceAccount": "signin", "Schedule": "data"}
+var kindClasses = map[string]string{"Group": "core", "User": "user", "ServiceAccount": "signin", "Schedule": "data",
+	"Component": "plugin", "Instance": "plugin", "Resource": "data", "Repository": "ext"}
 
 // kindsDiagram draws the relations of kinds, some of all.
 func kindsDiagram(t *testing.T, all, kinds []pluginKind) string {

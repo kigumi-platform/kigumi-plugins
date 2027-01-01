@@ -516,6 +516,7 @@ The page of each plugin explains its kinds, with a picture of how they connect w
 | RatingScale | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy` |
 | Scorecard | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy`, `ratesWith` |
 | ScorecardExemption | [scorecards](../../scorecards/README.md) | `scorecard.kigumi` | `ownedBy`, `exemptsFrom` |
+| RiskAcceptance | [security](../../security/README.md) | `security.kigumi` | `ownedBy`, `acceptsRiskFor` |
 
 <!-- /kinds -->
 

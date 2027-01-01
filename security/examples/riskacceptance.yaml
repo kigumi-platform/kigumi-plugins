@@ -1,0 +1,47 @@
+# The risk is taken until a day, by the team that owns the service.
+apiVersion: security.kigumi/v1
+kind: RiskAcceptance
+metadata:
+  name: receipts-xz
+  namespace: default
+spec:
+  owner: payments
+  problem: CVE-2027-1234
+  packages: ["pkg:deb/debian/xz-utils"]
+  appliesTo:
+    entities: [component:default/receipts]
+  decision: acceptRisk
+  reason: It only reads files we write ourselves. The new base image comes in March.
+  until: "2027-03-31"
+  link: https://wiki.example.com/risk/42
+---
+# The tool is wrong: test data that looks like a key. The same rule still
+# counts in every other file.
+apiVersion: security.kigumi/v1
+kind: RiskAcceptance
+metadata:
+  name: test-keys
+  namespace: kigumi-system
+spec:
+  owner: admins
+  problem: generic-api-key
+  files: [services/receipts/testdata/]
+  appliesTo:
+    entities: [component:default/receipts]
+  decision: falsePositive
+  reason: Made-up keys for tests.
+---
+# For the whole company, so it is in one of globalNamespaces.
+apiVersion: security.kigumi/v1
+kind: RiskAcceptance
+metadata:
+  name: no-printing
+  namespace: kigumi-system
+spec:
+  owner: admins
+  problem: CVE-2027-2345
+  packages: ["pkg:deb/debian/cups"]
+  appliesTo:
+    match: {kinds: [component, instance]}
+  decision: notAffected
+  reason: No service prints, and the port is closed.

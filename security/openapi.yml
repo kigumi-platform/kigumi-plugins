@@ -1,0 +1,502 @@
+openapi: 3.1.0
+info:
+  title: security
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/security` by default),
+    which its page, and its card on entity pages, call as the signed-in user.
+    Everyone who may read an entity sees how many problems it has. Which ones
+    they are takes the permission `security.finding.read` on it. Nothing is
+    told of entities the user may not read. Scorecards read the same through
+    fact-source.v1.
+paths:
+  /overview:
+    get:
+      operationId: getSecurityOverview
+      summary: What to fix first
+      description: >
+        The Security page. Counted from the entities the user may read, and
+        only those. An instance counts with the component or resource it is of,
+        unless `environment` names one: then each instance there counts. The
+        list has entities, problems, RiskAcceptances, or entities that aren't
+        fully scanned with the reason. Problems that can wait are listed when
+        `level` or `q` asks for them.
+      parameters:
+        - { name: show, in: query, schema: { type: string, enum: [services, problems, accepted, notScanned], default: services } }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+        - { $ref: "#/components/parameters/q" }
+        - { $ref: "#/components/parameters/state" }
+        - { $ref: "#/components/parameters/late" }
+        - { $ref: "#/components/parameters/level" }
+        - { $ref: "#/components/parameters/kind" }
+        - { $ref: "#/components/parameters/fix" }
+        - { $ref: "#/components/parameters/tool" }
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/limit" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Overview" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /problem:
+    get:
+      operationId: getSecurityProblem
+      summary: One problem across all entities
+      description: >
+        What a CVE or a tool's rule is, and which entities have it. Also which
+        were scanned and are free of it, and which aren't scanned and so can
+        have it. Only among entities whose problems the user may see.
+      parameters:
+        - { name: id, in: query, required: true, description: "A CVE, another name of a vulnerability, or the id of a tool's rule.", schema: { type: string, maxLength: 256 } }
+        - { name: among, in: query, description: Which entities to list., schema: { type: string, enum: [affected, accepted, free, notScanned], default: affected } }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/limit" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ProblemView" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /entity:
+    get:
+      operationId: getEntitySecurity
+      summary: How one entity stands
+      description: >
+        The card on its page. Its steps and scans are empty unless the user may
+        see its problems.
+      parameters:
+        - { $ref: "#/components/parameters/ref" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Entity" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /entity/problems:
+    get:
+      operationId: listEntityProblems
+      summary: All problems of one entity
+      description: >
+        The most urgent first, those that can wait included. Environments are
+        named only for the instances the user may read.
+      parameters:
+        - { $ref: "#/components/parameters/ref" }
+        - { name: decided, in: query, description: List the problems somebody decided need no fix instead., schema: { type: boolean, default: false } }
+        - { $ref: "#/components/parameters/q" }
+        - { $ref: "#/components/parameters/late" }
+        - { $ref: "#/components/parameters/level" }
+        - { $ref: "#/components/parameters/kind" }
+        - { $ref: "#/components/parameters/fix" }
+        - { $ref: "#/components/parameters/tool" }
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/limit" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/EntityProblems" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /teams:
+    get:
+      operationId: listSecurityTeams
+      summary: How each team stood on a day
+      description: >
+        When `day` ended in UTC, by who owns what now. Only entities that are
+        still there count, and only those the user may read.
+      parameters:
+        - { $ref: "#/components/parameters/day" }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Teams" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /export:
+    get:
+      operationId: exportSecurity
+      summary: Download a list as CSV
+      description: >
+        Every page of what the overview lists for the same parameters. Of
+        problems, a line for each in each entity. Of teams,
+        how each stood on `day`.
+      parameters:
+        - { name: show, in: query, schema: { type: string, enum: [services, problems, accepted, notScanned, teams], default: services } }
+        - { $ref: "#/components/parameters/day" }
+        - { $ref: "#/components/parameters/owner" }
+        - { $ref: "#/components/parameters/within" }
+        - { $ref: "#/components/parameters/environment" }
+        - { $ref: "#/components/parameters/q" }
+        - { $ref: "#/components/parameters/state" }
+        - { $ref: "#/components/parameters/late" }
+        - { $ref: "#/components/parameters/level" }
+        - { $ref: "#/components/parameters/kind" }
+        - { $ref: "#/components/parameters/fix" }
+        - { $ref: "#/components/parameters/tool" }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            text/csv: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /images:
+    get:
+      operationId: listRunningImages
+      summary: The images that run
+      description: >
+        Every image that runs, by its digest, and the newest image of what has
+        no deployment. For a job that scans them all, which needs the
+        permission `security.image.read`. As text there is one image on each
+        line.
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [json, text], default: json } }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Images" } }
+            text/plain: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  parameters:
+    owner: { name: owner, in: query, description: "A team's full ref.", schema: { type: string } }
+    within: { name: within, in: query, description: "The full ref of a system, domain or anything else entities belong to.", schema: { type: string } }
+    environment: { name: environment, in: query, description: "An environment's full ref.", schema: { type: string } }
+    q: { name: q, in: query, description: "Text in a name, or for problems in an id, title, package or file.", schema: { type: string, maxLength: 200 } }
+    state: { name: state, in: query, description: "Only entities that stand like this.", schema: { $ref: "#/components/schemas/State" } }
+    late: { name: late, in: query, description: "Only what is past the day it was to be fixed by.", schema: { type: boolean, default: false } }
+    level: { name: level, in: query, description: "Only problems at this level.", schema: { $ref: "#/components/schemas/Level" } }
+    kind: { name: kind, in: query, description: "Only problems of this kind.", schema: { $ref: "#/components/schemas/Kind" } }
+    fix: { name: fix, in: query, description: "Only problems with a fix, or without.", schema: { type: string, enum: ["yes", "no"] } }
+    tool: { name: tool, in: query, description: "Only what this tool found.", schema: { type: string, maxLength: 200 } }
+    page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+    day: { name: day, in: query, description: "A day in UTC, today without one.", schema: { type: string, format: date } }
+    ref: { name: ref, in: query, required: true, description: "An entity's full ref, such as component:default/payments.", schema: { type: string } }
+  responses:
+    Error:
+      description: Why it can't be answered.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, not_found, unavailable] }
+            message: { type: string }
+    Level: { type: string, enum: [later, plan, fixSoon, fixNow], description: How urgent a problem is. }
+    State: { type: string, enum: [fixNow, fixSoon, plan, notScanned, later, clean], description: "An entity's most urgent open problem, or that it isn't fully scanned, or has none." }
+    Kind: { type: string, enum: [vulnerability, code, secret, configuration] }
+    Severity: { type: string, enum: [unknown, low, medium, high, critical] }
+    Named:
+      type: object
+      required: [ref]
+      properties: { ref: { type: string }, title: { type: string } }
+    Counts:
+      type: object
+      required: [fixNow, fixSoon, plan, later, late, accepted]
+      properties:
+        fixNow: { type: integer }
+        fixSoon: { type: integer }
+        plan: { type: integer }
+        later: { type: integer }
+        late: { type: integer, description: Those past the day they were to be fixed by. }
+        accepted: { type: integer, description: "Those that don't count, because of a RiskAcceptance or a decision in a tool." }
+    Exploited:
+      type: object
+      description: From the public list of known attacks.
+      required: [since]
+      properties:
+        since: { type: string, format: date }
+        due: { type: string, format: date, description: By when US agencies had to fix it. }
+    Unit:
+      type: object
+      required: [ref, state, counts, scanned, running, canSeeProblems]
+      properties:
+        ref: { type: string }
+        title: { type: string }
+        owner: { $ref: "#/components/schemas/Named" }
+        state: { $ref: "#/components/schemas/State" }
+        counts: { $ref: "#/components/schemas/Counts" }
+        daysLate: { type: integer, description: Of the latest. }
+        nextDue: { type: string, format: date }
+        scanned: { type: boolean, description: Whether everything it runs has a scan that is new enough. }
+        oldestScanAt: { type: string, format: date-time }
+        running: { type: boolean, description: "Whether this is what runs. False for the newest image of something no deployment is known of." }
+        message: { type: string, description: Why it isn't fully scanned. }
+        canSeeProblems: { type: boolean }
+    ProblemRow:
+      type: object
+      required: [id, kind, severity, level, fixable, entities, packages, packageCount, owners, teams, tools]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        kind: { $ref: "#/components/schemas/Kind" }
+        severity: { $ref: "#/components/schemas/Severity" }
+        level: { $ref: "#/components/schemas/Level" }
+        due: { type: string, format: date }
+        exploited: { $ref: "#/components/schemas/Exploited" }
+        likely: { type: number, description: "The chance of an attack within 30 days by EPSS, from 0 to 1." }
+        fixable: { type: boolean }
+        entities: { type: integer }
+        packages: { type: array, description: The first 5., items: { type: string } }
+        packageCount: { type: integer }
+        owners: { type: array, description: The 5 with the most entities., items: { $ref: "#/components/schemas/Named" } }
+        teams: { type: integer }
+        tools: { type: array, items: { type: string } }
+    Problem:
+      type: object
+      required: [key, id, aliases, kind, severity, scores, level, knownSince, where, reasons, tools]
+      properties:
+        key: { type: string, description: The same as long as the entity has the problem. }
+        id: { type: string }
+        aliases: { type: array, items: { type: string } }
+        kind: { $ref: "#/components/schemas/Kind" }
+        severity: { $ref: "#/components/schemas/Severity" }
+        title: { type: string }
+        description: { type: string }
+        url: { type: string }
+        scores: { type: array, items: { type: object } }
+        package:
+          type: object
+          required: [name, system, fixedIn]
+          properties:
+            name: { type: string }
+            version: { type: string }
+            purl: { type: string, description: Without its version. }
+            system: { type: boolean, description: "Whether it is of the image's operating system." }
+            fixedIn: { type: array, items: { type: string } }
+            fix: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        level: { $ref: "#/components/schemas/Level" }
+        due: { type: string, format: date }
+        daysLeft: { type: integer, description: Below 0 when it is late. }
+        knownSince: { type: string, format: date }
+        where: { type: string, enum: [notDeployed, running, production] }
+        reasons: { type: array, description: What makes it as urgent as it is., items: { type: string, enum: [exploited, secret, severe, likely, serious] } }
+        exploited: { $ref: "#/components/schemas/Exploited" }
+        likely: { type: number }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, severity]
+            properties: { name: { type: string }, severity: { $ref: "#/components/schemas/Severity" } }
+        decided:
+          type: object
+          description: Who decided that it needs no fix.
+          properties:
+            ref: { type: string, description: A RiskAcceptance. }
+            state: { type: string, description: What it is in the tool. }
+            reason: { type: string }
+            by: { type: string }
+        environments: { type: array, items: { type: string } }
+    Accepted:
+      type: object
+      required: [ref, problem, decision, owner, reason, since, entities, applied]
+      properties:
+        ref: { type: string }
+        problem: { type: string }
+        decision: { type: string, enum: [acceptRisk, notAffected, falsePositive] }
+        owner: { $ref: "#/components/schemas/Named" }
+        reason: { type: string }
+        link: { type: string }
+        since: { type: string, format: date }
+        until: { type: string, format: date }
+        daysLeft: { type: integer }
+        entities: { type: integer, description: Of those the user may see. }
+        applied: { type: integer, description: "In how many of them a problem doesn't count because of it." }
+        endsEarlier: { type: string, format: date, description: "The day it stops counting in one of them, when that is before until." }
+        notCounted: { type: string, description: Why it doesn't count. }
+    List:
+      type: object
+      required: [show, items, total, tools]
+      properties:
+        show: { type: string }
+        total: { type: integer }
+        tools: { type: array, description: "Those that found problems, when problems are listed.", items: { type: string } }
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/Unit"
+              - $ref: "#/components/schemas/ProblemRow"
+              - $ref: "#/components/schemas/Accepted"
+    PublicList:
+      type: object
+      required: [source, old]
+      properties:
+        source: { type: string, enum: [url, file, "off"] }
+        checkedAt: { type: string, format: date-time }
+        day: { type: string, description: Of the scores. }
+        old: { type: boolean, description: Whether it is too old to rely on. }
+    Overview:
+      type: object
+      required: [complete, entities, states, problems, lateEntities, lists, trend, list, environments]
+      properties:
+        complete: { type: boolean, description: False while results may be missing. }
+        entities: { type: integer }
+        states:
+          type: array
+          items:
+            type: object
+            required: [state, entities]
+            properties: { state: { $ref: "#/components/schemas/State" }, entities: { type: integer } }
+        problems: { $ref: "#/components/schemas/Counts" }
+        lateEntities: { type: integer }
+        lists:
+          type: object
+          properties: { kev: { $ref: "#/components/schemas/PublicList" }, epss: { $ref: "#/components/schemas/PublicList" } }
+        trend:
+          type: array
+          description: "How the entities stood on each day in UTC, the oldest first, from the first day noted and at most 90. Only entities that are still there count."
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Counts"
+              - type: object
+                required: [day, entities, scanned]
+                properties: { day: { type: string, format: date }, entities: { type: integer }, scanned: { type: integer } }
+        list: { $ref: "#/components/schemas/List" }
+        environments: { type: array, items: { $ref: "#/components/schemas/Named" } }
+    ProblemView:
+      type: object
+      required: [id, known, counts, list, complete]
+      properties:
+        id: { type: string }
+        known: { type: boolean, description: Whether any entity has it. }
+        problem: { $ref: "#/components/schemas/Problem" }
+        exploited: { $ref: "#/components/schemas/Exploited" }
+        complete: { type: boolean }
+        counts:
+          type: object
+          required: [affected, accepted, free, notScanned]
+          properties: { affected: { type: integer }, accepted: { type: integer }, free: { type: integer }, notScanned: { type: integer } }
+        list:
+          type: object
+          required: [among, items, total]
+          properties:
+            among: { type: string }
+            total: { type: integer }
+            items:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/Unit"
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, description: "Where the entity has it, the first 5.", items: { $ref: "#/components/schemas/Problem" } } }
+    Entity:
+      type: object
+      required: [entity, images, unscannedImages, searchedForSecrets, steps, moreSteps, scans]
+      properties:
+        entity: { $ref: "#/components/schemas/Unit" }
+        images: { type: integer }
+        unscannedImages: { type: integer }
+        searchedForSecrets: { type: boolean }
+        steps:
+          type: array
+          description: The first 3 things to do.
+          items:
+            type: object
+            required: [do, first, fixes]
+            properties:
+              do: { type: string, enum: [image, package, code, secret, none] }
+              package: { type: string }
+              from: { type: string }
+              to: { type: string }
+              path: { type: string }
+              first: { $ref: "#/components/schemas/Problem" }
+              fixes: { type: integer }
+        moreSteps: { type: integer }
+        scans:
+          type: array
+          items:
+            type: object
+            required: [tool, at, kinds, of, counts, problems, truncated]
+            properties:
+              tool: { type: string }
+              at: { type: string, format: date-time }
+              kinds: { type: array, items: { $ref: "#/components/schemas/Kind" } }
+              of: { type: string }
+              url: { type: string }
+              sentBy: { type: string }
+              counts: { type: boolean, description: Whether it is new enough. }
+              problems: { type: integer, description: "-1 when the source told them only for several scans together." }
+              truncated: { type: boolean }
+    EntityProblems:
+      type: object
+      required: [items, total, owner, acceptance]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        total: { type: integer }
+        owner: { type: string }
+        acceptance:
+          type: object
+          description: The rules for a RiskAcceptance.
+          required: [maxDays, platformOnly, globalNamespaces]
+          properties:
+            maxDays: { type: object, additionalProperties: { type: integer } }
+            platformOnly: { type: array, items: { $ref: "#/components/schemas/Level" } }
+            globalNamespaces: { type: array, items: { type: string } }
+    Teams:
+      type: object
+      required: [day, firstDay, teams, complete]
+      properties:
+        day: { type: string, format: date }
+        firstDay: { type: string, description: "The first day there is, or empty." }
+        complete: { type: boolean, description: False while results may be missing. }
+        teams:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Counts"
+              - type: object
+                required: [entities, scanned]
+                properties: { owner: { $ref: "#/components/schemas/Named" }, entities: { type: integer }, scanned: { type: integer } }
+    Images:
+      type: object
+      required: [complete, items]
+      properties:
+        complete: { type: boolean, description: False while some entities haven't been looked at. }
+        items:
+          type: array
+          items:
+            type: object
+            required: [image, running]
+            properties:
+              image: { type: string }
+              running: { type: boolean }
+              scannedAt: { type: string, format: date-time }

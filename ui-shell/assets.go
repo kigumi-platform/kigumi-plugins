@@ -116,6 +116,9 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if cfg.Header != nil {
 		shellConf["header"] = cfg.Header
 	}
+	if cfg.Guide != "" {
+		shellConf["guide"] = cfg.Guide
+	}
 	// json.Marshal escapes <, > and &, so the title cannot end a script block.
 	conf, err := json.Marshal(shellConf)
 	if err != nil {

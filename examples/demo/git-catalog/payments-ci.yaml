@@ -1,4 +1,4 @@
-# Sends the SBOMs of dev's services from CI (software-source-upload), with no
+# Sends the SBOMs and scans of dev's services from CI (scan-upload), with no
 # stored secret: the job exchanges the token of its platform, here the demo's
 # ciissuer. What it may send for is in policies/plugins.yaml.
 apiVersion: kigumi/v1
@@ -6,7 +6,7 @@ kind: ServiceAccount
 metadata:
   name: payments-ci
   title: Payments CI
-  description: Sends the software lists of dev's services into kigumi.
+  description: Sends the scans and software lists of dev's services into kigumi.
 spec:
   type: ci
   owner: dev
@@ -18,4 +18,4 @@ spec:
         repository_id: "987654"     # acme/payments
         ref: refs/heads/main
       maxLifetimeMinutes: 15
-      scopes: ["software-source-upload:write"]
+      scopes: ["scan-upload:write"]

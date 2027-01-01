@@ -108,7 +108,7 @@ func newWorld(t *testing.T, entities ...map[string]any) *world {
 		}),
 	}
 	w.e = &engine{s: w.s, looked: map[string]time.Time{}}
-	w.s.pending.miss()
+	w.s.pending.Miss()
 	return w
 }
 
@@ -230,7 +230,7 @@ func TestPartUnknown(t *testing.T) {
 		t.Errorf("fine, with a part unknown: %v", f)
 	}
 	w.contents[digest("a")] = php("7.4.33")
-	w.s.pending.add(&w.s.pending.images, "ghcr.io/acme/web@"+digest("a"))
+	w.s.pending.Image("ghcr.io/acme/web@" + digest("a"))
 	w.step()
 	if f := w.facts(web); f["softwareKnown"] != false || f["ended"] == nil || f["daysLeft"].(float64) >= 0 {
 		t.Errorf("not ended, with a part unknown: %v", f)
@@ -244,13 +244,13 @@ func TestMovedTag(t *testing.T) {
 	w.digests["ghcr.io/acme/web:1.0"] = digest("a")
 	w.step()
 	w.digests["ghcr.io/acme/web:1.0"] = digest("b")
-	w.s.pending.add(&w.s.pending.runs, prod)
+	w.s.pending.Run(prod)
 	w.step()
 	if u := w.state(prod).images[0]; u.Digest != digest("a") || !u.ByTag {
 		t.Errorf("%+v", u)
 	}
 	w.live[prod] = deployedAs("2", "1.0", img("ghcr.io/acme/web:1.0", ""))
-	w.s.pending.add(&w.s.pending.runs, prod)
+	w.s.pending.Run(prod)
 	w.step()
 	if u := w.state(prod).images[0]; u.Digest != digest("b") {
 		t.Errorf("a new deployment: %+v", u)
@@ -272,13 +272,13 @@ func TestWhichImage(t *testing.T) {
 	}
 	w.live[prod] = deployedAs("1", "1.0")
 	w.digests["ghcr.io/acme/web:1.0"] = digest("a")
-	w.s.pending.add(&w.s.pending.runs, prod)
+	w.s.pending.Run(prod)
 	w.step()
 	if st := w.state(web); st.how != howDeployed || len(st.images) != 1 || st.images[0].Digest != digest("a") || !st.images[0].ByTag {
 		t.Errorf("by its version: %+v", st)
 	}
 	w.live[prod] = deployedAs("2", "never-pushed")
-	w.s.pending.add(&w.s.pending.runs, prod)
+	w.s.pending.Run(prod)
 	w.step()
 	if st := w.state(prod); st.how != "" || !strings.Contains(st.message, "tagged with the version") {
 		t.Errorf("a version without an image: %+v", st)
@@ -299,7 +299,7 @@ func TestDeployToolDown(t *testing.T) {
 	}
 	w.now = w.now.Add(2 * 24 * time.Hour)
 	w.step()
-	if st := w.state(web); st.state != stateUnknown || st.known || !strings.Contains(w.state(prod).message, "Deployer can't tell") {
+	if st := w.state(web); st.state != stateUnknown || st.known || !strings.Contains(w.state(prod).message, "Couldn't load deployments from Deployer") {
 		t.Errorf("after 31 days: %+v", st)
 	}
 	if f := w.facts(web); len(f) != 1 || f["softwareKnown"] != false {
@@ -322,7 +322,7 @@ func TestGone(t *testing.T) {
 	all := w.cat.entities
 	w.cat.entities, w.cat.incomplete = all[3:], true
 	w.now = w.now.Add(2 * time.Hour)
-	w.s.pending.miss()
+	w.s.pending.Miss()
 	if err := w.e.work(context.Background()); err == nil {
 		t.Error("an incomplete catalog is no reason to wait")
 	}
@@ -338,7 +338,7 @@ func TestGone(t *testing.T) {
 	w.step()
 	w.state(prod)
 	all[0]["spec"].(map[string]any)["lifecycle"] = "archived"
-	w.s.pending.add(&w.s.pending.entities, web)
+	w.s.pending.Entity(web)
 	w.step()
 	if v, _ := w.s.current(context.Background()); len(v.entities) != 0 {
 		t.Errorf("archived: %v", v.entities)
@@ -428,7 +428,7 @@ func TestReplicasAnswer(t *testing.T) {
 		}
 		w.live[prod] = deployedAs("1", "1.0", img("ghcr.io/acme/web:1.0", digest("a")))
 		w.contents[digest("a")], w.contents[digest("b")] = php("7.4.33"), php("8.4.1")
-		w.s.pending.miss()
+		w.s.pending.Miss()
 		w.step()
 		for i, s := range all {
 			if got := stands(s); got != stateEnded {
@@ -438,7 +438,7 @@ func TestReplicasAnswer(t *testing.T) {
 		// The other one takes over.
 		w.live[prod] = deployedAs("2", "2.0", img("ghcr.io/acme/web:2.0", digest("b")))
 		other := &engine{s: all[1], looked: map[string]time.Time{}}
-		all[1].pending.miss()
+		all[1].pending.Miss()
 		if err := other.work(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -449,7 +449,7 @@ func TestReplicasAnswer(t *testing.T) {
 		}
 		// What is gone is dropped once every replica had time to see it.
 		w.cat.entities = nil
-		all[1].pending.miss()
+		all[1].pending.Miss()
 		w.now = w.now.Add(listEvery)
 		if err := other.work(t.Context()); err != nil {
 			t.Fatal(err)
@@ -478,7 +478,7 @@ func BenchmarkView(b *testing.B) {
 	have := records{entities: map[string]*kept{}, images: map[string]*keptImage{}}
 	for i := range 5000 {
 		u := use{Image: fmt.Sprintf("ghcr.io/acme/s%d:1", i), Digest: digest("a")}
-		have.images[u.pinned()] = &keptImage{known: true, hits: m.identify(php("8.4.1"))}
+		have.images[u.Pinned()] = &keptImage{known: true, hits: m.identify(php("8.4.1"))}
 	}
 	for i := range 50000 {
 		c, in := fmt.Sprintf("component:default/c%d", i), fmt.Sprintf("instance:default/c%d", i)
@@ -564,7 +564,7 @@ func TestReported(t *testing.T) {
 
 	// Upgraded, which an event tells.
 	told[dbProd] = postgres("17.2", w.now)
-	w.s.pending.add(&w.s.pending.runs, dbProd)
+	w.s.pending.Run(dbProd)
 	w.step()
 	is(db, "17.2", true)
 
@@ -603,7 +603,7 @@ func TestReportedBesideImages(t *testing.T) {
 	m := newMatcher(d, compile(nil, cfg, d), cfg.Count)
 	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
 	u := use{Image: "ghcr.io/acme/web:1", Digest: digest("a")}
-	images := map[string]*keptImage{u.pinned(): {known: true, hits: m.identify(php("8.4.1"))}}
+	images := map[string]*keptImage{u.Pinned(): {known: true, hits: m.identify(php("8.4.1"))}}
 	pg := &reported{Known: true, Hits: m.identify(postgres("17.2", now)), Observed: now}
 	for name, c := range map[string]struct {
 		how    string
@@ -649,7 +649,7 @@ func TestSentSoftware(t *testing.T) {
 	image := "ghcr.io/acme/web@" + digest("a")
 	is := func(what, by, version string) {
 		t.Helper()
-		w.s.pending.add(&w.s.pending.images, image)
+		w.s.pending.Image(image)
 		w.step()
 		if err := w.s.follow(t.Context()); err != nil {
 			t.Fatal(err)
@@ -684,7 +684,8 @@ func TestHeard(t *testing.T) {
 	} {
 		s := &server{}
 		s.heard(events.Received{Type: c.typ, Subject: c.subject, Data: []byte(`{"repositories": ["repository:default/web"]}`)})
-		entities, runs, images, missed := s.pending.take()
+		h := s.pending.Take()
+		entities, runs, images, missed := h.Entities, h.Runs, h.Images, h.Missed
 		if entities["repository:default/web"] != c.entities || runs[service] != c.runs || images[image] != c.images || missed != c.all {
 			t.Errorf("%s about %q: entities %v, runs %v, images %v, missed %v", c.typ, c.subject, entities, runs, images, missed)
 		}

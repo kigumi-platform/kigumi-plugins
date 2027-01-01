@@ -1,0 +1,25 @@
+{
+  "notification": {
+    "id": "01a2cff5-edbc-7f19-8492-7ad6b07865fc",
+    "level": "LEVEL_INFORMATIONAL",
+    "scope": "SCOPE_PORTFOLIO",
+    "group": "GROUP_BOM_PROCESSED",
+    "timestamp": "2027-01-01T06:35:30.620Z",
+    "title": "Bill of Materials Processed",
+    "content": "A CycloneDX BOM was processed",
+    "subject": {
+  "project": {
+    "uuid": "44554e91-f347-42e5-8c7a-d9325339b155",
+    "name": "dev-receipts",
+    "version": "1.5.0",
+    "isActive": true
+  },
+  "bom": {
+    "content": "(Omitted)",
+    "format": "CycloneDX",
+    "specVersion": "1.5"
+  },
+  "token": "01a2cff5-ed1d-7ada-8f8e-adc1f4146ae8"
+}
+  }
+}

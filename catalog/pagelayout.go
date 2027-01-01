@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi/spec"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -53,8 +54,9 @@ var cardHeights = []string{"row", "content"}
 var tones = []string{"info", "ok", "warning", "danger"}
 
 const (
-	maxBanner = 200
-	maxBadge  = 30
+	maxBanner  = 200
+	maxBadge   = 30
+	maxSubject = 24 // as badge.v1's
 )
 
 // The catalog's own cards and tabs, in their default order and width.
@@ -125,12 +127,14 @@ type pageLayout struct {
 // current tab), Badge and Banner and, with Bar, the site's top bar. The
 // first rule that selects an entity applies.
 type toneRule struct {
-	Name   string            `json:"name"`
-	Match  entitymatch.Match `json:"match"`
-	Tone   string            `json:"tone"`
-	Bar    bool              `json:"bar"`
-	Badge  string            `json:"badge"`  // a badge by the entity's kind
-	Banner string            `json:"banner"` // a notice under the entity's title
+	Name    string            `json:"name"`
+	Match   entitymatch.Match `json:"match"`
+	Tone    string            `json:"tone"`
+	Bar     bool              `json:"bar"`
+	Badge   string            `json:"badge"`   // a badge by the entity's kind
+	Icon    string            `json:"icon"`    // the badge's icon, one of spec.Icons
+	Subject string            `json:"subject"` // what the badge is about, for its hover text
+	Banner  string            `json:"banner"`  // a notice under the entity's title
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
@@ -293,6 +297,15 @@ func checkTones(rs []toneRule, kinds *catalogspec.KindSet) error {
 		}
 		if n := utf8.RuneCountInString(r.Badge); n > maxBadge {
 			return fmt.Errorf("%s.badge: longer than %d characters", where, maxBadge)
+		}
+		if r.Icon != "" && !slices.Contains(spec.Icons, r.Icon) {
+			return fmt.Errorf("%s.icon: %q is not one of kigumi's icons (%s)", where, r.Icon, strings.Join(spec.Icons, ", "))
+		}
+		if n := utf8.RuneCountInString(r.Subject); n > maxSubject {
+			return fmt.Errorf("%s.subject: longer than %d characters", where, maxSubject)
+		}
+		if r.Badge == "" && (r.Icon != "" || r.Subject != "") {
+			return fmt.Errorf("%s: icon and subject are the badge's, which is not set", where)
 		}
 	}
 	return nil
@@ -960,12 +973,14 @@ var entityPageSchema = func() map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"name", "tone"},
 					"properties": map[string]any{
-						"name":   str(layoutNameRE.String(), "The rule's name, in messages"),
-						"match":  match("The entities this tone colours; unset, every entity"),
-						"tone":   map[string]any{"enum": tones, "description": "Colours a line over the entity's header, the current tab, the badge and the banner"},
-						"bar":    map[string]any{"type": "boolean", "default": false, "description": "Paints the site's top bar in the tone instead of the line"},
-						"badge":  text(maxBadge, "Plain text badge in the tone beside the entity's kind and lifecycle, saying why the page is coloured, such as env: prod"),
-						"banner": text(maxBanner, "Plain text notice under the entity's title, in the tone"),
+						"name":    str(layoutNameRE.String(), "The rule's name, in messages"),
+						"match":   match("The entities this tone colours; unset, every entity"),
+						"tone":    map[string]any{"enum": tones, "description": "Colours a line over the entity's header, the current tab, the badge and the banner"},
+						"bar":     map[string]any{"type": "boolean", "default": false, "description": "Paints the site's top bar in the tone instead of the line"},
+						"badge":   text(maxBadge, "Plain text badge in the tone beside the entity's kind and lifecycle, saying why the page is coloured, such as Production"),
+						"icon":    map[string]any{"enum": spec.Icons, "description": "The badge's icon, such as cloud for an environment"},
+						"subject": text(maxSubject, "What the badge is about, such as Environment. Its hover text is then Environment: Production"),
+						"banner":  text(maxBanner, "Plain text notice under the entity's title, in the tone"),
 					},
 				},
 			},

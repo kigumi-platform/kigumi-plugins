@@ -23,6 +23,10 @@ const (
 	chunkBytes  = 1 << 20
 	timeout     = 2 * time.Second
 	maxResponse = 4 << 20
+	// atOnce is how many calls are under way for one question about more
+	// than fit in one: a list of many thousands doesn't wait for each in
+	// turn, and doesn't keep the provider from everybody else.
+	atOnce = 4
 
 	// noProviderTTL is how long "nobody provides permission.v1" is believed;
 	// a provider may be installed later without the plugin hearing of it.
@@ -185,9 +189,45 @@ func (c *Client) decide(ctx context.Context, identity string, checks []Check) (o
 	if err != nil {
 		return nil, says, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	type answer struct {
+		res      []Decision
+		says     about
+		provided bool
+		err      error
+	}
+	answers := make([]answer, len(calls))
+	// Without one of the answers there is none, so the first that fails ends
+	// the others.
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	ask := func(i int) {
+		a := &answers[i]
+		if a.res, a.says, a.provided, a.err = c.chunk(ctx, identity, calls[i]); a.err != nil {
+			stop(a.err)
+		}
+	}
+	// The first tells whether there is a provider at all.
+	if ask(0); answers[0].err == nil && answers[0].provided {
+		var wg sync.WaitGroup
+		turns := make(chan struct{}, atOnce)
+		for i := 1; i < len(calls); i++ {
+			turns <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-turns }()
+				ask(i)
+			})
+		}
+		wg.Wait()
+	}
+	if err := context.Cause(ctx); err != nil {
+		if !errors.Is(err, ErrUnavailable) {
+			err = fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		return nil, says, true, err
+	}
 	out = make([]Decision, 0, len(checks))
-	for i, call := range calls {
-		res, more, provided, err := c.chunk(ctx, identity, call)
+	for i, a := range answers {
+		res, more, provided, err := a.res, a.says, a.provided, a.err
 		if err != nil {
 			return nil, says, true, err
 		}

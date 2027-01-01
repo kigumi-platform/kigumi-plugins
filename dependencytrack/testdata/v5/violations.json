@@ -1,0 +1,152 @@
+[
+ {
+  "type": "LICENSE",
+  "project": {
+   "name": "dev-receipts",
+   "version": "1.4.0",
+   "classifier": "CONTAINER",
+   "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "tags": [],
+   "lastBomImport": 1798785307902,
+   "lastBomImportFormat": "CycloneDX 1.5",
+   "lastInheritedRiskScore": 0.0,
+   "lastVulnerabilityAnalysis": 1798785309276,
+   "isLatest": false,
+   "active": true
+  },
+  "component": {
+   "authors": [],
+   "name": "nolicense",
+   "version": "0.1",
+   "classifier": "LIBRARY",
+   "purl": "pkg:npm/nolicense@0.1",
+   "purlCoordinates": "pkg:npm/nolicense@0.1",
+   "project": {
+    "name": "dev-receipts",
+    "version": "1.4.0",
+    "classifier": "CONTAINER",
+    "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+    "tags": [],
+    "lastBomImport": 1798785307902,
+    "lastBomImportFormat": "CycloneDX 1.5",
+    "lastInheritedRiskScore": 0.0,
+    "lastVulnerabilityAnalysis": 1798785309276,
+    "isLatest": false,
+    "active": true
+   },
+   "lastInheritedRiskScore": 0.0,
+   "uuid": "fe660e85-cd07-414f-8c53-c7ff401b2fae",
+   "expandDependencyGraph": false,
+   "isInternal": false
+  },
+  "policyCondition": {
+   "policy": {
+    "name": "Known licenses",
+    "operator": "ANY",
+    "violationState": "WARN",
+    "uuid": "0e024427-b948-40b2-ac22-1ba33aad3bcf",
+    "includeChildren": false,
+    "invertTagMatch": false,
+    "onlyLatestProjectVersion": false,
+    "global": true
+   },
+   "operator": "IS",
+   "subject": "LICENSE",
+   "value": "unresolved",
+   "violationType": "LICENSE",
+   "uuid": "67e8c0a0-50ce-4a03-9c12-a0e364232a3d"
+  },
+  "timestamp": 1798785310397,
+  "analysis": {
+   "analysisState": "NOT_SET",
+   "analysisComments": [
+    {
+     "timestamp": 1798785914200,
+     "comment": "NOT_SET \u2192 APPROVED",
+     "commenter": "admin"
+    },
+    {
+     "timestamp": 1798785914200,
+     "comment": "fine",
+     "commenter": "admin"
+    },
+    {
+     "timestamp": 1798785915543,
+     "comment": "APPROVED \u2192 NOT_SET",
+     "commenter": "admin"
+    }
+   ],
+   "isSuppressed": false
+  },
+  "uuid": "7d1e6894-c835-4a32-9b19-81b717e644e2"
+ },
+ {
+  "type": "LICENSE",
+  "project": {
+   "name": "dev-receipts",
+   "version": "1.4.0",
+   "classifier": "CONTAINER",
+   "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "tags": [],
+   "lastBomImport": 1798785307902,
+   "lastBomImportFormat": "CycloneDX 1.5",
+   "lastInheritedRiskScore": 0.0,
+   "lastVulnerabilityAnalysis": 1798785309276,
+   "isLatest": false,
+   "active": true
+  },
+  "component": {
+   "authors": [],
+   "name": "ghost",
+   "version": "1.0",
+   "classifier": "LIBRARY",
+   "purl": "pkg:npm/ghost@1.0",
+   "purlCoordinates": "pkg:npm/ghost@1.0",
+   "resolvedLicense": {
+    "uuid": "86e1e143-9d17-4bbb-ad1c-875f46de0075",
+    "name": "GNU Affero General Public License v3.0 only",
+    "licenseId": "AGPL-3.0-only",
+    "isOsiApproved": true,
+    "isFsfLibre": true,
+    "isDeprecatedLicenseId": false,
+    "isCustomLicense": false
+   },
+   "project": {
+    "name": "dev-receipts",
+    "version": "1.4.0",
+    "classifier": "CONTAINER",
+    "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+    "tags": [],
+    "lastBomImport": 1798785307902,
+    "lastBomImportFormat": "CycloneDX 1.5",
+    "lastInheritedRiskScore": 0.0,
+    "lastVulnerabilityAnalysis": 1798785309276,
+    "isLatest": false,
+    "active": true
+   },
+   "lastInheritedRiskScore": 0.0,
+   "uuid": "bf76db05-5fc3-403d-b323-28d0f5693736",
+   "expandDependencyGraph": false,
+   "isInternal": false
+  },
+  "policyCondition": {
+   "policy": {
+    "name": "No AGPL",
+    "operator": "ANY",
+    "violationState": "FAIL",
+    "uuid": "c8d19def-2b24-4155-b53a-3c855eaaa140",
+    "includeChildren": false,
+    "invertTagMatch": false,
+    "onlyLatestProjectVersion": false,
+    "global": true
+   },
+   "operator": "IS",
+   "subject": "LICENSE",
+   "value": "86e1e143-9d17-4bbb-ad1c-875f46de0075",
+   "violationType": "LICENSE",
+   "uuid": "f0ecfaf9-32a4-4434-8444-fedbaa5af5f5"
+  },
+  "timestamp": 1798785310395,
+  "uuid": "61446296-0334-4cf2-b01d-7162808d0852"
+ }
+]

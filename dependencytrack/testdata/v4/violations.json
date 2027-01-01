@@ -1,0 +1,156 @@
+[
+ {
+  "type": "LICENSE",
+  "project": {
+   "name": "dev-receipts",
+   "version": "1.4.0",
+   "classifier": "CONTAINER",
+   "collectionLogic": "NONE",
+   "uuid": "79a0e830-cf75-43af-98dc-0325ded2d82b",
+   "properties": [],
+   "tags": [],
+   "lastBomImport": 1798785000788,
+   "lastBomImportFormat": "CycloneDX 1.5",
+   "lastInheritedRiskScore": 0.0,
+   "lastVulnerabilityAnalysis": 1798785000916,
+   "active": true,
+   "isLatest": false
+  },
+  "component": {
+   "authors": [],
+   "name": "nolicense",
+   "version": "0.1",
+   "classifier": "LIBRARY",
+   "purl": "pkg:npm/nolicense@0.1",
+   "purlCoordinates": "pkg:npm/nolicense@0.1",
+   "project": {
+    "name": "dev-receipts",
+    "version": "1.4.0",
+    "classifier": "CONTAINER",
+    "collectionLogic": "NONE",
+    "uuid": "79a0e830-cf75-43af-98dc-0325ded2d82b",
+    "properties": [],
+    "tags": [],
+    "lastBomImport": 1798785000788,
+    "lastBomImportFormat": "CycloneDX 1.5",
+    "lastInheritedRiskScore": 0.0,
+    "lastVulnerabilityAnalysis": 1798785000916,
+    "active": true,
+    "isLatest": false
+   },
+   "lastInheritedRiskScore": 0.0,
+   "uuid": "2c7e2bf1-31a0-4e9e-b14c-6abdc2ce9872",
+   "expandDependencyGraph": false,
+   "isInternal": false
+  },
+  "policyCondition": {
+   "policy": {
+    "name": "Known licenses",
+    "operator": "ANY",
+    "violationState": "WARN",
+    "uuid": "789ecec7-1157-4ef6-9dfe-7190fba965f8",
+    "includeChildren": false,
+    "onlyLatestProjectVersion": false,
+    "global": true
+   },
+   "operator": "IS",
+   "subject": "LICENSE",
+   "value": "unresolved",
+   "uuid": "f5ea8a90-26cb-4178-b04f-1858676fb3a5"
+  },
+  "timestamp": 1798785001197,
+  "analysis": {
+   "analysisState": "NOT_SET",
+   "analysisComments": [
+    {
+     "timestamp": 1798785913976,
+     "comment": "NOT_SET \u2192 APPROVED",
+     "commenter": "admin"
+    },
+    {
+     "timestamp": 1798785913980,
+     "comment": "fine",
+     "commenter": "admin"
+    },
+    {
+     "timestamp": 1798785915086,
+     "comment": "APPROVED \u2192 NOT_SET",
+     "commenter": "admin"
+    }
+   ],
+   "isSuppressed": false
+  },
+  "uuid": "160e631f-12d0-419a-84be-d2628760da47"
+ },
+ {
+  "type": "LICENSE",
+  "project": {
+   "name": "dev-receipts",
+   "version": "1.4.0",
+   "classifier": "CONTAINER",
+   "collectionLogic": "NONE",
+   "uuid": "79a0e830-cf75-43af-98dc-0325ded2d82b",
+   "properties": [],
+   "tags": [],
+   "lastBomImport": 1798785000788,
+   "lastBomImportFormat": "CycloneDX 1.5",
+   "lastInheritedRiskScore": 0.0,
+   "lastVulnerabilityAnalysis": 1798785000916,
+   "active": true,
+   "isLatest": false
+  },
+  "component": {
+   "authors": [],
+   "name": "ghost",
+   "version": "1.0",
+   "classifier": "LIBRARY",
+   "purl": "pkg:npm/ghost@1.0",
+   "purlCoordinates": "pkg:npm/ghost@1.0",
+   "resolvedLicense": {
+    "uuid": "c039de21-ac8d-46c7-9af6-cc5260e9e5a2",
+    "name": "GNU Affero General Public License v3.0 only",
+    "licenseId": "AGPL-3.0-only",
+    "isOsiApproved": true,
+    "isFsfLibre": true,
+    "isDeprecatedLicenseId": false,
+    "isCustomLicense": false
+   },
+   "project": {
+    "name": "dev-receipts",
+    "version": "1.4.0",
+    "classifier": "CONTAINER",
+    "collectionLogic": "NONE",
+    "uuid": "79a0e830-cf75-43af-98dc-0325ded2d82b",
+    "properties": [],
+    "tags": [],
+    "lastBomImport": 1798785000788,
+    "lastBomImportFormat": "CycloneDX 1.5",
+    "lastInheritedRiskScore": 0.0,
+    "lastVulnerabilityAnalysis": 1798785000916,
+    "active": true,
+    "isLatest": false
+   },
+   "lastInheritedRiskScore": 0.0,
+   "uuid": "d4b0d502-6078-4055-8cd8-7eb6d263e0b3",
+   "expandDependencyGraph": false,
+   "isInternal": false
+  },
+  "policyCondition": {
+   "policy": {
+    "name": "No AGPL",
+    "operator": "ANY",
+    "violationState": "FAIL",
+    "uuid": "1b4644d5-6e6d-4f68-b174-5407c60c1856",
+    "includeChildren": false,
+    "onlyLatestProjectVersion": false,
+    "global": true
+   },
+   "operator": "IS",
+   "subject": "LICENSE",
+   "value": "c039de21-ac8d-46c7-9af6-cc5260e9e5a2",
+   "uuid": "610a860e-32d8-4bae-9681-7ac34df3c086"
+  },
+  "timestamp": 1798785000978,
+  "uuid": "f2a9af96-c4e4-4fe4-afe2-014eb2e0d73a"
+ }
+]

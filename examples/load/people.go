@@ -188,7 +188,7 @@ var visits = []visit{
 	{"search", "catalog search", 15, func(v *visitor, r *rand.Rand) string {
 		return "/catalog/?q=" + words[r.IntN(len(words))]
 	}, shell},
-	{"find", "find box, one key", 20, func(v *visitor, r *rand.Rand) string {
+	{"find", "find box, one key", 15, func(v *visitor, r *rand.Rand) string {
 		w := words[r.IntN(len(words))]
 		return "/api/_cap/picker.v1@catalog/pickers/entity?q=" + w[:2+r.IntN(len(w)-2)]
 	}, "items"},
@@ -206,6 +206,9 @@ var visits = []visit{
 	}, `"checkedAt"`},
 	{"endOfLife", "End of life page", 5, func(v *visitor, r *rand.Rand) string {
 		return "/api/end-of-life/overview?show=" + []string{"software", "software", "entities", "unknown"}[r.IntN(4)]
+	}, `"complete":true`},
+	{"security", "Security page", 5, func(v *visitor, r *rand.Rand) string {
+		return "/api/security/overview?show=" + []string{"services", "services", "problems", "notScanned"}[r.IntN(4)]
 	}, `"complete":true`},
 	{"inbox", "notifications", 5, func(*visitor, *rand.Rand) string { return "/notifications/" }, shell},
 }

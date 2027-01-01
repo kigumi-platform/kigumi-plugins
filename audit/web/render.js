@@ -14,7 +14,7 @@ export function el(tag, text, attrs = {}) {
 const OUTCOME_TONES = { success: "k-tone-ok", denied: "k-tone-warning", failure: "k-tone-danger" };
 const SEVERITY_TONES = { high: "k-tone-warning", critical: "k-tone-danger" };
 
-const timeFormat = formatter({ dateStyle: "medium", timeStyle: "medium" });
+const timeFormat = formatter({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
 const shortFormat = formatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function when(s) {

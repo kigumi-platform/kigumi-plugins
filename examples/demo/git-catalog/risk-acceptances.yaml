@@ -1,0 +1,15 @@
+# Security problems that need no fix, and why (security).
+apiVersion: security.kigumi/v1
+kind: RiskAcceptance
+metadata:
+  name: payments-left-pad
+  namespace: kigumi-system
+  description: A made-up problem in payments
+spec:
+  owner: admins
+  problem: CVE-2026-0002
+  packages: ["pkg:npm/left-pad"]
+  appliesTo:
+    entities: [component:default/payments]
+  decision: notAffected
+  reason: Payments only pads numbers of its own.

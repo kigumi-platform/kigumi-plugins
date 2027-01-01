@@ -29,6 +29,14 @@ assert.deepEqual(view({ count: 3, tone: "info", label: "3 runs" }), { shown: "3"
 assert.equal(view({ count: 100, label: "x" }).shown, "99+");
 assert.equal(view({ count: 99, label: "x" }).shown, "99");
 assert.deepEqual(view({ text: "failed", tone: "danger", label: "Last deploy failed" }), { shown: "failed", tone: "danger", label: "Last deploy failed" });
+assert.equal(view({ text: "Fix now", subject: "Security", label: "x" }).shown, "Fix now");
+assert.equal(view({ text: "Fix now", subject: "Security", label: "x" }, true).shown, "Security: Fix now");
+assert.equal(view({ count: 120, subject: "Runs", label: "x" }, true).shown, "Runs: 99+");
+assert.deepEqual(view({ text: "Fix now", subject: "Security", icon: "shield", label: "x" }, true), { shown: "Fix now", tone: "neutral", label: "Security: x", icon: "shield" });
+assert.equal(view({ text: "Fix now", subject: "Security", icon: "shield", label: "x" }).icon, undefined);
+assert.equal(view({ text: "Fix now", subject: "Security", label: "x" }).label, "Security: x");
+assert.equal(view({ text: "Fix now", subject: "Security", icon: "a#b", label: "x" }, true).shown, "Security: Fix now");
+for (const subject of [undefined, "", "<b>", "a".repeat(25)]) assert.equal(view({ text: "Fix now", subject, label: "x" }, true).shown, "Fix now");
 assert.equal(view({ text: "x", tone: "loud", label: "x" }).tone, "neutral");
 for (const bad of [null, "3", {}, { count: 3 }, { count: 0, label: "x" }, { count: -1, label: "x" }, { count: 1.5, label: "x" },
   { text: "", label: "x" }, { text: "a".repeat(17), label: "x" }, { text: "<b>", label: "x" }, { text: "a\nb", label: "x" }, { count: 2, label: "" }]) {
@@ -51,7 +59,7 @@ class El {
   }
   get text() { return this.children.map((c) => c.textContent + c.text).join(""); }
 }
-const doc = { createElement: (tag) => new El(tag) };
+const doc = { createElement: (tag) => new El(tag), createElementNS: (_, tag) => new El(tag) };
 globalThis.document = doc;
 const link = (badge) => { const a = new El("a"); a.dataset.badge = badge; return a; };
 const shown = (a) => a.querySelectorAll("[data-k-badge]").map((b) => b.children[0].textContent);
@@ -64,6 +72,9 @@ assert.equal(el.title, "2 failed");
 assert.equal(el.children[0].attrs["aria-hidden"], "true");
 assert.equal(el.children[1].textContent, ", 2 failed");
 assert.equal(element({ count: 0, label: "x" }), null);
+const drawn = element({ text: "Fix now", subject: "Security", icon: "shield", label: "x" }, doc, true);
+assert.equal(drawn.children[0].children[0].attrs.href, "/_kigumi/ui/icons.svg#i-shield");
+assert.equal(drawn.children[1].textContent, "Fix now");
 
 // The providers: wf answers, deploy fails, slow never answers in time.
 let answers = {};
@@ -92,13 +103,15 @@ const events = { live: true, on: (type, f) => { listeners.push(f); return () => 
 const emit = (ev) => listeners.forEach((f) => f(ev));
 
 const root = new El("nav");
-const runs = link("wf/running"), status = link("deploy/status"), other = link("wf/nope"), bad = link("wf");
-root.append(runs, status, other, bad);
-answers = { running: { count: 2, tone: "info", label: "2 runs in progress" }, extra: { count: 1, label: "x" } };
+const runs = link("wf/running"), status = link("deploy/status"), other = link("wf/nope"), bad = link("wf"), alone = link("wf/running");
+alone.dataset.badgeSubject = "";
+root.append(runs, status, other, bad, alone);
+answers = { running: { count: 2, tone: "info", subject: "Workflow runs", label: "2 runs in progress" }, extra: { count: 1, label: "x" } };
 const badges = new Badges(events);
 await badges.show(root, "Component:default/A", true);
 assert.deepEqual(calls.slice(-2).sort(), ["/api/_cap/badge.v1@deploy/badges?entity=component%3Adefault%2Fa", "/api/_cap/badge.v1@wf/badges?entity=component%3Adefault%2Fa"]);
 assert.deepEqual(shown(runs), ["2"]);
+assert.deepEqual(shown(alone), ["Workflow runs: 2"]);
 assert.deepEqual(shown(status), []);
 assert.deepEqual(shown(other), []);
 assert.deepEqual(shown(bad), []);

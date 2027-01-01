@@ -22,6 +22,7 @@ const LOGO = CONFIG.logo;
 const LOGO_DARK = CONFIG.logoDark;
 const FAVICON = CONFIG.favicon;
 // Plugins' top bar items to show, as "plugin/id", in order; unset means all.
+const GUIDE = CONFIG.guide || null; // where User guide goes, checked by the plugin
 const HEADER = Array.isArray(CONFIG.header) ? CONFIG.header : null;
 const THEME_KEY = "kigumi.theme";
 // The user whose theme this browser last saved with core, or took from it.
@@ -33,7 +34,7 @@ const LEVELS = ["info", "ok", "warning", "error"];
 const POPUP_FOR = 8000; // how long a pop-up stays when not pointed at
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
   "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar",
-  "link", "check", "webhook", "wand", "clipboard-check", "rss", "clock", "upload"]);
+  "link", "check", "webhook", "wand", "clipboard-check", "rss", "clock", "upload", "user-check"]);
 const UNAVAILABLE = "Couldn't load the navigation. The page still works; try reloading in a moment.";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -355,16 +356,26 @@ function settingsSection(me, pathname) {
 }
 
 // The nav item whose path (trailing "/" trimmed) is the longest prefix of
-// pathname at a segment boundary.
-function currentItem(items, pathname) {
+// pathname at a segment boundary. None when a link of the user menu is closer,
+// as Events, at /home/events, is not part of Home.
+function currentItem(items, pathname, me) {
+  const menu = Array.isArray(me?.menu) ? me.menu.filter((m) => isPath(m?.href)) : [];
   let best = null;
   let bestLen = -1;
-  for (const item of items) {
-    const p = item.path.replace(/\/+$/, "");
+  for (const [path, item] of [...items.map((i) => [i.path, i]), ...menu.map((m) => [m.href, null])]) {
+    const p = path.replace(/\/+$/, "");
     const hit = pathname === p || pathname.startsWith(p + "/");
     if (hit && p.length > bestLen) [best, bestLen] = [item, p.length];
   }
   return best;
+}
+
+// Before a dialog opens, notes whether the page has a scrollbar: kit.css stops
+// the page behind it from scrolling, and keeps the scrollbar's room if so.
+function onBeforeToggle(e) {
+  if (e.newState !== "open" || e.target?.localName !== "dialog" || document.querySelector("dialog:modal")) return;
+  const root = document.documentElement;
+  root.toggleAttribute("data-k-scrolls", root.scrollHeight > root.clientHeight);
 }
 
 const cleanNav = (n) => (Array.isArray(n) ? n.filter((i) => isPath(i?.path)) : []);
@@ -441,6 +452,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop form { margin: 0; }
 .pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
 .pop .acts form { padding-top: 0; border-top: 0; }
+.pop .acts:first-child { padding-top: 0; border-top: 0; }
 .pop .acts a, .pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
 .pop .acts a { color: inherit; text-decoration: none; }
 .pop .acts a:hover, .pop .acts button:hover { background: var(--k-soft); }
@@ -1174,6 +1186,7 @@ class KigumiShell extends HTMLElement {
     document.addEventListener("click", this.#onClick);
     document.addEventListener("change", this.#onChange);
     document.addEventListener("toggle", this.#onToggle, true);
+    document.addEventListener("beforetoggle", onBeforeToggle, true);
     darkQuery?.addEventListener?.("change", this.#onScheme);
     this.#syncTheme(); // the OS setting may have changed while disconnected
     if (this.#started) return; // moved in the DOM: keep the chrome and data
@@ -1223,6 +1236,7 @@ class KigumiShell extends HTMLElement {
     document.removeEventListener("click", this.#onClick);
     document.removeEventListener("change", this.#onChange);
     document.removeEventListener("toggle", this.#onToggle, true);
+    document.removeEventListener("beforetoggle", onBeforeToggle, true);
     darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
@@ -1368,8 +1382,9 @@ class KigumiShell extends HTMLElement {
     const navJSON = JSON.stringify(items);
     if (navJSON !== this.#shown.nav) {
       this.#shown.nav = navJSON;
-      this.#renderNav(items);
+      this.#renderNav(items, me);
     } else if (meJSON !== this.#shown.badgesFor) {
+      this.#markNav(items, me); // another user's menu
       navBadges.show(this.#root.nav, this.#sub); // another user's badges
     }
     this.#shown.badgesFor = meJSON;
@@ -1455,15 +1470,23 @@ class KigumiShell extends HTMLElement {
     document.head.append(script);
   }
 
-  #renderNav(items) {
-    // A Settings section belongs to no sidebar item, even one whose path it
-    // is below, such as the shell's own Home.
-    const current = this.#root.main.classList.contains("settings") ? null : currentItem(items, location.pathname);
+  #renderNav(items, me) {
     this.#root.nav.replaceChildren(...items.map((item) =>
-      h("a", { href: item.path, "aria-current": item === current ? "page" : null, "data-badge": badgeRef(item.badge) },
+      h("a", { href: item.path, "data-badge": badgeRef(item.badge) },
         navIcon(item), h("span", { class: "label" }, String(item.label ?? item.path)))), this.#root.ver);
+    this.#markNav(items, me);
     navBadges.show(this.#root.nav, this.#sub);
     this.#syncRail();
+  }
+
+  // Marks the sidebar item the page belongs to. A Settings section belongs to
+  // none, even one whose path it is below, such as the shell's own Home.
+  #markNav(items, me) {
+    const current = this.#root.main.classList.contains("settings") ? null : currentItem(items, location.pathname, me);
+    this.#root.nav.querySelectorAll("a").forEach((a, i) => {
+      if (current && items[i] === current) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
   }
 
   // Shows core's version at the foot of the sidebar when /_kigumi/me tells
@@ -1518,7 +1541,6 @@ class KigumiShell extends HTMLElement {
     const on = current !== null;
     main.classList.toggle("settings", on);
     snav.hidden = !on;
-    if (on) for (const a of this.#root.nav.querySelectorAll("a[aria-current]")) a.removeAttribute("aria-current");
     snav.replaceChildren(...(on ? [h("p", { class: "stitle" }, "Settings"), ...items.map((i) =>
       h("a", { href: i.href, "aria-current": i.href === current?.href ? "page" : null }, rowIcon(i.icon), h("span", {}, i.label)))] : []));
   }
@@ -1531,7 +1553,7 @@ class KigumiShell extends HTMLElement {
     const login = isPath(me.login) ? me.login : null;
     const u = me.user && typeof me.user === "object" ? me.user : null;
     if (!u || u.guest) {
-      if (u) box.append(h("span", { class: "guest" }, "Guest"));
+      if (u) this.#menuOf("Guest", me, h("span", { class: "guest" }, "Guest"));
       if (login) box.append(h("a", { class: "signin", href: signInURL(login) }, "Sign in"));
       return;
     }
@@ -1540,16 +1562,7 @@ class KigumiShell extends HTMLElement {
     const name = String(u.name || sub.split("/").pop());
     const groups = Array.isArray(u.groups) ? u.groups : [];
     const icon = rowIcon;
-    const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, icon("monitor"), "Match system theme");
-    // Plugins' links (/_kigumi/me menu), already filtered for this user.
-    const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
-    const links = (section) => menu.filter((m) => m.section === section && !(section === "account" && isPath(me.settings))).map((m) =>
-      h("a", { href: m.href, class: "ic" }, icon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
-    const group = (title, section) => {
-      const items = links(section);
-      return items.length ? h("div", { class: "acts", role: "group", "aria-label": title }, h("div", { class: "sect", "aria-hidden": "true" }, title), ...items) : null;
-    };
-    const pop = h("div", { class: "pop", id: "user-menu", hidden: true },
+    this.#menuOf(name, me, [avatar(name, u.picture), h("span", { class: "name" }, name)], (links, group, reset) => [
       h("div", { class: "who" },
         h("strong", {}, name),
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
@@ -1569,12 +1582,33 @@ class KigumiShell extends HTMLElement {
         reset,
         isPath(me.logout)
           ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit", class: "ic" }, icon("logout"), "Sign out"))
-          : null));
+          : null)]);
+  }
+
+  // The user menu under a button with face. A guest's has only help.
+  #menuOf(name, me, face, parts = (links, group, reset) => [group("Help", "help"), h("div", { class: "acts" }, reset)]) {
+    const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, rowIcon("monitor"), "Match system theme");
+    // Plugins' links (/_kigumi/me menu), already filtered for this user.
+    const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
+    const links = (section) => menu.filter((m) => m.section === section && !(section === "account" && isPath(me.settings))).map((m) =>
+      h("a", { href: m.href, class: "ic" }, rowIcon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
+    const group = (title, section) => {
+      const items = links(section);
+      if (section === "help" && GUIDE) {
+        const away = !isPath(GUIDE);
+        items.unshift(h("a", { href: GUIDE, class: "ic", target: away ? "_blank" : null, rel: away ? "noopener noreferrer" : null, title: away ? "Opens in a new tab" : null }, rowIcon("book"), "User guide"));
+      }
+      return items.length ? h("div", { class: "acts", role: "group", "aria-label": title }, h("div", { class: "sect", "aria-hidden": "true" }, title), ...items) : null;
+    };
+    const pop = h("div", { class: "pop", id: "user-menu", hidden: true }, ...parts(links, group, reset));
+    if (!pop.querySelector("a, form")) { // a guest, and no help to give
+      this.#root.user.append(...[face].flat());
+      return;
+    }
     const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
-      onclick: () => this.#userMenu(pop.hidden) },
-      avatar(name, u.picture), h("span", { class: "name" }, name), glyph("chevron"));
+      onclick: () => this.#userMenu(pop.hidden) }, ...[face].flat(), glyph("chevron"));
     Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
-    box.append(btn, pop);
+    this.#root.user.append(btn, pop);
     this.#syncTheme();
   }
 

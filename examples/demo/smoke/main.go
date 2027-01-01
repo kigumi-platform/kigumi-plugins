@@ -367,10 +367,10 @@ func apiTokens(alice, bob, guest *user) {
 		}
 		return strings.Join(out, ",")
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/home/status"; menu(bob) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/api-docs/,help:/home/status"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/user-sessions,admin:/home/events,help:/home/status"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/user-sessions,admin:/home/events,help:/api-docs/,help:/home/status"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	// The account links are the sections of Settings, the shell's page.
@@ -2876,7 +2876,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 3 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
+			if got.Complete && len(got.Items) == 5 && got.Items[3].Ref == ready && len(got.Items[3].Levels) == 3 && len(got.Items[3].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2895,10 +2895,10 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 3 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
+		if len(got.Items) == 5 && got.Items[3].Scorecard == ready && got.Items[3].State == "rated" && len(got.Items[3].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
-			for _, c := range got.Items[1].Checks {
+			for _, c := range got.Items[3].Checks {
 				status[c.ID] = c.Status
 				unknown = unknown || c.Status == "unknown"
 			}
@@ -2936,7 +2936,7 @@ func scorecards(alice, bob *user) {
 		fail(alice, http.MethodGet, "/api/scorecards/export", "receipts is not in the CSV")
 	}
 	const badges = "/api/_cap/badge.v1@scorecards/badges?entity=component:default/receipts"
-	if b := alice.get(badges); !bytes.Contains(b, []byte(`"label":"Production ready: `)) {
+	if b := alice.get(badges); !bytes.Contains(b, []byte(` on Production ready`)) {
 		fail(alice, http.MethodGet, badges, "no level beside receipts")
 	}
 	// The command line tells why.
@@ -2997,21 +2997,21 @@ func endOfLife(alice *user) {
 			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || i.Level != "f" || len(i.Checks) != 5 || i.Checks[1].Status != "fail" {
 				continue
 			}
-			ended = true
-			if fs := i.Checks[1].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
-				fail(alice, http.MethodGet, results, fmt.Sprintf("receipts' software: %+v, want 30 days past its end", fs))
-			}
+			// Until the dates run.sh made are read, it has those of an earlier
+			// day the demo ran.
+			fs := i.Checks[1].Facts
+			ended = len(fs) == 1 && fs[0].Name == "endOfLife.daysLeft" && fs[0].Value == -30.0
 		}
 		if ended {
 			break
 		}
 		if time.Now().After(deadline) {
-			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't out of support: %+v", got))
+			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't 30 days out of support: %+v", got))
 			return
 		}
 	}
 	// An SBOM someone uploaded while they tried the demo would count.
-	alice.do(http.MethodDelete, "/api/software-source-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
+	alice.do(http.MethodDelete, "/api/scan-upload/sboms?entity=component:default/payments", "", nil, http.StatusNoContent, http.StatusNotFound)
 	// Others end soon, have years left, or have no software list.
 	for name, level := range map[string]string{"notifications": "c", "invoices": "s", "payments": ""} {
 		p := "/api/_cap/scorecard.v1/entities/component/default/" + name + "/results"
@@ -3050,6 +3050,7 @@ func endOfLife(alice *user) {
 		page + "?show=entities&state=ended":   `"ref":"component:default/receipts"`,
 		card:                                  `"canListSoftware":true`,
 		"/api/end-of-life/export?state=ended": "component:default/receipts,",
+		"/api/end-of-life/teams":              `"ref":"group:default/dev"`,
 		"/api/_cap/badge.v1@end-of-life/badges?entity=component:default/receipts": "Out of support",
 		"/api/calendar/events?" + lastMonths().Encode():                           "Node.js 20: last day of support",
 	} {
@@ -3074,7 +3075,7 @@ spec:
 // image: with its own short-lived token, and only for what its team owns.
 // Afterwards payments is as before.
 func sentSBOM(alice *user) {
-	const sboms, card = "/api/software-source-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
+	const sboms, card = "/api/scan-upload/sboms", "/api/end-of-life/entity?ref=component:default/payments"
 	b, err := os.ReadFile("../data/ci-request-token")
 	if err != nil {
 		failed("sent SBOM: no request token: " + err.Error())
@@ -3114,8 +3115,8 @@ func sentSBOM(alice *user) {
 	ci.postJSON(sboms+"?entity=component:default/payments", doc, http.StatusCreated)
 	until(`"sentBy":"serviceaccount:default/payments-ci"`)
 	// People upload one from the entity's menu, and see there who sent it.
-	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload SBOM</button>") {
-		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload SBOM in the menu")
+	if b := string(alice.get("/catalog/component/default/payments")); !strings.Contains(b, "</svg>Upload scan results</button>") {
+		fail(alice, http.MethodGet, "/catalog/component/default/payments", "no Upload scan results in the menu")
 	}
 	if b := string(alice.get(sboms + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
 		fail(alice, http.MethodGet, sboms, "not who sent it: "+b)
@@ -3128,6 +3129,185 @@ func sentSBOM(alice *user) {
 	ci.get("/api/_cap/catalog.v1/entities", http.StatusForbidden) // the token's scopes are for sending only
 	ci.do(http.MethodDelete, sboms+"?entity=component:default/payments", "", nil, http.StatusNoContent)
 	until(`"reported":[]`)
+
+	// The same job sends what its scanner found.
+	const scans = "/api/scan-upload/scans"
+	scan := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": map[string]any{"tools": []any{map[string]any{"name": "smoke"}}},
+		"vulnerabilities": []any{map[string]any{"id": "CVE-2026-0001", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}},
+			map[string]any{"id": "CVE-2026-0002", "affects": []any{map[string]any{"ref": "pkg:npm/left-pad@1.0.0"}}}}}
+	if b := string(ci.postJSON(scans+"?entity=component:default/payments&category=smoke", scan, http.StatusCreated)); !strings.Contains(b, `"findings":2`) {
+		fail(ci, http.MethodPost, scans, "not two problems: "+b)
+	}
+	if b := string(alice.get(scans + "?entity=component:default/payments")); !strings.Contains(b, `"sentBy":"serviceaccount:default/payments-ci"`) {
+		fail(alice, http.MethodGet, scans, "not who sent it: "+b)
+	}
+	ci.postJSON(scans+"?image=ghcr.io/other/app@sha256:"+strings.Repeat("a", 64), scan, http.StatusForbidden)
+	securityProblems("open", 1)    // the security plugin reads it, and works out what it means
+	securityProblems("decided", 1) // by the RiskAcceptance payments-left-pad
+	securityPages(alice)
+	codeQuality(alice)
+	licenses(alice)
+	securityTold(alice)
+	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
+}
+
+// securityPages asks for what the Security page, the card, the badge and the
+// calendar show, once the demo's scanner has sent its scans.
+func securityPages(alice *user) {
+	const page, receipts = "/api/security/overview", "component:default/receipts"
+	for deadline := time.Now().Add(60 * time.Second); !bytes.Contains(alice.get("/api/security/entity?ref="+receipts), []byte("CVE-2026-90001")); time.Sleep(300 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, page, "the demo's scanner has sent no scan of receipts")
+			return
+		}
+	}
+	from := time.Now().UTC().Truncate(24 * time.Hour)
+	month := url.Values{"from": {from.Format(time.RFC3339)}, "to": {from.AddDate(0, 0, 30).Format(time.RFC3339)}}
+	for path, want := range map[string]string{
+		page:                                                    `"ref":"` + receipts + `"`,
+		page + "?show=problems":                                 `"CVE-2026-90001"`,
+		page + "?show=accepted":                                 `"CVE-2026-0002"`,
+		page + "?show=notScanned":                               `"component:default/checkout"`,
+		"/api/security/teams":                                   `"group:default/dev"`,
+		"/api/security/export":                                  receipts + ",",
+		"/api/security/images?format=text":                      "@sha256:",
+		"/api/security/problem?id=CVE-2026-90001":               `"ref":"` + receipts + `"`,
+		"/api/security/entity/problems?ref=" + receipts:         `"CVE-2026-90001"`,
+		"/api/_cap/badge.v1@security/badges?entity=" + receipts: `"icon":"shield","label":"2 problems to fix now","subject":"Security","text":"Fix now"`,
+		"/api/calendar/events?" + month.Encode():                `"link":"/security/?q=`,
+	} {
+		if b := alice.get(path); !strings.Contains(string(b), want) {
+			fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %.400s", want, b))
+		}
+	}
+	alice.get("/security/")
+}
+
+// securityTold waits until the team that owns receipts is told what to fix
+// now, without the name of any problem.
+func securityTold(alice *user) {
+	const path = "/api/notifications/deliveries?scope=all&limit=200"
+	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		b := string(alice.get(path))
+		if strings.Contains(b, "to fix now in ") && strings.Contains(b, `/security/?level=fixNow`) {
+			if strings.Contains(b, "CVE-") {
+				fail(alice, http.MethodGet, path, "a notification names a problem")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, path, "nobody was told what to fix now, with a link to the page")
+			return
+		}
+	}
+}
+
+// codeQuality asks for what the sonarqube plugin reads from forge, and has a
+// project analyzed again, which its webhook tells at once.
+func codeQuality(alice *user) {
+	const receipts = "component:default/receipts"
+	quality, forge := "/api/sonarqube/quality?entity="+receipts, forgeClient()
+	if forge == nil {
+		return
+	}
+	until := func(path, want string) {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			b := alice.get(path)
+			if strings.Contains(string(b), want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %.400s", want, b))
+				return
+			}
+		}
+	}
+	analyze := func(newCoverage float64) {
+		resp, err := forge.Post("https://127.0.0.1:8097/-/analysis", "application/json", strings.NewReader(fmt.Sprintf(`{"project": "dev-receipts", "newCoverage": %v}`, newCoverage)))
+		if err != nil {
+			failed("forge analysis: " + err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"status":202`) {
+			failed("the webhook of an analysis: " + string(b))
+		}
+	}
+	analyze(91.5)
+	until(quality, `"gate":{"passed":true`)
+	analyze(61.5)
+	until(quality, `"gate":{"passed":false`)
+	until("/api/security/entity/problems?ref="+receipts, `internal/store/search.go`)
+	until("/api/_cap/scorecard.v1/entities/component/default/receipts/results", `kigumi-system/code-quality`)
+	alice.postJSON("/api/_cap/security-source.v1@sonarqube/tools/forge/hooks", map[string]any{"project": map[string]any{"key": "dev-receipts"}}, http.StatusUnauthorized)
+}
+
+// licenses asks for what the dependencytrack plugin reads from forge, of the
+// versions that run, and has an SBOM uploaded, which its webhook tells at once.
+func licenses(alice *user) {
+	const receipts = "component:default/receipts"
+	project, forge := "/api/dependencytrack/project?entity="+receipts, forgeClient()
+	if forge == nil {
+		return
+	}
+	var production struct {
+		Because string
+		RunsIn  []struct{ Entity string }
+		Total   struct{ Violations int }
+	}
+	until := func(violations int) {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			var got struct{ Versions []json.RawMessage }
+			alice.getJSON(project, &got)
+			for _, v := range got.Versions {
+				production.RunsIn = nil
+				if json.Unmarshal(v, &production) == nil && production.Because == "deployed" && len(production.RunsIn) == 1 &&
+					production.RunsIn[0].Entity == "instance:default/receipts-prod" && production.Total.Violations == violations {
+					return
+				}
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, project, fmt.Sprintf("production has no version with %d violations: %s", violations, got.Versions))
+				return
+			}
+		}
+	}
+	upload := func(license string) {
+		resp, err := forge.Post("https://127.0.0.1:8097/-/sbom", "application/json", strings.NewReader(fmt.Sprintf(`{"project": "dev-receipts", "version": "1.4.2", "license": %q}`, license)))
+		if err != nil {
+			failed("forge SBOM: " + err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"status":202`) {
+			failed("the webhook of an SBOM: " + string(b))
+		}
+	}
+	upload("MIT")
+	until(0)
+	upload("AGPL-3.0-only")
+	until(1)
+	alice.postJSON("/api/_cap/security-source.v1@dependencytrack/tools/forge/hooks", map[string]any{"notification": map[string]any{"group": "BOM_PROCESSED"}}, http.StatusUnauthorized)
+}
+
+// securityProblems waits until the security plugin counts at least n problems
+// that are open or decided.
+func securityProblems(what string, n float64) {
+	re := regexp.MustCompile(`(?m)^security_` + what + `_problems\{[^}]*\} ([0-9.e+]+)$`)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(300 * time.Millisecond) {
+		all := 0.0
+		for _, m := range re.FindAllStringSubmatch(scrape(), -1) {
+			v, _ := strconv.ParseFloat(m[1], 64)
+			all += v
+		}
+		if all >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			failed(fmt.Sprintf("the security plugin counts %v %s problems, want at least %v", all, what, n))
+			return
+		}
+	}
 }
 
 // silences makes a silence for bob, extends it, changes what it mutes while
@@ -3177,11 +3357,26 @@ func silences(bob *user) {
 }
 
 // supportNotices checks that a team was told what it runs without support.
+// They are told once, so on a demo that has run for a while it is pages back.
 func supportNotices(alice *user) {
 	const path = "/api/notifications/deliveries?scope=all&limit=200"
 	for deadline := time.Now().Add(100 * time.Second); ; time.Sleep(500 * time.Millisecond) {
-		if strings.Contains(string(alice.get(path)), "support-ended") {
-			return
+		for after := ""; ; {
+			var page struct {
+				Next  string
+				Items []struct{ Notification struct{ Topic string } }
+			}
+			if !alice.getJSON(path+"&after="+q(after), &page) {
+				return
+			}
+			for _, d := range page.Items {
+				if d.Notification.Topic == "support-ended" {
+					return
+				}
+			}
+			if after = page.Next; after == "" {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			fail(alice, http.MethodGet, path, "no team was told that its software is out of support")
@@ -3981,6 +4176,9 @@ func guestOnly(u *user) {
 
 	// kigumi's own docs and APIs, and nothing of anyone else's.
 	u.get("/api-docs/")
+	if b := u.get("/_kigumi/me"); !bytes.Contains(b, []byte(`"href":"/api-docs/"`)) {
+		fail(u, http.MethodGet, "/_kigumi/me", "no API reference under help")
+	}
 	var apis struct {
 		Items []struct {
 			Plugin string `json:"plugin"`

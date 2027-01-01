@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/memlimit"
@@ -23,6 +25,18 @@ import (
 
 // Env is the variable core sets to the address a managed plugin serves on.
 const Env = "KIGUMI_LISTEN"
+
+// StopEnv is the variable core sets to "true" when it keeps a managed
+// plugin's standard input open for as long as it runs.
+const StopEnv = "KIGUMI_STOP_WITH_STDIN"
+
+// stopWith waits until in ends, as core does, then has the plugin stop as if
+// core had asked: a plugin that stayed would keep its records locked.
+func stopWith(in io.Reader) {
+	io.Copy(io.Discard, in)
+	slog.Warn("core is gone; stopping")
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+}
 
 // ErrNoAddress is Address's error when the plugin was given none.
 var ErrNoAddress = errors.New("no address to serve on: core sets " + Env + " for a managed plugin; run it on its own with -listen, such as -listen 127.0.0.1:9101, or -listen 127.0.0.1:0 for any free port")
@@ -43,9 +57,13 @@ func Address(flag string, getenv func(string) string) (string, error) {
 // owner only, else a TCP address. close removes the socket. A socket left
 // at path by a run that crashed is removed first, never anything else.
 // As every plugin serves through it, it also has Go keep to the container's
-// memory limit (memlimit). The listener's Addr is where it listens, the port chosen for ":0".
+// memory limit (memlimit), and stops the plugin when core is gone (StopEnv).
+// The listener's Addr is where it listens, the port chosen for ":0".
 func Open(addr string) (ln net.Listener, close func(), err error) {
 	memlimit.Follow()
+	if os.Getenv(StopEnv) == "true" {
+		go stopWith(os.Stdin)
+	}
 	path, ok := strings.CutPrefix(addr, "unix:")
 	if !ok {
 		ln, err := net.Listen("tcp", addr)

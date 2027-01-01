@@ -12,7 +12,7 @@ import (
 )
 
 // A kind's look: the built-in kinds each have their own colour and icon
-// (layout.html, relations.html). A kind of another group shows the icon its
+// (layout.html, web/kinds.svg). A kind of another group shows the icon its
 // schema names (x-kigumi-icon, one of kigumi's), and its group's colour,
 // one of a few muted tones the catalog gives out, so a group's kinds share
 // a colour, their icons tell them apart, and no group takes a built-in

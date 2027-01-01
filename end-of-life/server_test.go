@@ -58,6 +58,10 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isOne = isOne && one != "query"
 	if path != "cap/catalog.v1/entities" && !isOne {
 		answer := f.others[path]
+		if answer == nil && path == "plugins" {
+			writeJSON(w, http.StatusOK, []any{map[string]any{"name": "end-of-life", "mount": "/end-of-life"}})
+			return
+		}
 		if answer == nil {
 			writeError(w, http.StatusNotFound, "capability_not_found", "no plugin provides it")
 			return

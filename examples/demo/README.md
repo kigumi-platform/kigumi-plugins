@@ -175,7 +175,24 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 - **Where it shows:** under **Service account tokens**, as exchanged by demo-ci.
 - **Another repository is refused.** Add `&repository_id=111` to the request URL. It is refused even with `&repository=acme/payments`: the rule names the repository by id, so a renamed one can't take its place.
 
-**Upload an SBOM.** As alice, open **payments** in the catalog, and choose **Upload SBOM** in its **⋮** menu. Make a file with `syft scan alpine --output spdx-json=sbom.json`. The page then has an **End of life** card, with who uploaded it. CI sends one the same way, as the service account `payments-ci`.
+**Upload an SBOM.** As alice, open **payments** in the catalog, and choose **Upload scan results** in its **⋮** menu. Make a file with `syft scan alpine --output spdx-json=sbom.json`. The page then has an **End of life** card, with who uploaded it. The same item takes what a scanner found, such as the file of `trivy image --format cyclonedx alpine`. CI sends both the same way, as the service account `payments-ci`.
+
+**Which security problem comes first?** Open **Security**. The numbers come from a scan of each image that runs, which [`tools/scanner`](tools/scanner/main.go) sends as a CI job would. Its CVEs are made up, and so are the two public lists, so the demo needs no internet.
+
+- **As alice**, open **Problems** and a CVE to see which services have it. **Accept risk** writes the file for a decision.
+- **As bob**, open **receipts**. Its **Security** card shows what to do first. You see the problems of your own team's services, and only the numbers of others.
+
+**Is the code any good?** Open **receipts**. Its **SonarQube** card tells why the quality gate failed, from what a stand-in for SonarQube answers. Analyze it again, with more tests, and the card changes:
+
+```sh
+curl --cacert data/forge/cert.pem -X POST https://127.0.0.1:8097/-/analysis -d '{"project":"dev-receipts","newCoverage":91.5}'
+```
+
+**Are its licenses allowed?** The **Dependency-Track** card beside it shows each version that runs. Production has a component with a forbidden license, and development no longer does. Its answers are made up too. Upload an SBOM for production, where that component has another license:
+
+```sh
+curl --cacert data/forge/cert.pem -X POST https://127.0.0.1:8097/-/sbom -d '{"project":"dev-receipts","version":"1.4.2","license":"MIT"}'
+```
 
 ### The audit trail
 

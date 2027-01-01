@@ -117,10 +117,13 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
+		"title":       "API reference",
 		"version":     buildinfo.Version(),
 		"description": "Documentation of kigumi's own APIs: core, the plugins and the capability contracts",
 		"mount":       defaultPrefix,
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "API docs", "icon": "code", "order": 80}},
+		// Under help and not in the sidebar, which is for the company's own
+		// services: people looked there for their APIs.
+		"ui": map[string]any{"entry": "/", "menu": []map[string]any{{"label": "API reference", "path": "/", "section": "help", "icon": "code", "order": 20}}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

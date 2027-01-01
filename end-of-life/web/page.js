@@ -19,10 +19,10 @@ const SIZE = 25;
 const LINES = 3; // of an entity's software, in its row
 const WAIT = 3000; // between looks while results are missing
 const POLL = 60 * 1000;
-const SHOW = { "": "By software", entities: "By entity", unknown: "Not known", allowed: "Allowed longer" };
+const SHOW = { "": "Software", entities: "Services", unknown: "Not known", allowed: "Allowed longer", teams: "Teams" };
 const LIST = ["state", "software", "release"]; // narrow the list to one thing
 const FILTERS = ["owner", "within", "environment", "q"];
-const KEEP = [...FILTERS, ...LIST, "show", "limit"];
+const KEEP = [...FILTERS, ...LIST, "show", "day", "limit"];
 
 let timer = 0;
 let asked = 0;
@@ -61,6 +61,13 @@ function toList() {
   if (list?.getBoundingClientRect().top > innerHeight * 0.8) list.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
+async function get(path) {
+  const r = await fetch(`${API}${path}`, { headers: { Accept: "application/json" } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d?.error?.message ?? `HTTP ${r.status}`);
+  return d;
+}
+
 function summary(d) {
   const q = query();
   const parts = [];
@@ -77,7 +84,7 @@ function summary(d) {
   }
   const dates = { off: "Only your company's own dates", file: "Dates from a file", url: "Public dates" }[d.dates.source];
   return el("section", { class: "k-card", "aria-label": "Summary" },
-    el("p", { class: "k-meta" }, count(d.entities, "entity", "entities"), " · ", dates, d.dates.checkedAt && d.dates.source !== "off" ? `, last checked ${format(d.dates.checkedAt)}` : ""),
+    el("p", { class: "k-meta" }, count(d.entities, "service", "services"), " · ", dates, d.dates.checkedAt && d.dates.source !== "off" ? `, last checked ${format(d.dates.checkedAt)}` : ""),
     shareBar(parts, { large: true }), el("ul", { class: "k-counts" }, ...items));
 }
 
@@ -90,7 +97,7 @@ function trend(d) {
   const chosen = q.get("show") === "entities" && STATES[q.get("state")] ? q.get("state") : "";
   const shown = Object.entries(STATES).filter(([state]) => (chosen ? state === chosen : d.trend.some((p) => p[state])));
   return el("section", { class: "k-card" }, head, lineChart({
-    label: "Entities by status",
+    label: "Services by status",
     points: d.trend,
     series: shown.map(([key, [name, cls]]) => ({ key, at: key, name, cls })),
   }));
@@ -101,7 +108,7 @@ function table(heads, rows) {
 }
 
 function bySoftware(items) {
-  return table([["Software"], ["Status"], ["Last day"], ["Move to", "k-wide-only"], ["Entities", "k-num"], ["Teams", "k-wide-only"]], items.map((i) => el("tr", {},
+  return table([["Software"], ["Status"], ["Last day"], ["Move to", "k-wide-only"], ["Services", "k-num"], ["Teams", "k-wide-only"]], items.map((i) => el("tr", {},
     el("td", {}, link(to({ show: "entities", software: i.software, release: i.release, state: "" }), { title: "Show what runs it" }, title(i)), i.company ? el("br") : "", company(i)),
     el("td", {}, badge(i.state)),
     el("td", {}, i.until ? dayText(i.until) : "", i.until && left(i) ? el("br") : "", el("span", { class: "k-meta" }, left(i))),
@@ -112,7 +119,7 @@ function bySoftware(items) {
 }
 
 function byEntity(items) {
-  return table([["Name"], ["Status"], ["Software"], ["Move to", "k-wide-only"]], items.map((e) => {
+  return table([["Service"], ["Status"], ["Software"], ["Move to", "k-wide-only"]], items.map((e) => {
     const lines = e.items.slice(0, LINES);
     const more = e.items.length - lines.length;
     return el("tr", {},
@@ -128,7 +135,7 @@ function byEntity(items) {
 
 // unknown lists what has no result, with the reason.
 function unknown(items) {
-  return table([["Name"], ["Team", "k-wide-only"], ["Why"]], items.map((e) => el("tr", {},
+  return table([["Service"], ["Team", "k-wide-only"], ["Why"]], items.map((e) => el("tr", {},
     el("td", {}, el("a", { href: entityHref(e.ref) }, named(e))),
     el("td", { class: "k-wide-only" }, e.owner ? link(to({ owner: e.owner.ref }), { title: "Show only this team's" }, named(e.owner)) : ""),
     el("td", {}, e.message))));
@@ -139,19 +146,38 @@ const EMPTY = {
   allowed: "Your company allows nothing longer than its vendor supports it.",
 };
 
+const tabs = (now) => el("nav", { class: "k-tabs", "aria-label": "List" }, ...Object.entries(SHOW).map(([k, word]) =>
+  link(to({ show: k, state: "", software: "", release: "", day: "" }), { "data-keep": `show-${k}`, "aria-current": k === now && "page" }, word)));
+
+// teams is how each team stood when a day ended.
+function teams(t) {
+  const input = el("input", { type: "date", value: t.day, min: t.firstDay || t.day, max: new Date().toISOString().slice(0, 10), "data-keep": "day" });
+  input.addEventListener("change", () => input.value && input.checkValidity() && go(to({ day: input.value })));
+  const all = { entities: 0 };
+  for (const x of t.teams) for (const k of ["entities", ...Object.keys(STATES)]) all[k] = (all[k] ?? 0) + x[k];
+  // What needs work always has its column, the rest when a team has any.
+  const states = Object.keys(STATES).filter((k) => ["ended", "endingSoon"].includes(k) || all[k]);
+  const cls = (k) => (["ended", "endingSoon", "unknown"].includes(k) ? "k-num" : "k-num k-wide-only");
+  const cells = (x, as) => [el("td", { class: "k-num" }, as(number(x.entities))), ...states.map((k) => el("td", { class: cls(k) }, x[k] ? as(number(x[k])) : ""))];
+  return el("section", { id: "list" }, tabs("teams"),
+    el("div", { class: "k-toolbar k-small" }, el("label", { class: "k-beside" }, "On ", input)),
+    t.teams.length ? table([["Team"], ["Services", "k-num"], ...states.map((k) => [STATES[k][0], cls(k)])],
+      [...t.teams.map((x) => el("tr", {}, el("td", {}, x.owner ? link(to({ owner: x.owner.ref }), { title: "Show only this team's" }, named(x.owner)) : "No owner"), ...cells(x, (v) => v))),
+        t.teams.length > 1 ? el("tr", {}, el("th", { scope: "row" }, "All"), ...cells(all, (v) => el("strong", {}, v))) : ""])
+      : el("p", { class: "k-muted" }, "Nothing was counted by that day."),
+    el("p", { class: "k-meta" }, "Each day is as it ended in UTC, for the services that are still there."));
+}
+
 function list(d) {
   const { show, items, total } = d.list;
   const q = query();
-  const now = show === "software" ? "" : show;
-  const tabs = el("nav", { class: "k-tabs", "aria-label": "List" }, ...Object.entries(SHOW).map(([k, word]) =>
-    link(to({ show: k, state: "", software: "", release: "" }), { "data-keep": `show-${k}`, "aria-current": k === now && "page" }, word)));
   const narrowed = [];
   if (q.get("state")) narrowed.push(STATES[q.get("state")]?.[0] ?? q.get("state"));
   if (q.get("software")) narrowed.push(items[0]?.items?.[0] && !q.get("release") ? items[0].items[0].title : items[0]?.items?.[0] ? title(items[0].items[0]) : `${q.get("software")} ${q.get("release") ?? ""}`.trim());
   const head = narrowed.length ? el("div", { class: "k-toolbar" }, ...narrowed.map((t) => el("span", { class: "k-badge" }, t)), link(to(Object.fromEntries(LIST.map((k) => [k, ""]))), { class: "k-meta" }, "Show all")) : null;
   const size = sizeOf(q);
   const at = Math.max(1, Number(q.get("page")) || 1);
-  return el("section", { id: "list" }, tabs, head,
+  return el("section", { id: "list" }, tabs(show === "software" ? "" : show), head,
     items.length ? (({ entities: byEntity, unknown })[show] ?? bySoftware)(items)
       : el("p", { class: "k-muted" }, narrowed.length ? "Nothing matches these filters." : EMPTY[show] ?? "No software with a support date was found."),
     total > SIZES[0] ? pager({
@@ -182,7 +208,8 @@ let drawnFor = null;
 // that typing in it isn't disturbed.
 function filters(d) {
   const q = query();
-  const key = JSON.stringify([d.environments, ...FILTERS.map((k) => q.get(k))]);
+  const byTeam = q.get("show") === "teams";
+  const key = JSON.stringify([d.environments, byTeam, ...FILTERS.map((k) => q.get(k))]);
   if (key === drawnFor) return form;
   drawnFor = key;
   const pick = (name, label, kind) => {
@@ -196,9 +223,9 @@ function filters(d) {
     select.addEventListener("change", () => submit());
     where = el("label", {}, "Environment ", select);
   }
-  const search = el("input", { type: "search", name: "q", size: 20, placeholder: "Name or software", maxlength: 200, value: q.get("q") ?? "" });
+  const search = byTeam ? null : el("input", { type: "search", name: "q", size: 20, placeholder: "Name or software", maxlength: 200, value: q.get("q") ?? "" });
   const clear = FILTERS.some((k) => q.get(k)) ? link(to(Object.fromEntries(FILTERS.map((k) => [k, ""]))), {}, "Clear") : null;
-  form.replaceChildren(...[pick("owner", "Team", "group"), pick("within", "Part of", "system,domain"), where, el("label", {}, "Search ", search), el("button", { type: "submit", class: "secondary" }, "Filter"), clear].filter(Boolean));
+  form.replaceChildren(...[pick("owner", "Team", "group"), pick("within", "Part of", "system,domain"), where, search && el("label", {}, "Search ", search), el("button", { type: "submit", class: "secondary" }, "Filter"), clear].filter(Boolean));
   return form;
 }
 
@@ -225,7 +252,7 @@ function draw(d) {
     b.addEventListener("click", () => location.assign(`${API}/export?${q}`));
     actions.append(b);
     if (!d.complete) parts.push(el("p", { class: "k-banner k-tone-info" }, "Some services are still being looked at, so some results can be missing."));
-    parts.push(summary(d), trend(d), list(d));
+    parts.push(summary(d), trend(d), d.teams ? teams(d.teams) : list(d));
   }
   redraw(page, ...parts);
 }
@@ -241,10 +268,15 @@ async function load() {
     const q = query();
     for (const k of [...q.keys()]) if (!KEEP.includes(k) && k !== "page") q.delete(k);
     q.set("limit", String(sizeOf(q)));
-    const r = await fetch(`${API}/overview?${q}`, { headers: { Accept: "application/json" } });
-    const d = await r.json().catch(() => ({}));
+    const day = q.get("day");
+    q.delete("day");
+    let d;
+    if (q.get("show") === "teams") {
+      for (const k of ["show", "q", "limit", "page", ...LIST]) q.delete(k);
+      const [overview, of] = await Promise.all([get(`/overview?${q}`), get(`/teams?${q}${day ? `&day=${encodeURIComponent(day)}` : ""}`)]);
+      d = { ...overview, teams: of };
+    } else d = await get(`/overview?${q}`);
     if (mine !== asked) return;
-    if (!r.ok) throw new Error(d?.error?.message ?? `HTTP ${r.status}`);
     if (!d.complete) next = WAIT;
     const now = location.search + JSON.stringify(d);
     if (now !== shown) draw(d); // what someone opened stays open

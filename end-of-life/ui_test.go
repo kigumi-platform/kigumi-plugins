@@ -198,7 +198,7 @@ func TestCard(t *testing.T) {
 	if b := p.ask(ext+"presence?entity=component:default/lib", 200); !strings.Contains(b, `"present":false`) {
 		t.Errorf("a library has a card: %s", b)
 	}
-	if b := p.ask(badges+"?entity="+web, 200); !strings.Contains(b, `"text":"Out of support"`) || !strings.Contains(b, `PHP 7.4: support ended`) || !strings.Contains(b, `"tone":"danger"`) {
+	if b := p.ask(badges+"?entity="+web, 200); !strings.Contains(b, `"subject":"Software","text":"Out of support"`) || !strings.Contains(b, `PHP 7.4 support ended`) || !strings.Contains(b, `"tone":"danger"`) {
 		t.Errorf("badge: %s", b)
 	}
 	for _, fine := range []string{badges + "?entity=" + dev, badges} {
@@ -287,11 +287,11 @@ func TestTrend(t *testing.T) {
 	p := shop(t)
 	p.now = p.now.AddDate(0, 0, 2)
 	p.live[prod] = deployedAs("3", "2.0", img("ghcr.io/acme/web:2.0", digest("b")))
-	p.s.pending.add(&p.s.pending.runs, prod)
+	p.s.pending.Run(prod)
 	p.step()
 	p.step()
 	got := ask[overview](p, "/api/end-of-life/overview").Trend
-	want := []trendDay{{Day: "2026-12-30", Ended: 1, Unknown: 1, All: 2}, {Day: "2026-12-31", Ended: 1, Unknown: 1, All: 2}, {Day: "2027-01-01", Unknown: 1, All: 2, Security: 1}}
+	want := []trendDay{{"2026-12-30", stateCounts{Ended: 1, Unknown: 1, All: 2}}, {"2026-12-31", stateCounts{Ended: 1, Unknown: 1, All: 2}}, {"2027-01-01", stateCounts{Unknown: 1, All: 2, Security: 1}}}
 	if !slices.Equal(got, want) {
 		t.Errorf("%+v", got)
 	}
@@ -308,8 +308,8 @@ func TestTrend(t *testing.T) {
 
 func TestCalendar(t *testing.T) {
 	p := shop(t)
-	p.cat.others["providers/"+calendarCapability] = func(*http.Request, []byte) (int, any) {
-		return 200, map[string]any{"items": []any{map[string]any{"name": "end-of-life", "mount": "/eol", "status": "ready"}}}
+	p.cat.others["plugins"] = func(*http.Request, []byte) (int, any) {
+		return 200, []any{map[string]any{"name": "end-of-life", "mount": "/eol"}}
 	}
 	type events struct {
 		Complete bool
@@ -334,6 +334,50 @@ func TestCalendar(t *testing.T) {
 		p.ask("/_kigumi/cap/calendar-source.v1/events"+bad, 400)
 	}
 	p.ask(at+"&entity=x", 400)
+}
+
+// Teams are as they stood when a day ended, on the page and as a file.
+func TestTeams(t *testing.T) {
+	p := shop(t)
+	p.now = p.now.AddDate(0, 0, 2)
+	p.live[prod] = deployedAs("3", "2.0", img("ghcr.io/acme/web:2.0", digest("b")))
+	p.s.pending.Run(prod)
+	p.step()
+	p.step()
+	type answer struct {
+		Day, FirstDay string
+		Teams         []teamDay
+	}
+	const at = "/api/end-of-life/teams"
+	then, now := ask[answer](p, at+"?day=2026-12-31&show=x&q=nothing"), ask[answer](p, at)
+	sum := func(a answer) (n stateCounts) {
+		for _, x := range a.Teams {
+			for _, st := range worse {
+				n.add(st, *x.of(st))
+			}
+		}
+		return n
+	}
+	if got := sum(then); then.Day != "2026-12-31" || then.FirstDay != "2026-12-30" || got != (stateCounts{Ended: 1, Unknown: 1, All: 2}) || then.Teams[0].Owner == nil || then.Teams[0].Ended != 1 {
+		t.Errorf("then: %+v", then)
+	}
+	if got := sum(now); now.Day != "2027-01-01" || got != (stateCounts{Unknown: 1, All: 2, Security: 1}) {
+		t.Errorf("now: %+v", now)
+	}
+	if got := ask[answer](p, at+"?owner=group:default/other"); len(got.Teams) != 0 {
+		t.Errorf("another team's: %+v", got)
+	}
+	for _, bad := range []string{"x", "2027-06-01", "2020-01-01"} {
+		p.ask(at+"?day="+bad, 400)
+	}
+	b := p.ask("/api/end-of-life/export?show=teams&day=2026-12-31", 200)
+	if lines := strings.Split(strings.TrimSpace(b), "\n"); len(lines) != len(then.Teams)+1 || !strings.HasPrefix(lines[0], "day,team,") || !strings.HasPrefix(lines[1], "2026-12-31,"+then.Teams[0].owner()+",") {
+		t.Errorf("the file: %s", b)
+	}
+	p.hidden = map[string]bool{web: true, prod: true, dev: true}
+	if got := sum(ask[answer](p, at+"?day=2026-12-31")); got.Ended != 0 {
+		t.Errorf("teams tell of a hidden one: %+v", got)
+	}
 }
 
 // Another replica's older day is put where it belongs, not at the end.
@@ -362,6 +406,30 @@ func TestBadgeAsOnPages(t *testing.T) {
 	for state, b := range badges {
 		if want := fmt.Sprintf("  %s: [%q, %q],", state, b[0], "k-tone-"+b[1]); !strings.Contains(string(js), want) {
 			t.Errorf("web/states.js has no line %q", want)
+		}
+	}
+}
+
+// TestInShort: a badge names the most urgent software and counts the rest once
+// each, however many SBOMs contain it.
+func TestInShort(t *testing.T) {
+	of := func(title, release, state string, days int) line {
+		var l line
+		l.Title, l.Release, l.State, l.Days = title, release, state, &days
+		return l
+	}
+	node, php := of("Node.js", "20", stateEnded, -30), of("PHP", "7.4", stateEnded, -400)
+	left := of("Go", "1.20", stateEnded, -900)
+	left.LeftOut = "not run"
+	soon := of("Redis", "7", stateSoon, 20)
+	one := standingImage{lines: []line{node, soon, left}}
+	for want, st := range map[string]standing{
+		"Node.js 20 support ended 30 days ago":                      {state: stateEnded, images: []standingImage{one, one}},
+		"PHP 7.4 support ended 400 days ago, 1 more out of support": {state: stateEnded, images: []standingImage{one, {lines: []line{php, node}}}},
+		"Redis 7 support ends in 20 days, 1 more ending soon":       {state: stateSoon, images: []standingImage{{lines: []line{soon, of("Python", "3.10", stateSoon, 60)}}}},
+	} {
+		if got := st.inShort(); got != want {
+			t.Errorf("%q, want %q", got, want)
 		}
 	}
 }

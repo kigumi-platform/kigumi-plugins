@@ -73,6 +73,8 @@ It checks every plugin's settings and dependencies and starts nothing. For compl
 | Set a standard for services, and see which ones meet it | [Scorecards](guides/scorecards.md) |
 | Find software that is out of support, and move off it in time | [End of life](guides/end-of-life.md) |
 | Know what software is in your images and services | [Turn on SBOMs](guides/sboms.md) |
+| Decide which security problems to fix first, and by when | [Fix what matters first](guides/security.md) |
+| Scan every image that runs, each night | [Scan your images](guides/scan-images.md) |
 | Take in events from CI and deploy tools, and act on them | [Events](guides/events.md) |
 | Write conditions and templates in config and catalog files | [Expressions](guides/expressions.md) |
 | Let a form field suggest values | [Pickers](guides/pickers.md) |
@@ -110,7 +112,10 @@ Backstage `catalog-info.yaml` files work as they are.
 | [scorecards](scorecards/README.md) | Measures services against your standards, such as Production ready |
 | [end-of-life](end-of-life/README.md) | Tells which services run software that is out of support, or soon will be |
 | [software-source-prometheus](software-source-prometheus/README.md) | Finds the versions of databases and clusters in the metrics of [Prometheus](https://prometheus.io) |
-| [software-source-upload](software-source-upload/README.md) | Takes SBOMs from CI for software that has none in a registry |
+| [security](security/README.md) | Tells which security problems to fix first in what each team runs, and by when |
+| [scan-upload](scan-upload/README.md) | Takes the results of security scanners, and SBOMs, from CI or by hand |
+| [sonarqube](sonarqube/README.md) | Shows code quality from [SonarQube](https://www.sonarsource.com/products/sonarqube/), and gives its security problems to security |
+| [dependencytrack](dependencytrack/README.md) | Shows components that break your license and other policies, from [Dependency-Track](https://dependencytrack.org/), and gives its vulnerabilities to security |
 
 ### Workflows and deployments
 
@@ -205,17 +210,19 @@ flowchart TB
     classDef ext fill:#64748b14,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
 ```
 
-An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. [How plugins connect](guides/contracts.md) has every contract. Most of them also use `catalog.v1` and `permission.v1`.
+An arrow with a name is a contract, from what uses it to the plugins that provide it. All calls go through core. The picture shows the main plugins. [How plugins connect](guides/contracts.md) has every contract, which plugins provide it, and the contracts of each plugin. Most of them also use `catalog.v1` and `permission.v1`.
 
 ## Build your own
 
 A plugin is an HTTP server that speaks kigumi's plugin protocol, in any language. Start with the [plugin guide](../kigumi/docs/plugin-development.md). In Go, use the [SDK](sdk/README.md).
 
-Each plugin here is a Go module of its own, with a README, a Makefile and tests. They share the SDK and no other code. Names follow a pattern:
+Each plugin here is a Go module of its own, with a README, a Makefile and tests. They share the SDK and no other code. Their names tell what they do:
 
-- `auth-<method>` for sign-in methods
-- `catalog-source-<where>` for catalog sources
-- `workflow-<engine>` for workflow engines
+| Plugin | Name | Such as |
+|---|---|---|
+| Adds a feature | A plain name | `catalog`, `workflows` |
+| Only connects a tool to one contract | `<contract>-<tool>` | `catalog-source-git`, `auth-oidc` |
+| Shows a tool on pages of its own, and can feed other plugins | The tool, or the kind of tool | `registry`, `scm` |
 
 ## Contributing
 

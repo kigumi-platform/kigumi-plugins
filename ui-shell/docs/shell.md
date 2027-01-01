@@ -20,7 +20,13 @@ The choice follows the person to all their browsers, when core keeps their prefe
 ## User menu
 
 - **Signed in:** Your profile, Settings, links that plugins add for administration and help, and Sign out.
-- **Guests:** a Sign in link that brings them back to the page.
+- **Guests:** the help links. A Sign in link beside the menu brings them back to the page.
+
+Help is about kigumi itself, so that the sidebar is about your services:
+
+- **User guide:** how to use kigumi. Set the [`guide`](../README.md#configuration) to have your own.
+- **API reference:** kigumi's APIs, with the [api-docs](../../api-docs/README.md) plugin.
+- **Status:** whether every plugin works, for those with `core.status.read`.
 
 ## Settings
 

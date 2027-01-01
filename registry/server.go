@@ -184,6 +184,7 @@ type server struct {
 		tagReads *prometheus.CounterVec
 		software *prometheus.CounterVec
 		resolves *prometheus.CounterVec
+		relates  *prometheus.CounterVec
 	}
 
 	bg sync.WaitGroup // what run started; it ends with run's ctx
@@ -215,6 +216,7 @@ func newServer(token, core string, db *store.DB) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/events", s.handleEvents)
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/repositories/{namespace}/{name}/tags", s.handleTags)
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/images/resolve", s.handleResolve)
+	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/images/relate", s.handleRelate)
 	(&software.Source{Authz: s.authz, Images: s.softwareOf}).Routes(s.api)
 	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
 	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
@@ -237,6 +239,7 @@ func (s *server) initMetrics() {
 	s.m.tagReads = r.Counter("tag_reads_total", "Reads of a repository's tags from its registry, by registry and result: ok, cached, not_found, refused, failed or unreachable.", "registry", "result")
 	s.m.software = r.Counter("software_reads_total", "Reads of an image's software from its SBOM in the registry, by registry and result: ok, no_software, not_found, refused, unreadable or unavailable.", "registry", "result")
 	s.m.resolves = r.Counter("image_resolves_total", "Tags whose digest was asked of the registry, by registry and result: ok, not_found, refused or unavailable.", "registry", "result")
+	s.m.relates = r.Counter("image_relates_total", "Images whose platforms were asked of the registry, by registry and result: ok, not_found, refused or unavailable.", "registry", "result")
 	s.m.skipped = r.Counter("events_skipped_total", "Events core refused, which are kept for listEvents but not published, by type.", "type")
 	r.GaugeFunc("spool_depth", "Webhooks taken and not yet made into events.", func() float64 { return float64(s.spool.Depth()) })
 	r.GaugeFunc("publish_backlog", "Events made and not yet published to core.", func() float64 { return float64(s.log.Backlog()) })

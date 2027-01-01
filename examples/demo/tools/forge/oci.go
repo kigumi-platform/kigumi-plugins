@@ -107,10 +107,9 @@ func (f *forge) pushTag(repository, tag string) string {
 	return d
 }
 
-// seedImages makes the images of acme's services and receipts' charts.
-// f.mu is held.
-func (f *forge) seedImages() {
-	now := time.Now()
+// seedImages makes the images of acme's services and receipts' charts, as they
+// were at now. f.mu is held.
+func (f *forge) seedImages(now time.Time) {
 	day := 24 * time.Hour
 	for i, t := range []string{"1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.5.0-rc.1"} {
 		d, _ := f.image("linux", "amd64", now.Add(-time.Duration(30-i*6)*day), int64(17_000_000+i*300_000))

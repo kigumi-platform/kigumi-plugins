@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,12 +17,12 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/software"
 )
 
-// registry.v1's resolveImages, and reading images for it and for
+// registry.v1's resolveImages and relateImages, and reading images for it and for
 // software-source.v1.
 
 const (
 	maxResolve = 50
-	// resolveFor bounds one resolveImages.
+	// resolveFor bounds one resolveImages or relateImages.
 	resolveFor = 8 * time.Second
 	// clientFor is how long a registry's client is used, so a token rotated
 	// in place soon takes.
@@ -137,7 +138,9 @@ type unresolved struct {
 	Message string          `json:"message"`
 }
 
-func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
+// imagesAsked reads the images r asks about, and checks that its sender may.
+// When c is nil, the answer is written.
+func (s *server) imagesAsked(w http.ResponseWriter, r *http.Request, pinned bool) (images []string, refs []imageref.Ref, c *config) {
 	identity := r.Header.Get("X-Kigumi-Identity")
 	if identity == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "X-Kigumi-Identity is required")
@@ -156,14 +159,19 @@ func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "images is 1 to 50")
 		return
 	}
-	refs, seen := make([]imageref.Ref, len(in.Images)), map[string]bool{}
-	for i, img := range in.Images {
+	like := "ghcr.io/acme/receipts:1.4.2"
+	if pinned {
+		like += "@sha256:..."
+	}
+	seen := map[string]bool{}
+	for _, img := range in.Images {
 		ref, err := imageref.Parse(img)
-		if err != nil || seen[img] {
-			writeError(w, http.StatusBadRequest, "bad_request", "images: each once, and an image's name such as ghcr.io/acme/receipts:1.4.2")
+		if err != nil || seen[img] || pinned && ref.Digest == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "images: each once, and an image's name such as "+like)
 			return
 		}
-		refs[i], seen[img] = ref, true
+		seen[img] = true
+		refs = append(refs, ref)
 	}
 	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: permissions.RegistryImageRead})
 	switch {
@@ -174,14 +182,15 @@ func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to look up images ("+permissions.RegistryImageRead+")")
 		return
 	}
-	c := s.config()
-	if c == nil {
+	if c = s.config(); c == nil {
 		writeError(w, http.StatusServiceUnavailable, "not_configured", "registry is starting; try again")
-		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), resolveFor)
-	defer cancel()
-	digests, fails := make([]string, len(refs)), make([]*unresolved, len(refs))
+	return in.Images, refs, c
+}
+
+// eachImage does look for each image on a configured registry, a few at a
+// time.
+func eachImage(c *config, refs []imageref.Ref, look func(i int, reg *registry)) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, readers)
 	for i, ref := range refs {
@@ -192,18 +201,31 @@ func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			d, reason, msg := s.resolve(ctx, c, reg, ref)
-			if digests[i] = d; reason != "" {
-				fails[i] = &unresolved{in.Images[i], reason, msg}
-			}
+			look(i, reg)
 		})
 	}
 	wg.Wait()
+}
+
+func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
+	images, refs, c := s.imagesAsked(w, r, false)
+	if c == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), resolveFor)
+	defer cancel()
+	digests, fails := make([]string, len(refs)), make([]*unresolved, len(refs))
+	eachImage(c, refs, func(i int, reg *registry) {
+		d, reason, msg := s.resolve(ctx, c, reg, refs[i])
+		if digests[i] = d; reason != "" {
+			fails[i] = &unresolved{images[i], reason, msg}
+		}
+	})
 	ans := struct {
 		Items    []resolved   `json:"items"`
 		Failures []unresolved `json:"failures,omitempty"`
 	}{Items: []resolved{}}
-	for i, img := range in.Images {
+	for i, img := range images {
 		switch {
 		case fails[i] != nil:
 			ans.Failures = append(ans.Failures, *fails[i])
@@ -238,4 +260,93 @@ func (s *server) resolve(ctx context.Context, c *config, reg *registry, ref imag
 	}
 	s.m.resolves.WithLabelValues(reg.ID, result).Inc()
 	return digest, reason, msg
+}
+
+// platformDigest is one platform's own digest.
+type platformDigest struct {
+	Platform string `json:"platform"`
+	Digest   string `json:"digest"`
+}
+
+// related are the digests that belong to one image.
+type related struct {
+	Image     string           `json:"image"`
+	Index     string           `json:"index,omitempty"`
+	Platforms []platformDigest `json:"platforms"`
+}
+
+// maxPlatforms is registry.v1's.
+const maxPlatforms = 50
+
+// handleRelate answers registry.v1's relateImages.
+func (s *server) handleRelate(w http.ResponseWriter, r *http.Request) {
+	images, refs, c := s.imagesAsked(w, r, true)
+	if c == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), resolveFor)
+	defer cancel()
+	found, fails := make([]*related, len(refs)), make([]*unresolved, len(refs))
+	eachImage(c, refs, func(i int, reg *registry) {
+		a, reason, msg := s.relate(ctx, c, reg, refs[i])
+		s.m.relates.WithLabelValues(reg.ID, cmp.Or(string(reason), "ok")).Inc()
+		if reason != "" {
+			fails[i] = &unresolved{images[i], reason, msg}
+			return
+		}
+		a.Image, found[i] = images[i], a
+	})
+	ans := struct {
+		Items    []related    `json:"items"`
+		Failures []unresolved `json:"failures,omitempty"`
+	}{Items: []related{}}
+	for i := range images {
+		switch {
+		case fails[i] != nil:
+			ans.Failures = append(ans.Failures, *fails[i])
+		case found[i] != nil:
+			ans.Items = append(ans.Items, *found[i])
+		}
+	}
+	writeJSON(w, http.StatusOK, ans)
+}
+
+// relate reads the manifest of ref's digest. When it isn't an index, the
+// one its tag names may be the index it is in.
+func (s *server) relate(ctx context.Context, c *config, reg *registry, ref imageref.Ref) (*related, software.Reason, string) {
+	if reason, msg := s.unreadable(reg); reason != "" {
+		return nil, reason, msg
+	}
+	client, err := s.clients.get(reg, c.SecretsDir, s.now())
+	if err != nil {
+		reason, msg := s.whyNot(reg, err)
+		return nil, reason, msg
+	}
+	name, out := repoName(reg, ref.Path), &related{Platforms: []platformDigest{}}
+	m, err := client.manifest(ctx, name, ref.Digest)
+	if err == nil && len(m.Manifests) == 0 && ref.Tag != "" {
+		m, err = client.manifest(ctx, name, ref.Tag)
+		if missing(err) {
+			return out, "", "" // the tag is gone, the image isn't
+		}
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "can't look up an image's platforms", "registry", reg.ID, "image", ref.String(), "err", err)
+		reason, msg := s.whyNot(reg, err)
+		return nil, reason, msg
+	}
+	in := m.digest == ref.Digest
+	for _, d := range m.Manifests {
+		// BuildKit lists attestations as manifests of an unknown platform.
+		if d.Platform == nil || d.Platform.OS == "unknown" || !sha256RE.MatchString(d.Digest) || len(out.Platforms) == maxPlatforms {
+			continue
+		}
+		in = in || d.Digest == ref.Digest
+		out.Platforms = append(out.Platforms, platformDigest{d.Platform.String(), d.Digest})
+	}
+	if len(out.Platforms) == 0 || !in || !sha256RE.MatchString(m.digest) {
+		return &related{Platforms: []platformDigest{}}, "", "" // of one platform, or the tag moved on
+	}
+	out.Index = m.digest
+	return out, "", ""
 }

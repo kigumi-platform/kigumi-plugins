@@ -158,12 +158,12 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 			st.how, st.lost = "", k.tries > 0
 		} else {
 			for _, u := range k.uses {
-				i := have.images[u.pinned()]
+				i := have.images[u.Pinned()]
 				si := standingImage{use: u, entity: ref, kept: i}
 				if i != nil && i.known {
 					si.lines, si.known = judged(i, i.hits, u.Image), true
 				}
-				if p := u.pinned(); p == "" || !seen[p] {
+				if p := u.Pinned(); p == "" || !seen[p] {
 					if seen[p] = true; si.known {
 						v.knownImages++
 					} else {
@@ -228,18 +228,6 @@ func makeView(have records, m *matcher, key viewKey, now time.Time, before, afte
 		st.settle(w.failed, key.today)
 	}
 	return v
-}
-
-// pinned is the image by its digest, as sources take it; "" without one.
-func (u *use) pinned() string {
-	if u.Digest == "" {
-		return ""
-	}
-	name := u.Image
-	if c := strings.LastIndexByte(name, ':'); c > strings.LastIndexByte(name, '/') {
-		name = name[:c]
-	}
-	return name + "@" + u.Digest
 }
 
 // lines is until when each of fs is supported.

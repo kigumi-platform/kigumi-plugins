@@ -1,0 +1,276 @@
+{
+ "total": 4,
+ "p": 1,
+ "ps": 500,
+ "paging": {
+  "pageIndex": 1,
+  "pageSize": 500,
+  "total": 4
+ },
+ "effortTotal": 100,
+ "issues": [
+  {
+   "key": "dcd624d7-4c77-4e09-88b2-4ad776f9371e",
+   "rule": "python:S4790",
+   "severity": "CRITICAL",
+   "component": "payments-checkout:app.py",
+   "project": "payments-checkout",
+   "line": 7,
+   "hash": "87ba0106f962f9c0bd2929005eb37d96",
+   "textRange": {
+    "startLine": 7,
+    "endLine": 7,
+    "startOffset": 19,
+    "endOffset": 22
+   },
+   "flows": [],
+   "resolution": "WONTFIX",
+   "status": "RESOLVED",
+   "message": "Make sure that hashing data is safe here.",
+   "effort": "30min",
+   "debt": "30min",
+   "author": "",
+   "tags": [
+    "cwe",
+    "cryptography",
+    "former-hotspot"
+   ],
+   "comments": [
+    {
+     "key": "0cec67f8-5a70-4076-9d40-27f521341144",
+     "login": "admin",
+     "htmlText": "Only used for cache names",
+     "markdown": "Only used for cache names",
+     "updatable": false,
+     "createdAt": "2027-01-01T05:40:33+0000"
+    }
+   ],
+   "creationDate": "2027-01-01T05:40:05+0000",
+   "updateDate": "2027-01-01T05:40:33+0000",
+   "type": "VULNERABILITY",
+   "scope": "MAIN",
+   "quickFixAvailable": false,
+   "messageFormattings": [],
+   "codeVariants": [],
+   "cleanCodeAttribute": "TRUSTWORTHY",
+   "cleanCodeAttributeCategory": "RESPONSIBLE",
+   "impacts": [
+    {
+     "softwareQuality": "SECURITY",
+     "severity": "HIGH"
+    }
+   ],
+   "issueStatus": "ACCEPTED",
+   "prioritizedRule": false,
+   "fromSonarQubeUpdate": false,
+   "internalTags": [],
+   "linkedTicketStatus": "NOT_LINKED"
+  },
+  {
+   "key": "ff57fcb7-a4d1-4c2c-94c1-5c7d98c5d3ff",
+   "rule": "python:S2245",
+   "severity": "MAJOR",
+   "component": "payments-checkout:app.py",
+   "project": "payments-checkout",
+   "line": 15,
+   "hash": "da04edc6c10ed72b153cb586c121c367",
+   "textRange": {
+    "startLine": 15,
+    "endLine": 15,
+    "startOffset": 15,
+    "endOffset": 30
+   },
+   "flows": [],
+   "resolution": "FALSE-POSITIVE",
+   "status": "RESOLVED",
+   "message": "Make sure that using this pseudorandom number generator is safe here.",
+   "effort": "10min",
+   "debt": "10min",
+   "author": "",
+   "tags": [
+    "cwe",
+    "cryptography",
+    "former-hotspot"
+   ],
+   "comments": [
+    {
+     "key": "4d56abd8-f6eb-45b0-a4c1-90b6a3b0069b",
+     "login": "admin",
+     "htmlText": "The command is a constant",
+     "markdown": "The command is a constant",
+     "updatable": false,
+     "createdAt": "2027-01-01T05:40:34+0000"
+    }
+   ],
+   "creationDate": "2027-01-01T05:40:05+0000",
+   "updateDate": "2027-01-01T05:40:34+0000",
+   "type": "VULNERABILITY",
+   "scope": "MAIN",
+   "quickFixAvailable": false,
+   "messageFormattings": [],
+   "codeVariants": [],
+   "cleanCodeAttribute": "TRUSTWORTHY",
+   "cleanCodeAttributeCategory": "RESPONSIBLE",
+   "impacts": [
+    {
+     "softwareQuality": "SECURITY",
+     "severity": "MEDIUM"
+    }
+   ],
+   "issueStatus": "FALSE_POSITIVE",
+   "prioritizedRule": false,
+   "fromSonarQubeUpdate": false,
+   "internalTags": [],
+   "linkedTicketStatus": "NOT_LINKED"
+  },
+  {
+   "key": "a8b7183c-aa48-4738-8cdf-a3438b916838",
+   "rule": "secrets:S6290",
+   "severity": "BLOCKER",
+   "component": "payments-checkout:settings.py",
+   "project": "payments-checkout",
+   "line": 2,
+   "hash": "ac2f2a74137744eb4a6cfdf86888d1c9",
+   "textRange": {
+    "startLine": 2,
+    "endLine": 2,
+    "startOffset": 14,
+    "endOffset": 54
+   },
+   "flows": [],
+   "status": "OPEN",
+   "message": "Make sure this AWS Secret Access Key gets revoked, changed, and removed from the code.",
+   "effort": "30min",
+   "debt": "30min",
+   "author": "",
+   "tags": [
+    "cwe",
+    "secret"
+   ],
+   "comments": [],
+   "creationDate": "2027-01-01T05:40:05+0000",
+   "updateDate": "2027-01-01T05:40:05+0000",
+   "type": "VULNERABILITY",
+   "scope": "MAIN",
+   "quickFixAvailable": false,
+   "messageFormattings": [],
+   "codeVariants": [],
+   "cleanCodeAttribute": "TRUSTWORTHY",
+   "cleanCodeAttributeCategory": "RESPONSIBLE",
+   "impacts": [
+    {
+     "softwareQuality": "SECURITY",
+     "severity": "BLOCKER"
+    }
+   ],
+   "issueStatus": "OPEN",
+   "prioritizedRule": false,
+   "fromSonarQubeUpdate": false,
+   "internalTags": [],
+   "linkedTicketStatus": "NOT_LINKED"
+  },
+  {
+   "key": "98382818-389b-4628-b237-d24e68e4639b",
+   "rule": "python:S2068",
+   "severity": "MAJOR",
+   "component": "payments-checkout:settings.py",
+   "project": "payments-checkout",
+   "line": 3,
+   "hash": "d5781cd28fce4415775d42ba0e01d594",
+   "textRange": {
+    "startLine": 3,
+    "endLine": 3,
+    "startOffset": 0,
+    "endOffset": 27
+   },
+   "flows": [],
+   "status": "OPEN",
+   "message": "\"password\" detected here, review this potentially hard-coded credential.",
+   "effort": "30min",
+   "debt": "30min",
+   "author": "",
+   "tags": [
+    "cwe",
+    "secret",
+    "former-hotspot"
+   ],
+   "comments": [],
+   "creationDate": "2027-01-01T05:40:05+0000",
+   "updateDate": "2027-01-01T05:40:05+0000",
+   "type": "VULNERABILITY",
+   "scope": "MAIN",
+   "quickFixAvailable": false,
+   "messageFormattings": [],
+   "codeVariants": [],
+   "cleanCodeAttribute": "TRUSTWORTHY",
+   "cleanCodeAttributeCategory": "RESPONSIBLE",
+   "impacts": [
+    {
+     "softwareQuality": "SECURITY",
+     "severity": "MEDIUM"
+    }
+   ],
+   "issueStatus": "OPEN",
+   "prioritizedRule": false,
+   "fromSonarQubeUpdate": false,
+   "internalTags": [],
+   "linkedTicketStatus": "NOT_LINKED"
+  }
+ ],
+ "components": [
+  {
+   "key": "payments-checkout:app.py",
+   "enabled": true,
+   "qualifier": "FIL",
+   "name": "app.py",
+   "longName": "app.py",
+   "path": "app.py"
+  },
+  {
+   "key": "payments-checkout",
+   "enabled": true,
+   "qualifier": "TRK",
+   "name": "Checkout",
+   "longName": "Checkout"
+  },
+  {
+   "key": "payments-checkout:settings.py",
+   "enabled": true,
+   "qualifier": "FIL",
+   "name": "settings.py",
+   "longName": "settings.py",
+   "path": "settings.py"
+  }
+ ],
+ "rules": [
+  {
+   "key": "python:S2245",
+   "name": "Pseudorandom number generators (PRNGs) should not be used in security contexts",
+   "lang": "py",
+   "status": "READY",
+   "langName": "Python"
+  },
+  {
+   "key": "secrets:S6290",
+   "name": "Amazon Web Services credentials should not be disclosed",
+   "lang": "secrets",
+   "status": "READY",
+   "langName": "Secrets"
+  },
+  {
+   "key": "python:S4790",
+   "name": "Weak hashing algorithms should not be used",
+   "lang": "py",
+   "status": "READY",
+   "langName": "Python"
+  },
+  {
+   "key": "python:S2068",
+   "name": "Credentials should not be hard-coded",
+   "lang": "py",
+   "status": "READY",
+   "langName": "Python"
+  }
+ ],
+ "facets": []
+}

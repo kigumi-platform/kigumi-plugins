@@ -25,8 +25,8 @@ const (
 )
 
 const manifest = `{
-  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test, and has made-up deployments and software",
-  "provides": ["deployment-source.v1", "software-source.v1"],
+  "apiVersion": "kigumi/v1", "name": "load-events", "version": "0.1.0", "description": "Publishes events for the load test, and has made-up deployments, software and security problems",
+  "provides": ["deployment-source.v1", "software-source.v1", "security-source.v1"],
   "configSchema": {"type": "object", "additionalProperties": false, "required": ["control"], "properties": {"control": {"type": "string", "description": "The socket it takes orders on"}}},
   "events": {"publishes": [{"type": "load-events.tick.v1", "description": "Nothing happened", "visibility": "browser"}]}
 }`
@@ -90,6 +90,9 @@ func servePlugin() error {
 		case "POST /_kigumi/cap/software-source.v1/software/query":
 			time.Sleep(toolTakes)
 			softwareQuery(w, r)
+		case "POST /_kigumi/cap/security-source.v1/findings/query":
+			time.Sleep(toolTakes)
+			problemQuery(w, r)
 		default:
 			http.NotFound(w, r)
 		}

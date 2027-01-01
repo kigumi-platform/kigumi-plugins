@@ -1,0 +1,181 @@
+{
+ "component": {
+  "key": "payments-checkout",
+  "name": "Checkout",
+  "qualifier": "TRK",
+  "measures": [
+   {
+    "metric": "duplicated_lines_density",
+    "value": "0.0",
+    "bestValue": true
+   },
+   {
+    "metric": "software_quality_security_rating",
+    "value": "5.0",
+    "bestValue": false
+   },
+   {
+    "metric": "new_software_quality_reliability_rating",
+    "period": {
+     "index": 1,
+     "value": "3.0",
+     "bestValue": false
+    }
+   },
+   {
+    "metric": "new_coverage",
+    "period": {
+     "index": 1,
+     "value": "33.3",
+     "bestValue": false
+    }
+   },
+   {
+    "metric": "new_software_quality_reliability_issues",
+    "period": {
+     "index": 1,
+     "value": "1",
+     "bestValue": false
+    }
+   },
+   {
+    "metric": "software_quality_security_issues",
+    "value": "2",
+    "bestValue": false
+   },
+   {
+    "metric": "new_software_quality_security_issues",
+    "period": {
+     "index": 1,
+     "value": "0",
+     "bestValue": true
+    }
+   },
+   {
+    "metric": "new_software_quality_security_rating",
+    "period": {
+     "index": 1,
+     "value": "1.0",
+     "bestValue": true
+    }
+   },
+   {
+    "metric": "quality_gate_details",
+    "value": "{\"level\":\"ERROR\",\"conditions\":[{\"metric\":\"new_coverage\",\"op\":\"LT\",\"period\":1,\"error\":\"80\",\"actual\":\"33.3\",\"level\":\"ERROR\"},{\"metric\":\"new_duplicated_lines_density\",\"op\":\"GT\",\"period\":1,\"error\":\"3\",\"actual\":\"0.0\",\"level\":\"OK\"},{\"metric\":\"new_violations\",\"op\":\"GT\",\"period\":1,\"error\":\"0\",\"actual\":\"1\",\"level\":\"ERROR\"}],\"ignoredConditions\":false}"
+   },
+   {
+    "metric": "sqale_rating",
+    "value": "1.0",
+    "bestValue": true
+   },
+   {
+    "metric": "bugs",
+    "value": "2",
+    "bestValue": false
+   },
+   {
+    "metric": "software_quality_reliability_issues",
+    "value": "2",
+    "bestValue": false
+   },
+   {
+    "metric": "new_violations",
+    "period": {
+     "index": 1,
+     "value": "1",
+     "bestValue": false
+    }
+   },
+   {
+    "metric": "ncloc",
+    "value": "88"
+   },
+   {
+    "metric": "software_quality_reliability_rating",
+    "value": "3.0",
+    "bestValue": false
+   },
+   {
+    "metric": "coverage",
+    "value": "36.9",
+    "bestValue": false
+   },
+   {
+    "metric": "reliability_rating",
+    "value": "3.0",
+    "bestValue": false
+   },
+   {
+    "metric": "code_smells",
+    "value": "0",
+    "bestValue": true
+   },
+   {
+    "metric": "new_lines",
+    "period": {
+     "index": 1,
+     "value": "49"
+    }
+   },
+   {
+    "metric": "security_rating",
+    "value": "5.0",
+    "bestValue": false
+   },
+   {
+    "metric": "violations",
+    "value": "4",
+    "bestValue": false
+   },
+   {
+    "metric": "alert_status",
+    "value": "ERROR"
+   },
+   {
+    "metric": "new_software_quality_maintainability_rating",
+    "period": {
+     "index": 1,
+     "value": "1.0",
+     "bestValue": true
+    }
+   },
+   {
+    "metric": "new_software_quality_maintainability_issues",
+    "period": {
+     "index": 1,
+     "value": "0",
+     "bestValue": true
+    }
+   },
+   {
+    "metric": "software_quality_maintainability_issues",
+    "value": "0",
+    "bestValue": true
+   },
+   {
+    "metric": "vulnerabilities",
+    "value": "2",
+    "bestValue": false
+   },
+   {
+    "metric": "software_quality_maintainability_rating",
+    "value": "1.0",
+    "bestValue": true
+   },
+   {
+    "metric": "new_duplicated_lines_density",
+    "period": {
+     "index": 1,
+     "value": "0.0",
+     "bestValue": true
+    }
+   }
+  ]
+ },
+ "period": {
+  "index": 1,
+  "mode": "PREVIOUS_VERSION",
+  "date": "2027-01-01T05:40:40+0000",
+  "parameter": "1.1.0"
+ }
+}

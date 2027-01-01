@@ -212,6 +212,7 @@ kigumi adds these to `/_kigumi/metrics` with `plugin="registry"`, together with 
 | `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `read`), `failed` or `unreachable` |
 | `registry_software_reads_total` | counter | `registry`, `result` | Reads of an image's [software](docs/software.md): `ok`, or [why not](docs/software.md#why-software-is-missing) |
 | `registry_image_resolves_total` | counter | `registry`, `result` | Tags whose digest was looked up: `ok`, `not_found`, `refused` or `unavailable` |
+| `registry_image_relates_total` | counter | `registry`, `result` | Images whose platforms were looked up: `ok`, `not_found`, `refused` or `unavailable` |
 | `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
 | `registry_publish_backlog` | gauge | | Events made and not yet published to core. A backlog that grows means core can't take them |
 | `registry_kept_bytes` | gauge | | About how many bytes the events kept take, of `maxKeptBytes` |

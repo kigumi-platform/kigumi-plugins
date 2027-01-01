@@ -192,19 +192,14 @@ func (s *server) mount(ctx context.Context) (string, error) {
 	if m != "" {
 		return m, nil
 	}
-	var list []struct{ Name, Mount string }
-	if err := s.calls().JSON(ctx, core.Request{Path: "/_kigumi/plugins", MaxAnswer: 4 << 20}, &list); err != nil {
-		return "", fmt.Errorf("/_kigumi/plugins: %w", err)
+	m, err := s.calls().Mount(ctx, s.name)
+	if err != nil {
+		return "", err
 	}
-	for _, p := range list {
-		if p.Name == s.name && strings.HasPrefix(p.Mount, "/") {
-			s.mu.Lock()
-			s.mounted = p.Mount
-			s.mu.Unlock()
-			return p.Mount, nil
-		}
-	}
-	return "", errors.New("/_kigumi/plugins does not list this plugin's mount")
+	s.mu.Lock()
+	s.mounted = m
+	s.mu.Unlock()
+	return m, nil
 }
 
 // notifyCreated tells a service account's team that someone made it a

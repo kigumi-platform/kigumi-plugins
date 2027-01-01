@@ -77,7 +77,12 @@ The plugins in this repository take it from the folder next to them instead, wit
 | [`facts`](docs/providing.md#facts) | Offers facts about entities, such as for scorecards. |
 | [`software`](docs/providing.md#software) | Tells what software images and services contain. |
 | [`sbom`](docs/providing.md#sbom) | Reads SBOMs. |
+| [`findings`](docs/providing.md#findings) | Tells which security problems a tool found. |
+| [`scanfile`](docs/providing.md#scanfile) | Reads the files of security scanners. |
 | [`imageref`](docs/providing.md#imageref) | Reads the names of images. |
+| [`running`](docs/providing.md#running) | Finds which images each service runs. |
+| [`toolprojects`](docs/providing.md#toolprojects) | Connects entities to the projects of a tool, and reads those. |
+| [`download`](docs/providing.md#download) | Reads a public list when it changed. |
 | [`workflowsecrets`](docs/providing.md#workflowsecrets) | Finds where the secrets a Workflow names are kept, for its runs. |
 | [`workflowfields`](docs/providing.md#workflowfields) | Reads and checks a Workflow's entity and picker fields. |
 | [`workflowruns`](docs/providing.md#workflowruns) | Holds what every workflow engine does alike. |

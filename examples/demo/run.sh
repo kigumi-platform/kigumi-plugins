@@ -138,9 +138,11 @@ fi
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
 # scm sends forge's API, which takes any; forge-read is what registry reads
-# forge's images with, which forge's token service checks.
-(umask 077 && mkdir -p data/scm-secrets data/registry-secrets)
-for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook data/registry-secrets/forge-read; do
+# forge's images with, which forge's token service checks; forge-read and
+# forge-hook of sonarqube and dependencytrack do the same for what it answers
+# as those.
+(umask 077 && mkdir -p data/scm-secrets data/registry-secrets data/sonarqube-secrets data/dependencytrack-secrets)
+for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook data/registry-secrets/forge-read data/sonarqube-secrets/forge-hook data/sonarqube-secrets/forge-read data/dependencytrack-secrets/forge-hook data/dependencytrack-secrets/forge-read; do
 	[ -s "$f" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$f")
 done
 
@@ -179,8 +181,9 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore && go build -o ../data/bin/forge ./forge && go build -o ../data/bin/eoldates ./eoldates)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore && go build -o ../data/bin/forge ./forge && go build -o ../data/bin/eoldates ./eoldates && go build -o ../data/bin/scanner ./scanner)
 data/bin/eoldates -out data/dates.json # until when software is supported, for end-of-life
+data/bin/scanner -lists data # which made-up problems are attacked, for security
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
@@ -215,11 +218,12 @@ fi
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= forge_pid= openbao_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= forge_pid= scanner_pid= openbao_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
 	[ -n "$kigumi_pid" ] && kill "$kigumi_pid" 2>/dev/null && wait "$kigumi_pid" 2>/dev/null
+	[ -n "$scanner_pid" ] && kill "$scanner_pid" 2>/dev/null && wait "$scanner_pid" 2>/dev/null
 	[ -n "$dagu_pid" ] && kill "$dagu_pid" 2>/dev/null && wait "$dagu_pid" 2>/dev/null
 	[ -n "$dex_pid" ] && kill "$dex_pid" 2>/dev/null && wait "$dex_pid" 2>/dev/null
 	[ -n "$githttp_pid" ] && kill "$githttp_pid" 2>/dev/null && wait "$githttp_pid" 2>/dev/null
@@ -350,14 +354,24 @@ auditstore_pid=$!
 # certificate of its own in data/forge, which scm trusts (caFile). scm reads
 # acme/platform's branches and pull requests from it; asked on /-/push,
 # /-/pull or /-/image, it sends the webhook a real one would, to scm or
-# registry through core, which start Workflows' triggers
+# registry through core, on /-/analysis SonarQube's, and on /-/sbom Dependency-Track's, which start Workflows' triggers
 # (git-catalog/workflows.yaml). State in memory: a restart starts over.
 data/bin/forge --listen 127.0.0.1:8097 --tls-dir data/forge \
 	--scm-hook http://127.0.0.1:8080/api/_cap/scm.v1/hosts/forge/hooks --scm-secret-file data/scm-secrets/forge-hook \
 	--registry-hook http://127.0.0.1:8080/api/_cap/registry.v1/registries/forge/hooks --registry-secret-file data/registry-secrets/forge-hook \
 	--registry-read-file data/registry-secrets/forge-read \
+	--sonarqube-hook http://127.0.0.1:8080/api/_cap/security-source.v1@sonarqube/tools/forge/hooks --sonarqube-secret-file data/sonarqube-secrets/forge-hook \
+	--sonarqube-read-file data/sonarqube-secrets/forge-read \
+	--dependencytrack-hook http://127.0.0.1:8080/api/_cap/security-source.v1@dependencytrack/tools/forge/hooks --dependencytrack-secret-file data/dependencytrack-secrets/forge-hook \
+	--dependencytrack-read-file data/dependencytrack-secrets/forge-read \
 	>data/forge.log 2>&1 &
 forge_pid=$!
+
+# scanner: a stand-in for a security scanner in a scheduled job. It asks
+# security which images run, scans those at forge, and sends what it found to
+# scan-upload, as the service account image-scanner. All of it is made up.
+data/bin/scanner >data/scanner.log 2>&1 &
+scanner_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and

@@ -1,0 +1,60 @@
+{
+ "name": "dev-receipts",
+ "version": "1.4.0",
+ "classifier": "CONTAINER",
+ "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+ "tags": [],
+ "lastBomImport": 1798785307902,
+ "lastBomImportFormat": "CycloneDX 1.5",
+ "lastInheritedRiskScore": 0.0,
+ "lastVulnerabilityAnalysis": 1798785309276,
+ "isLatest": false,
+ "active": true,
+ "metrics": {
+  "critical": 0,
+  "high": 0,
+  "medium": 0,
+  "low": 0,
+  "unassigned": 0,
+  "kev": 0,
+  "vulnerabilities": 0,
+  "vulnerableComponents": 0,
+  "components": 3,
+  "suppressed": 0,
+  "findingsTotal": 0,
+  "findingsAudited": 0,
+  "findingsUnaudited": 0,
+  "inheritedRiskScore": 0.0,
+  "policyViolationsFail": 1,
+  "policyViolationsWarn": 1,
+  "policyViolationsInfo": 0,
+  "policyViolationsTotal": 2,
+  "policyViolationsAudited": 0,
+  "policyViolationsUnaudited": 2,
+  "policyViolationsSecurityTotal": 0,
+  "policyViolationsSecurityAudited": 0,
+  "policyViolationsSecurityUnaudited": 0,
+  "policyViolationsLicenseTotal": 2,
+  "policyViolationsLicenseAudited": 0,
+  "policyViolationsLicenseUnaudited": 2,
+  "policyViolationsOperationalTotal": 0,
+  "policyViolationsOperationalAudited": 0,
+  "policyViolationsOperationalUnaudited": 0,
+  "firstOccurrence": 1798785310570,
+  "lastOccurrence": 1798785310570
+ },
+ "versions": [
+  {
+   "uuid": "1c00724e-ca0e-4f57-9770-301f3ce48336",
+   "version": "1.4.0",
+   "isLatest": false,
+   "active": true
+  },
+  {
+   "uuid": "44554e91-f347-42e5-8c7a-d9325339b155",
+   "version": "1.5.0",
+   "isLatest": true,
+   "active": true
+  }
+ ]
+}

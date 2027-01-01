@@ -27,7 +27,7 @@ To find out what your services run, it needs these two:
 - **One that knows deployments,** such as [deployment-source-argocd](../deployment-source-argocd/README.md) or [deployment-source-workflows](../deployment-source-workflows/README.md).
 - **[registry](../registry/README.md),** set up to read your container registries. It reads the images' [SBOMs](../registry/docs/software.md).
 
-For databases and clusters that have no image, add [software-source-prometheus](../software-source-prometheus/README.md). It finds their versions in your metrics. For anything else without an image, CI can send an SBOM to [software-source-upload](../software-source-upload/README.md).
+For databases and clusters that have no image, add [software-source-prometheus](../software-source-prometheus/README.md). It finds their versions in your metrics. For anything else without an image, CI can send an SBOM to [scan-upload](../scan-upload/README.md).
 
 The guide [End of life](../guides/end-of-life.md) goes on from here: your own dates, a scorecard, and moving teams off old software.
 
@@ -138,7 +138,7 @@ A component is as good as the worst of what its instances run. Entities with the
 
 A tag can be moved to another image. So its digest is looked up when a deployment is first seen, and kept while that deployment is live.
 
-For an image, a list its registry has comes before one that [somebody sent](../software-source-upload/README.md#how-far-to-trust-it). The entity's page names who sent one.
+For an image, a list its registry has comes before one that [somebody sent](../scan-upload/README.md#how-far-to-trust-it). The entity's page names who sent one.
 
 When a source doesn't answer, what was known stays for [`maxAgeDays`](#configuration). After that it is not known. It never becomes "ended" or "supported" because something is down.
 
@@ -170,7 +170,7 @@ Some software is listed and doesn't count, such as a small helper program built 
 
 The card **End of life** has what ends first, where it runs and which version to move to. **See all software** opens the rest: what doesn't count and why, the images, and everything inside them for those who have [the permission](#what-it-may-read).
 
-A badge beside the entity's kind tells when something is out of support or ends soon. Place both with their names, `end-of-life/summary` and `end-of-life/support`:
+A badge beside the entity's kind tells when something is out of support or ends soon. Its hover text names the most urgent, and how many more there are. Place both with their names, `end-of-life/summary` and `end-of-life/support`:
 
 ```yaml
 # the catalog plugin's config
@@ -192,14 +192,15 @@ The page has everything a person can read, most urgent first. Filter it by team,
 
 | Tab | What it lists |
 |---|---|
-| **By software** | Each version, with how many entities and which teams run it |
-| **By entity** | Each component and resource with its software. With an environment chosen, its instances there |
+| **Software** | Each version, with how many services and which teams run it |
+| **Services** | Each component and resource with its software. With an environment chosen, its instances there |
 | **Not known** | What has no result, and why |
 | **Allowed longer** | What your company supports for longer than its vendor does |
+| **Teams** | How many services of each team have each status, today or on a day you choose |
 
-**Over time** has how many entities had each status on each of the last 90 days. Choose a status above it to see its line alone. It starts on the day you add the plugin. An entity's team and system are those of today.
+**Over time** has how many services had each status on each of the last 90 days. Choose a status above it to see its line alone. It starts on the day you add the plugin. A service's team and system are those of today.
 
-**Download CSV** has every row of the tab you are on, with the same filters.
+**Download CSV** has every row of the tab you are on, with the same filters. On **Teams** it is a report by team, for example for an audit.
 
 ### In the calendar
 

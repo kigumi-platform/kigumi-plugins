@@ -1,0 +1,24 @@
+# Sends the SBOM of a service that isn't built as an image, on each release.
+# The job signs in with its own short-lived token, so no secret is stored:
+# ../../auth-token/docs/ci-tokens.md tells how to let it.
+name: sbom
+on:
+  push: {branches: [main]}
+permissions:
+  contents: read
+  id-token: write
+env:
+  KIGUMI: https://kigumi.example.com
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: List the software
+        run: syft scan dir:. --output spdx-json=sbom.json   # install Syft and the kigumi CLI in the runner first
+      - name: Send it
+        run: |
+          TOKEN=$(kigumi auth exchange --server "$KIGUMI" --github-actions --audience "$KIGUMI" --service-account serviceaccount:default/receipts-ci)
+          gzip --keep sbom.json
+          curl --fail-with-body --retry 5 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" \
+            --data-binary @sbom.json.gz "$KIGUMI/api/scan-upload/sboms?entity=component:default/receipts"

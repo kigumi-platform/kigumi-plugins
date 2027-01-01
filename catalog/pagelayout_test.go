@@ -453,7 +453,7 @@ func TestTones(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{"entityPage": {
 	  "layouts": [{"name": "a", "cards": [{"ref": "catalog/metadata", "tone": "warning"}]}],
 	  "tones": [
-	    {"name": "prod", "match": {"lifecycles": ["production"]}, "tone": "danger", "bar": true, "badge": "env: prod",
+	    {"name": "prod", "match": {"lifecycles": ["production"]}, "tone": "danger", "bar": true, "badge": "Prod", "icon": "cloud", "subject": "Environment",
 	     "banner": "Production: <changes> page someone."},
 	    {"name": "rest", "tone": "info"}
 	  ]}}`))
@@ -469,7 +469,7 @@ func TestTones(t *testing.T) {
 	b := page("/catalog/component/default/payments") // production
 	for _, want := range []string{
 		`<kigumi-shell tone="danger">`,
-		`<span class="k-badge" title="Lifecycle">production</span> <span class="k-badge k-tone-danger">env: prod</span>`,
+		`<span class="k-badge" title="Lifecycle: Production"><svg aria-hidden="true"><use href="/catalog/assets/kinds.svg#lifecycle"/></svg><span class="k-sr">Lifecycle: </span>Production</span> <span class="k-badge k-tone-danger" title="Environment: Prod"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-cloud"/></svg><span class="k-sr">Environment: </span>Prod</span>`,
 		`<p class="k-banner k-tone-danger" role="note">Production: &lt;changes&gt; page someone.</p>`,
 		`<nav class="k-tabs k-tone-danger" aria-label="Entity" data-entity="component:default/`,
 		`<section class="card card-medium k-tone-warning" aria-label="Metadata">`, // the layout's, independent of the tone
@@ -495,7 +495,7 @@ func TestTones(t *testing.T) {
 	s.tones.Store(&[]toneRule{})
 	b = page("/catalog/component/default/payments")
 	if strings.Contains(b, `class="tone-line`) || strings.Contains(b, `role="note"`) || strings.Contains(b, `k-tabs k-tone`) ||
-		!strings.Contains(b, `<span class="k-badge" title="Lifecycle">production</span>`) {
+		!strings.Contains(b, `<span class="k-badge" title="Lifecycle: Production"><svg aria-hidden="true"><use href="/catalog/assets/kinds.svg#lifecycle"/></svg><span class="k-sr">Lifecycle: </span>Production</span>`) {
 		t.Error("no tone: plain header and lifecycle badge")
 	}
 
@@ -508,6 +508,9 @@ func TestTones(t *testing.T) {
 		"owner":       {`"tones": [{"name": "a", "tone": "ok", "match": {"owners": ["a/b/c"]}}]`, "tone a.match.owners"},
 		"banner":      {`"tones": [{"name": "a", "tone": "ok", "banner": "` + strings.Repeat("x", 201) + `"}]`, "banner: longer than 200"},
 		"badge":       {`"tones": [{"name": "a", "tone": "ok", "badge": "` + strings.Repeat("x", 31) + `"}]`, "badge: longer than 30"},
+		"icon":        {`"tones": [{"name": "a", "tone": "ok", "badge": "x", "icon": "nope"}]`, `icon: "nope" is not one of kigumi's icons`},
+		"icon alone":  {`"tones": [{"name": "a", "tone": "ok", "icon": "cloud"}]`, "which is not set"},
+		"subject":     {`"tones": [{"name": "a", "tone": "ok", "badge": "x", "subject": "` + strings.Repeat("x", 25) + `"}]`, "subject: longer than 24"},
 		"layout tone": {`"layouts": [{"name": "a", "tone": "ok"}]`, "unknown field"},
 		"card tone":   {`"layouts": [{"name": "a", "cards": [{"ref": "argo/x", "tone": "red"}]}]`, "tone must be info"},
 		"tab tone":    {`"layouts": [{"name": "a", "tabs": [{"ref": "argo/x", "tone": "ok"}]}]`, "tabs have no tone"},
@@ -750,7 +753,7 @@ func TestHeaderBadges(t *testing.T) {
 		s.headBadges.Store(&c.Badges)
 		return get(s, "/catalog/component/default/payments", "X-Kigumi-Identity", "user-token").Body.String()
 	}
-	const level, risk, script = `<span data-badge="scorecards/level"></span>`, `<span data-badge="risk/tier"></span>`, "/assets/badges.js"
+	const level, risk, script = `<span data-badge="scorecards/level" data-badge-subject></span>`, `<span data-badge="risk/tier" data-badge-subject></span>`, "/assets/badges.js"
 	if b := page(`"badges": ["scorecards/level"]`); !strings.Contains(b, level) || !strings.Contains(b, script) {
 		t.Error("the badge is not in the header")
 	}

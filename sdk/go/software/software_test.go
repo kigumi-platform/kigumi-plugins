@@ -13,6 +13,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/subjects"
 	"kigumi.sadman.xyz/kigumi/spec"
 	"kigumi.sadman.xyz/kigumi/spec/openapitest"
 )
@@ -37,10 +38,10 @@ func rig(t *testing.T, s *Source) func(who, body string) *httptest.ResponseRecor
 		who := r.Header.Get("X-Kigumi-Identity")
 		if !strings.HasSuffix(r.URL.Path, "/authorize") {
 			if strings.HasSuffix(r.URL.Path, "/secret") {
-				writeError(w, http.StatusNotFound, "not_found", "no such entity")
+				subjects.WriteError(w, http.StatusNotFound, "not_found", "no such entity")
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": map[string]any{"name": "app", "namespace": "default"}, "spec": map[string]any{}})
+			subjects.WriteJSON(w, http.StatusOK, map[string]any{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": map[string]any{"name": "app", "namespace": "default"}, "spec": map[string]any{}})
 			return
 		}
 		var in struct{ Checks []authz.Check }
@@ -50,7 +51,7 @@ func rig(t *testing.T, s *Source) func(who, body string) *httptest.ResponseRecor
 			res = append(res, map[string]bool{"allow": who == "plugin" && c.Permission == "software-source.image.read" && c.Resource == nil ||
 				who == "alice" && c.Permission == "software-source.software.read" && c.Resource != nil})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"results": res})
+		subjects.WriteJSON(w, http.StatusOK, map[string]any{"results": res})
 	}))
 	t.Cleanup(core.Close)
 	s.Authz = &authz.Client{Core: core.URL, Token: token, Required: true}

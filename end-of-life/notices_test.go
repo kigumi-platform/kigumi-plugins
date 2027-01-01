@@ -91,7 +91,7 @@ func TestNotices(t *testing.T) {
 		m.owners["component:default/api"] = "group:default/shop"
 		w.cat.entities = append(w.cat.entities, thing("Component", "api", nil))
 		w.live["component:default/api"] = deployedAs("1", "1.0", img("ghcr.io/acme/web:1.0", digest("a")))
-		w.s.pending.add(&w.s.pending.entities, "component:default/api")
+		w.s.pending.Entity("component:default/api")
 		w.step()
 		m.want("the same version again", m.round(48*time.Hour))
 		// To another team it is.
@@ -145,12 +145,12 @@ func TestNoticesTogether(t *testing.T) {
 	w.step()
 	got := m.round(0)
 	m.want("two versions", got, "2 versions you run aren't supported any more&PHP 7.4&PHP 7.3")
-	if link, _ := m.got[0]["link"].(string); link != "" && !strings.Contains(link, "owner=group") {
+	if link, _ := m.got[0]["link"].(string); !strings.HasPrefix(link, "/end-of-life/?") || !strings.Contains(link, "owner=group") {
 		t.Errorf("link %q", link)
 	}
 	w.live[dev] = deployedAs("1", "1.0", img("ghcr.io/acme/web:3.0", digest("c")))
 	w.contents[digest("c")] = php("7.2.1")
-	w.s.pending.add(&w.s.pending.runs, dev)
+	w.s.pending.Run(dev)
 	w.step()
 	m.want("a few hours later", m.round(3*time.Hour))
 	m.want("the next day", m.round(20*time.Hour), "PHP 7.2 isn't supported any more")

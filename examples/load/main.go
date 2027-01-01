@@ -204,6 +204,12 @@ func run(ctx context.Context, o options) (*report, error) {
 	}
 	r.set("start.endOfLife", time.Since(began))
 	r.goal("How long everything that runs is supported is known within 10 minutes of the start", time.Since(began), 10*time.Minute)
+	say("waiting for what to fix first")
+	if err := s.problemsKnown(ctx, float64(c.counts["Component"])); err != nil {
+		return fail("security", err)
+	}
+	r.set("start.security", time.Since(began))
+	r.goal("What to fix first is known for everything within 15 minutes of the start", time.Since(began), 15*time.Minute)
 	mem := &memory{}
 	go mem.follow(ctx, s.pids())
 	defer func() { _, r.Memory = mem.read() }()

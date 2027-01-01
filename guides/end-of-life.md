@@ -8,7 +8,7 @@ The plugin needs to know which images are live, and what is inside them. [Turn o
 
 Then open **End of life** and look at two tabs:
 
-- **By software** has each version, the most urgent first, with the teams that run it.
+- **Software** has each version, the most urgent first, with the teams that run it.
 - **Not known** has what couldn't be looked at, and why. Work on this first. A service in this list isn't fine. Nobody knows.
 
 ## 2. Set your own dates
@@ -80,7 +80,7 @@ Remove the line when your own dates are in. [Notifications](../end-of-life/READM
 
 Say Node.js 20 ends in four months.
 
-1. On **By software**, open Node.js 20. You see the services and teams.
+1. On **Software**, open Node.js 20. You see the services and teams.
 2. If four months are too short, add a `SoftwareSupport` with the day you agreed on, and a `link` to the migration guide. The link shows on every service it is about.
 3. Set a [goal](scorecards.md#3-bring-it-in) on the scorecard with the same day. Owners who aren't there yet hear about it.
 4. When a team deploys an image with the new version, its service leaves the list within seconds.

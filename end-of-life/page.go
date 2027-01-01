@@ -278,21 +278,33 @@ func (p *seen) unit(u *unit) unitJSON {
 }
 
 type trendDay struct {
-	Day     string `json:"day"`
-	Ended   int    `json:"ended"`
-	Soon    int    `json:"endingSoon"`
-	Unknown int    `json:"unknown"`
-	All     int    `json:"entities"`
+	Day string `json:"day"`
+	stateCounts
+}
+
+// stateCounts are how many entities are in each state.
+type stateCounts struct {
+	Ended   int `json:"ended"`
+	Soon    int `json:"endingSoon"`
+	Unknown int `json:"unknown"`
+	All     int `json:"entities"`
 
 	Supported int `json:"supported"`
 	Security  int `json:"securityOnly"`
 	NoEnd     int `json:"noEndAnnounced"`
 }
 
-// of is d's number for state, or nil for one that isn't a state.
-func (d *trendDay) of(state string) *int {
-	return map[string]*int{stateEnded: &d.Ended, stateSoon: &d.Soon, stateUnknown: &d.Unknown,
-		stateSupported: &d.Supported, stateSecurity: &d.Security, stateNoEnd: &d.NoEnd}[state]
+// of is c's number for state, or nil for one that isn't a state.
+func (c *stateCounts) of(state string) *int {
+	return map[string]*int{stateEnded: &c.Ended, stateSoon: &c.Soon, stateUnknown: &c.Unknown,
+		stateSupported: &c.Supported, stateSecurity: &c.Security, stateNoEnd: &c.NoEnd}[state]
+}
+
+func (c *stateCounts) add(state string, n int) {
+	c.All += n
+	if of := c.of(state); of != nil {
+		*of += n
+	}
 }
 
 // trend is how the units stood on each day, from the first one noted, at
@@ -310,13 +322,6 @@ func (s *server) trend(units []*unit, today string) []trendDay {
 	}
 	// What changes on each day, summed up after.
 	first := trendDays - 1
-	add := func(i int, state string, n int) {
-		d := &days[i]
-		d.All += n
-		if of := d.of(state); of != nil {
-			*of += n
-		}
-	}
 	s.recMu.Lock()
 	defer s.recMu.Unlock()
 	for _, u := range units {
@@ -330,9 +335,9 @@ func (s *server) trend(units []*unit, today string) []trendDay {
 				i = 0 // before the first day shown
 			}
 			if had {
-				add(i, was, -1)
+				days[i].add(was, -1)
 			}
-			add(i, h.state, 1)
+			days[i].add(h.state, 1)
 			was, had, first = h.state, true, min(first, i)
 		}
 	}
@@ -344,6 +349,101 @@ func (s *server) trend(units []*unit, today string) []trendDay {
 		}
 	}
 	return days[first:]
+}
+
+type teamDay struct {
+	Owner *refJSON `json:"owner,omitempty"` // nil for what nobody owns
+	stateCounts
+}
+
+func (t *teamDay) owner() string {
+	if t.Owner == nil {
+		return ""
+	}
+	return t.Owner.Ref
+}
+
+// teams are how the units stood when last ended, by who owns them now, and
+// the first day there is.
+func (s *server) teams(p *seen, last string) (teams []teamDay, first string) {
+	owners := map[string]*teamDay{}
+	s.recMu.Lock()
+	defer s.recMu.Unlock()
+	for _, u := range p.units {
+		h := s.records.history[u.Ref]
+		if len(h) > 0 && (first == "" || h[0].day < first) {
+			first = h[0].day
+		}
+		// A day without a row is as the one before it.
+		n := 0
+		for n < len(h) && h[n].day <= last {
+			n++
+		}
+		if n == 0 {
+			continue
+		}
+		t := owners[u.Owner]
+		if t == nil {
+			t = &teamDay{}
+			if u.Owner != "" {
+				o := p.named(u.Owner)
+				t.Owner = &o
+			}
+			owners[u.Owner] = t
+		}
+		t.add(h[n-1].state, 1)
+	}
+	teams = []teamDay{}
+	for _, t := range owners {
+		teams = append(teams, *t)
+	}
+	slices.SortFunc(teams, func(a, b teamDay) int {
+		return cmp.Or(b.Ended-a.Ended, b.Soon-a.Soon, b.Unknown-a.Unknown, strings.Compare(a.owner(), b.owner()))
+	})
+	return teams, first
+}
+
+// askedDay is the day the person asks about, today without one.
+func (s *server) askedDay(w http.ResponseWriter, r *http.Request) (string, bool) {
+	now := s.now().UTC()
+	today, v := now.Format(day), r.URL.Query().Get("day")
+	if v == "" {
+		return today, true
+	}
+	if _, err := time.Parse(day, v); err != nil || v > today || v <= now.AddDate(0, 0, -historyDays).Format(day) {
+		writeError(w, http.StatusBadRequest, "bad_request", "day is a day such as 2027-01-31, at most "+strconv.Itoa(historyDays)+" days ago")
+		return "", false
+	}
+	return v, true
+}
+
+const showTeams = "teams" // only as a file; the page asks for it apart
+
+// seeTeams is what the person sees of the team, system and environment they
+// ask for, whatever list the page was on.
+func (s *server) seeTeams(w http.ResponseWriter, r *http.Request) (p *seen, teams []teamDay, last, first string, ok bool) {
+	if last, ok = s.askedDay(w, r); !ok {
+		return
+	}
+	q := url.Values{}
+	for _, k := range []string{"owner", "within", "environment"} {
+		q.Set(k, r.URL.Query().Get(k))
+	}
+	r.URL.RawQuery = q.Encode()
+	if p, ok = s.see(w, r); ok {
+		teams, first = s.teams(p, last)
+	}
+	return
+}
+
+// handleTeams answers how each team stood when a day ended.
+func (s *server) handleTeams(w http.ResponseWriter, r *http.Request) {
+	p, teams, last, first, ok := s.seeTeams(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"day": last, "firstDay": first, "teams": teams, "complete": p.complete})
 }
 
 // cut is the asked page of all.
@@ -407,6 +507,10 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 // handleExport answers what the page lists as CSV: a line for each piece of
 // software of each entity.
 func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("show") == showTeams {
+		s.exportTeams(w, r)
+		return
+	}
 	p, ok := s.see(w, r)
 	if !ok {
 		return
@@ -417,17 +521,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if bySoftware {
 		p.state = ""
 	}
-	h := w.Header()
-	h.Set("Content-Type", "text/csv; charset=utf-8")
-	h.Set("Content-Disposition", `attachment; filename="end-of-life-`+p.view.key.today+`.csv"`)
-	h.Set("Cache-Control", "no-store")
-	cw := csv.NewWriter(w)
-	write := func(line ...string) {
-		for i := range line {
-			line[i] = csvSafe(line[i])
-		}
-		cw.Write(line)
-	}
+	cw, write := csvFile(w, p.view.key.today)
 	write("entity", "title", "owner", "system", "domain", "running", "software", "version", "release", "category", "state", "supported_until", "days_left",
 		"vendor_until", "company_reason", "move_to", "note")
 	for _, u := range p.listed() {
@@ -456,6 +550,39 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cw.Flush()
+}
+
+// exportTeams answers how each team stood on a day as CSV.
+func (s *server) exportTeams(w http.ResponseWriter, r *http.Request) {
+	_, teams, last, _, ok := s.seeTeams(w, r)
+	if !ok {
+		return
+	}
+	cw, write := csvFile(w, "teams-"+last)
+	n := strconv.Itoa
+	write("day", "team", "title", "services", "out_of_support", "ending_soon", "not_known", "security_fixes_only", "supported", "no_end_announced")
+	for _, t := range teams {
+		o := refJSON{}
+		if t.Owner != nil {
+			o = *t.Owner
+		}
+		write(last, o.Ref, o.Title, n(t.All), n(t.Ended), n(t.Soon), n(t.Unknown), n(t.Security), n(t.Supported), n(t.NoEnd))
+	}
+	cw.Flush()
+}
+
+func csvFile(w http.ResponseWriter, name string) (*csv.Writer, func(line ...string)) {
+	h := w.Header()
+	h.Set("Content-Type", "text/csv; charset=utf-8")
+	h.Set("Content-Disposition", `attachment; filename="end-of-life-`+name+`.csv"`)
+	h.Set("Cache-Control", "no-store")
+	cw := csv.NewWriter(w)
+	return cw, func(line ...string) {
+		for i := range line {
+			line[i] = csvSafe(line[i])
+		}
+		cw.Write(line)
+	}
 }
 
 // csvSafe keeps a spreadsheet from running a cell as a formula.

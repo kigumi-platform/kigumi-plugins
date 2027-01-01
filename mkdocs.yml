@@ -13,6 +13,7 @@ not_in_nav: |
   registry/testdata/**
   scm/testdata/**
   sdk/go/sbom/testdata/**
+  sdk/go/scanfile/testdata/**
 nav:
   - Overview: README.md
   - Try it:
@@ -29,6 +30,8 @@ nav:
       - Scorecards: guides/scorecards.md
       - End of life: guides/end-of-life.md
       - Turn on SBOMs: guides/sboms.md
+      - Fix what matters first: guides/security.md
+      - Scan your images: guides/scan-images.md
       - Events: guides/events.md
       - Expressions: guides/expressions.md
       - Pickers: guides/pickers.md
@@ -73,7 +76,10 @@ nav:
       - scorecards: scorecards/README.md
       - end-of-life: end-of-life/README.md
       - software-source-prometheus: software-source-prometheus/README.md
-      - software-source-upload: software-source-upload/README.md
+      - sonarqube: sonarqube/README.md
+      - dependencytrack: dependencytrack/README.md
+      - security: security/README.md
+      - scan-upload: scan-upload/README.md
   - Workflows and deployments:
       - workflows:
           - Overview: workflows/README.md

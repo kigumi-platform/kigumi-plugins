@@ -56,6 +56,7 @@ plugins:
 | `favicon` | `logo` | Browser tab icon |
 | `styles` | none | Fine-tune design tokens: `base` for both themes, `light` and `dark` for one |
 | `css` | none | Extra stylesheet, such as your own font |
+| `guide` | [Using kigumi](https://kigumi.sadman.xyz/docs/using-kigumi/) | Where **User guide** in the user menu goes: a URL, or a path such as `/docs/`. Set your own guide here, or `""` for no link |
 | `header` | all | Plugins' top bar items to show, as `plugin/id`, in this order; `[]` shows none |
 
 Branding files are read when the config is applied, so restart the plugin after changing one. **Everything here is public,** because the sign-in page uses it.

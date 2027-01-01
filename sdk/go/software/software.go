@@ -18,20 +18,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/subjects"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
-	speccatalog "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Capability is the contract, and Changed its event: the software known of
@@ -43,9 +39,9 @@ const (
 
 // The contract's limits.
 const (
-	MaxSubjects  = 10    // images, and entities, of one query
-	MaxParts     = 20000 // of one image or entity
-	MaxLocations = 20    // of one part
+	MaxSubjects  = subjects.Max // images, and entities, of one query
+	MaxParts     = 20000        // of one image or entity
+	MaxLocations = 20           // of one part
 	// MaxAnswer is about how large an answer is; what doesn't fit is
 	// AskAlone.
 	MaxAnswer = 8 << 20
@@ -57,7 +53,6 @@ const (
 	maxLocation = 1024
 	maxTool     = 200
 	maxMessage  = 300
-	maxBody     = 64 << 10
 )
 
 // How software is known.
@@ -88,7 +83,7 @@ var Reasons = map[Reason]string{
 	NotFound:    "The image doesn't exist any more.",
 	Refused:     "kigumi doesn't have access to it.",
 	Unreadable:  "Its SBOM can't be read.",
-	Unavailable: "Its software can't be looked up right now.",
+	Unavailable: "Couldn't load its software.",
 	AskAlone:    "It has too much software to answer together with others.",
 }
 
@@ -158,60 +153,13 @@ func (s *Source) Routes(mux *http.ServeMux) {
 }
 
 // ImageRE is an image as the contract takes it.
-var ImageRE = regexp.MustCompile(`^[^/@\s]+/[^@\s]+@sha256:[a-f0-9]{64}$`)
-
-type request struct {
-	Images   []string `json:"images"`
-	Entities []string `json:"entities"`
-}
-
-func (q request) check() error {
-	if len(q.Images)+len(q.Entities) == 0 {
-		return errors.New("images or entities is required")
-	}
-	if len(q.Images)+len(q.Entities) > MaxSubjects {
-		return fmt.Errorf("images and entities are at most %d together", MaxSubjects)
-	}
-	seen := map[string]bool{}
-	for _, i := range q.Images {
-		if len(i) > 600 || !ImageRE.MatchString(i) {
-			return fmt.Errorf("images: %.80q is not an image by its digest, such as ghcr.io/acme/receipts@sha256:...", i)
-		}
-		if seen[i] {
-			return errors.New("images: each once")
-		}
-		seen[i] = true
-	}
-	for _, e := range q.Entities {
-		if full, err := speccatalog.ParseRef(e, ""); err != nil || full != e || len(e) > 512 {
-			return fmt.Errorf("entities: %.80q is not a full entity ref, kind:namespace/name", e)
-		}
-		if seen[e] {
-			return errors.New("entities: each once")
-		}
-		seen[e] = true
-	}
-	return nil
-}
+var ImageRE = subjects.ImageRE
 
 func (s *Source) query(w http.ResponseWriter, r *http.Request) {
-	who := r.Header.Get("X-Kigumi-Identity")
-	if who == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "X-Kigumi-Identity is required")
-		return
-	}
-	var q request
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&q); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", `want {"images": [...], "entities": [...]}`)
-		return
-	}
-	if err := q.check(); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	refs, ok := s.allowed(w, r, who, q)
+	q, ok := subjects.Guard{
+		Authz: s.Authz, Catalog: s.Catalog, What: "this software",
+		Image: permissions.SoftwareSourceImageRead, Entity: permissions.SoftwareSourceSoftwareRead,
+	}.Read(w, r)
 	if !ok {
 		return
 	}
@@ -229,7 +177,7 @@ func (s *Source) query(w http.ResponseWriter, r *http.Request) {
 			f.Entity = ""
 			return f.Image
 		}},
-		{refs, s.Entities, func(c *Contents, f *Failure) string {
+		{q.Entities, s.Entities, func(c *Contents, f *Failure) string {
 			if c != nil {
 				c.Image = ""
 				return c.Entity
@@ -244,7 +192,7 @@ func (s *Source) query(w http.ResponseWriter, r *http.Request) {
 		ans, err := part.read(r.Context(), slices.Clone(part.asked))
 		if err != nil {
 			slog.WarnContext(r.Context(), "can't look up software", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "source_unavailable", "software can't be looked up right now")
+			subjects.WriteError(w, http.StatusServiceUnavailable, "source_unavailable", "couldn't load software; try again")
 			return
 		}
 		if ans != nil {
@@ -252,46 +200,6 @@ func (s *Source) query(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	write(w, out)
-}
-
-// allowed checks the caller's permission, and answers the entities to look
-// up: those the caller can read.
-func (s *Source) allowed(w http.ResponseWriter, r *http.Request, who string, q request) ([]string, bool) {
-	refs := q.Entities
-	if len(refs) > 0 && s.Catalog != nil {
-		refs = nil
-		for _, ref := range q.Entities {
-			switch _, err := s.Catalog.ReadAs(r.Context(), ref, who); {
-			case errors.Is(err, catalog.ErrNotFound):
-			case err != nil:
-				slog.WarnContext(r.Context(), "can't read the entity", "entity", ref, "err", err)
-				writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
-				return nil, false
-			default:
-				refs = append(refs, ref)
-			}
-		}
-	}
-	var checks []authz.Check
-	if len(q.Images) > 0 {
-		checks = append(checks, authz.Check{Permission: permissions.SoftwareSourceImageRead})
-	}
-	for _, ref := range refs {
-		checks = append(checks, authz.Check{Permission: permissions.SoftwareSourceSoftwareRead, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
-	}
-	for _, c := range checks {
-		ok, err := s.Authz.Allowed(r.Context(), who, c)
-		switch {
-		case err != nil:
-			slog.WarnContext(r.Context(), "can't check a permission", "permission", c.Permission, "err", err)
-			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
-			return nil, false
-		case !ok:
-			writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to see this software ("+c.Permission+")")
-			return nil, false
-		}
-	}
-	return refs, true
 }
 
 // add adds what of ans was asked, each once, as the contract takes it.
@@ -322,7 +230,7 @@ func (out *Answer) add(ctx context.Context, ans *Answer, asked []string, of func
 		if _, ok := Reasons[f.Reason]; !ok {
 			f.Reason = Unavailable
 		}
-		f.Message = clip(cmp.Or(f.Message, Reasons[f.Reason]), maxMessage)
+		f.Message = subjects.Clip(cmp.Or(f.Message, Reasons[f.Reason]), maxMessage)
 		out.Failures = append(out.Failures, f)
 	}
 }
@@ -331,22 +239,20 @@ func (out *Answer) add(ctx context.Context, ans *Answer, asked []string, of func
 // it is in, no longer than allowed. Parts are sorted by name and version.
 func (c *Contents) Tidy() {
 	c.ObservedAt = c.ObservedAt.UTC()
-	c.Tool, c.Platform, c.SentBy = clip(c.Tool, maxTool), clip(c.Platform, 64), clip(c.SentBy, 512)
+	c.Tool, c.Platform, c.SentBy = subjects.Clip(c.Tool, maxTool), subjects.Clip(c.Platform, 64), subjects.Clip(c.SentBy, 512)
 	if c.OS != nil {
-		if c.OS.Name = clip(c.OS.Name, 128); c.OS.Name == "" {
+		if c.OS.Name = subjects.Clip(c.OS.Name, 128); c.OS.Name == "" {
 			c.OS = nil
 		} else {
-			c.OS.Version = clip(c.OS.Version, 128)
+			c.OS.Version = subjects.Clip(c.OS.Version, 128)
 		}
 	}
-	if c.URL != "" && !strings.HasPrefix(c.URL, "https://") && !strings.HasPrefix(c.URL, "http://") || len(c.URL) > 2048 {
-		c.URL = ""
-	}
+	c.URL = subjects.Link(c.URL)
 	type key struct{ name, version, purl string }
 	at := make(map[key]int, len(c.Software))
 	out := make([]Part, 0, len(c.Software))
 	for _, p := range c.Software {
-		p.Name, p.Version = clip(p.Name, maxName), clip(p.Version, maxVersion)
+		p.Name, p.Version = subjects.Clip(p.Name, maxName), subjects.Clip(p.Version, maxVersion)
 		if p.Name == "" {
 			continue
 		}
@@ -400,27 +306,5 @@ func write(w http.ResponseWriter, out *Answer) {
 	if len(out.Failures) > 0 {
 		ans["failures"] = out.Failures
 	}
-	writeJSON(w, http.StatusOK, ans)
-}
-
-// clip cuts s to at most n bytes, between characters.
-func clip(s string, n int) string {
-	s = strings.ToValidUTF8(strings.TrimSpace(s), "")
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, code int, errCode, msg string) {
-	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+	subjects.WriteJSON(w, http.StatusOK, ans)
 }

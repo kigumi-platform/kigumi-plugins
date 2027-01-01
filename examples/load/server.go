@@ -57,12 +57,13 @@ plugins:
       sources:
         - files: {dir: %[4]s/permission-rbac/examples/policies}
         - files: {dir: %[4]s/permission-rbac/examples/plugins-open}
+        - files: {dir: company/policies}
       resourceGrants: {allowedPermissions: [catalog.entity.read]}
   - name: catalog
     run: %[4]s/catalog/bin/catalog
     trustRoot: true
     config:
-      extraKindSchemas: [%[4]s/permission-rbac/schemas, %[4]s/notify-webhook/schemas, %[4]s/notifications/schemas, %[4]s/catalog-validation/schemas, %[4]s/scorecards/schemas, %[4]s/catalog-defaults/schemas, %[4]s/end-of-life/schemas]
+      extraKindSchemas: [%[4]s/permission-rbac/schemas, %[4]s/notify-webhook/schemas, %[4]s/notifications/schemas, %[4]s/catalog-validation/schemas, %[4]s/scorecards/schemas, %[4]s/catalog-defaults/schemas, %[4]s/end-of-life/schemas, %[4]s/security/schemas]
       globalNamespaces: [kigumi-system]
       entityPage:
         layouts:
@@ -74,6 +75,7 @@ plugins:
   - {name: catalog-validation, run: %[4]s/catalog-validation/bin/catalog-validation, requires: [catalog.v1]}
   - {name: scorecards, run: %[4]s/scorecards/bin/scorecards, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system]}}
   - {name: end-of-life, run: %[4]s/end-of-life/bin/end-of-life, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system], dates: {source: file, file: {path: company/dates.json}}}}
+  - {name: security, run: %[4]s/security/bin/security, requires: [catalog.v1], config: {globalNamespaces: [kigumi-system], kev: {source: off}, epss: {source: off}}}
   - {name: catalog-api-docs, run: %[4]s/catalog-api-docs/bin/catalog-api-docs, config: {entityTab: {match: {kinds: [component, system]}}}}
   - {name: api-docs, run: %[4]s/api-docs/bin/api-docs}
   - {name: docs, run: %[4]s/docs/bin/docs, config: {index: {refresh: 10s}}}
@@ -217,6 +219,13 @@ func (s *server) prepare(ctx context.Context, people []string) error {
 	if err := writeDates(s.plugins, filepath.Join(s.dir, "company", "dates.json")); err != nil {
 		return err
 	}
+	policies := filepath.Join(s.dir, "company", "policies")
+	if err := os.MkdirAll(policies, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(policies, "security.yaml"), []byte(problemsPolicy), 0o600); err != nil {
+		return err
+	}
 	setup := exec.CommandContext(ctx, s.kigumi, "db", "setup", "-c", s.replicas[0].config)
 	setup.Dir = s.dir
 	if out, err := setup.CombinedOutput(); err != nil {
@@ -351,6 +360,32 @@ func (s *server) softwareKnown(ctx context.Context, entities float64) error {
 		}
 		if known < entities {
 			return fmt.Errorf("it knows the software of %.0f of %.0f", known, entities)
+		}
+		return nil
+	})
+}
+
+// problemsKnown waits until security has worked out what to fix in this many
+// services, each with an image of its own.
+func (s *server) problemsKnown(ctx context.Context, services float64) error {
+	return s.every(ctx, "what to fix first", 20*time.Minute, func(*replica) error {
+		scanned, waiting := 0.0, 0.0
+		for _, r := range s.replicas {
+			m, err := scrape("http://"+r.metrics+"/_kigumi/metrics", map[string]string{"security_images": "scanned", "security_waiting": "what"})
+			if err != nil {
+				return err
+			}
+			for what, n := range m {
+				switch {
+				case what == "security_images true":
+					scanned += n
+				case strings.HasPrefix(what, "security_waiting "):
+					waiting += n
+				}
+			}
+		}
+		if scanned < services || waiting > 0 {
+			return fmt.Errorf("it has the scans of %.0f of %.0f images, and %.0f wait", scanned, services, waiting)
 		}
 		return nil
 	})

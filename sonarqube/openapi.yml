@@ -1,0 +1,121 @@
+openapi: 3.1.0
+info:
+  title: sonarqube
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/sonarqube` by default):
+    how good the code of an entity is, as SonarQube measured it.
+paths:
+  /quality:
+    get:
+      operationId: getQuality
+      summary: Read an entity's code quality
+      description: >
+        The quality gate and measures of the main branch of the entity's
+        project, as last read from SonarQube. Needs sonarqube.project.read on
+        the entity.
+      parameters:
+        - { name: entity, in: query, required: true, description: "The entity's full ref, such as component:default/receipts.", schema: { type: string, maxLength: 512 } }
+      responses:
+        "200":
+          description: What is known, or why nothing is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quality" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: >
+        400 bad_entity; 401 unauthenticated; 403 forbidden without the
+        permission; 404 not_found for an entity you can't read; 503 when the
+        catalog or permissions can't be asked.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_entity, forbidden, unavailable] }
+            message: { type: string }
+    Quality:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [measured, notAnalyzed, noProject, pending, unavailable]
+          description: >
+            measured has the numbers. notAnalyzed is a project without an
+            analysis. noProject is an entity without a project that it can
+            show. pending is being read for the first time. unavailable is a
+            SonarQube that can't be read.
+        message: { type: string, description: "Why there are no numbers, for people." }
+        project:
+          type: object
+          additionalProperties: false
+          required: [key, name, server, url]
+          properties:
+            key: { type: string }
+            name: { type: string }
+            version: { type: string, description: "The version last analyzed, when the analysis tells." }
+            server: { type: string, description: "The SonarQube's title." }
+            url: { type: string, description: "Its page in SonarQube." }
+        analyzedAt: { type: string, format: date-time }
+        newSince: { type: string, format: date-time, description: "Code changed since then is new code." }
+        readAt: { type: string, format: date-time, description: "When kigumi read it." }
+        gate: { $ref: "#/components/schemas/Gate" }
+        coverage: { $ref: "#/components/schemas/Pair", description: "In percent." }
+        duplication: { $ref: "#/components/schemas/Pair", description: "In percent." }
+        lines: { $ref: "#/components/schemas/Pair", description: "Lines of code." }
+        reliability: { $ref: "#/components/schemas/Rated" }
+        maintainability: { $ref: "#/components/schemas/Rated" }
+        security: { $ref: "#/components/schemas/Rated" }
+    Gate:
+      type: object
+      additionalProperties: false
+      required: [passed, conditions]
+      description: The quality gate. Left out when the project has none.
+      properties:
+        passed: { type: boolean }
+        fewLines: { type: boolean, description: "Little was changed, so conditions on coverage and duplication don't count yet." }
+        conditions:
+          type: array
+          description: Those that failed come first.
+          items:
+            type: object
+            additionalProperties: false
+            required: [metric, name, type, atLeast, limit, passed]
+            properties:
+              metric: { type: string, examples: [new_coverage] }
+              name: { type: string, examples: [Coverage on New Code] }
+              type: { type: string, description: "How to read the numbers, as SonarQube has it: PERCENT, RATING (1 is A, 5 is E), INT, WORK_DUR (minutes) and others." }
+              atLeast: { type: boolean, description: "The value has to reach the limit. Else it can't be over it." }
+              limit: { type: number }
+              value: { type: number, description: "Left out when it wasn't measured." }
+              passed: { type: boolean }
+    Pair:
+      type: object
+      additionalProperties: false
+      properties:
+        new: { type: number, description: "Of new code. Left out when it wasn't measured." }
+        overall: { type: number, description: "Of all the code. Left out when it wasn't measured." }
+    Rated:
+      type: object
+      additionalProperties: false
+      required: [issues]
+      properties:
+        newRating: { type: string, enum: [A, B, C, D, E] }
+        rating: { type: string, enum: [A, B, C, D, E] }
+        issues: { $ref: "#/components/schemas/Pair" }

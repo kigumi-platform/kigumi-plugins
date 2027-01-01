@@ -68,11 +68,11 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case going > 0:
-		items[statusBadgeID] = map[string]any{"text": "deploying", "tone": "info", "label": plural(going, "A deployment is", "deployments are") + " going"}
+		items[statusBadgeID] = map[string]any{"subject": "Deployment", "icon": "cloud", "text": "In progress", "tone": "info", "label": plural(going, "A deployment is", "deployments are") + " going"}
 	case failed > 0:
-		items[statusBadgeID] = map[string]any{"text": "failed", "tone": "danger", "label": "The latest deployment failed" + where(failed)}
+		items[statusBadgeID] = map[string]any{"subject": "Deployment", "icon": "cloud", "text": "Failed", "tone": "danger", "label": "The latest deployment failed" + where(failed)}
 	case degraded > 0:
-		items[statusBadgeID] = map[string]any{"text": "degraded", "tone": "warning", "label": "Live version is degraded" + where(degraded)}
+		items[statusBadgeID] = map[string]any{"subject": "Deployment", "icon": "cloud", "text": "Degraded", "tone": "warning", "label": "Live version is degraded" + where(degraded)}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
