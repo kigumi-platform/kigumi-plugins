@@ -4,8 +4,8 @@ go 1.27
 
 require (
 	gopkg.in/yaml.v3 v3.0.1
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.8
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.8
 )
 
 require (
@@ -39,7 +39,3 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go

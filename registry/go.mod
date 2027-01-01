@@ -9,8 +9,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/prometheus/client_golang v1.25.0
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.8
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.8
 )
 
 require (
@@ -73,7 +73,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go

@@ -5,8 +5,8 @@ go 1.27
 require (
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/parquet-go/parquet-go v0.34.0
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
-	kigumi.sadman.xyz/kigumi/spec v0.0.0
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.1.0-alpha.8
+	kigumi.sadman.xyz/kigumi/spec v0.1.0-alpha.8
 )
 
 require (
@@ -59,7 +59,3 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
-
-replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
-
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
