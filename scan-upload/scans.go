@@ -338,11 +338,11 @@ func (s *server) handleRemoveScan(w http.ResponseWriter, r *http.Request) {
 		no = refuse(http.StatusBadRequest, "invalid", "bad_request", "category and path name one scan of a tool: give tool too")
 	}
 	if no == nil {
-		where, args := `subject = ?`, []any{sub.name}
+		query, args := `DELETE FROM scans WHERE subject = ?`, []any{sub.name}
 		if tool != "" {
-			where, args = where+` AND id = ?`, append(args, findings.Key(tool, o.category, o.path))
+			query, args = `DELETE FROM scans WHERE subject = ? AND id = ?`, append(args, findings.Key(tool, o.category, o.path))
 		}
-		n, err := s.db.Exec(r.Context(), `DELETE FROM scans WHERE `+where, args...)
+		n, err := s.db.Exec(r.Context(), query, args...)
 		switch {
 		case err != nil:
 			slog.ErrorContext(r.Context(), "can't remove scans", "err", err)

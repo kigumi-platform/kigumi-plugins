@@ -14,4 +14,9 @@ regexes = [
   '''"api:default/missing", user, 404''',
   '''"default/private", // links to what the user may not read''',
   '''code\(\) \{ curl -s''',
+  '''dcd624d7-4c77-4e09-88b2-4ad776f9371e''', # names of issues, from a SonarQube made for the tests
+  '''0cec67f8-5a70-4076-9d40-27f521341144''',
+  '''ff57fcb7-a4d1-4c2c-94c1-5c7d98c5d3ff''',
+  '''4d56abd8-f6eb-45b0-a4c1-90b6a3b0069b''',
+  '''01a2cff5-ed1d-7ada-8f8e-adc1f4146ae8''', # the name of an upload in Dependency-Track, no credential
 ]
