@@ -151,3 +151,36 @@ spec:
       level: s
       expression: facts.endOfLife.daysLeft == null || facts.endOfLife.daysLeft > 365
       message: Move to a newer version within the year.
+---
+# How good the code is, from what SonarQube measured (sonarqube). A service
+# without a project there isn't rated.
+apiVersion: scorecard.kigumi/v1
+kind: Scorecard
+metadata:
+  name: code-quality
+  namespace: kigumi-system
+  title: Code quality
+  description: Whether a service's code is tested and passes the quality gate.
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  method: score
+  scale: {preset: letters}
+  checks:
+    - id: quality-gate
+      title: Passes the quality gate
+      weight: 2
+      expression: facts.quality.gatePassed == true
+      message: Fix what its SonarQube tab lists as failed.
+    - id: tested
+      title: Tests run 70% of the code
+      weight: 1
+      expression: facts.quality.coverage != null && facts.quality.coverage >= 70.0
+      message: Add tests for the code that none runs.
+    - id: reliable
+      title: Reliability is A or B
+      weight: 1
+      expression: facts.quality.reliabilityRating in ["A", "B"]
+      message: Fix its worst bugs first.

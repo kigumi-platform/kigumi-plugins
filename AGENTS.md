@@ -27,6 +27,8 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 
 A plugin that adds a feature has a plain name, such as `catalog` or `workflows`. One that only connects a tool to one contract is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`, and provides that contract: `TestPluginNames` checks it. A tool with pages of its own, which can feed other plugins too, is one plugin with the tool's name, or the kind's when it works with many products, such as `registry` and `scm`.
 
+The tab and card of a plugin for one tool have the tool's name too, such as SonarQube. A title such as Security is for a feature that many tools feed.
+
 ## Commands
 
 ```sh

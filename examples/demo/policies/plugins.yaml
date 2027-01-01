@@ -175,6 +175,15 @@ spec:
   plugins: [software-source-prometheus]
   resources: {types: [catalog-entity], kinds: [instance, group]}
 ---
+# It limits a team to its own projects, so it reads who owns them.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: sonarqube-reads-services}
+spec:
+  role: plugin-reader
+  plugins: [sonarqube]
+  resources: {types: [catalog-entity], kinds: [component, group]}
+---
 # Whose images a file can be sent for, by their Repositories.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

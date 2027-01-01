@@ -840,8 +840,15 @@ label.k-beside {
 
 /* A few short lines under each other, such as in a table's cell. */
 .k-lines { margin: 0; padding: 0; list-style: none; }
+.k-lines:not(:last-child) { margin-bottom: var(--k-gap); }
 .k-lines > li { margin: 0; }
 .k-lines > li + li { margin-top: 0.35rem; }
+
+/* A few figures beside each other: a dl with a div for each, its name over its
+   value. They share the row's width, and wrap when it is too narrow. */
+.k-figures { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0.75rem 1rem; }
+.k-figures dt { font-size: 0.85rem; }
+.k-figures dd { margin-top: 0.15rem; font-size: 1.15rem; font-weight: 600; }
 
 /* Tones: what a thing means, coloured for it. A k-tone-* class sets --k-tone
    for the element; .k-badge and .k-banner (and anything using --k-tone) take

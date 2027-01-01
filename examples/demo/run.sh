@@ -138,9 +138,10 @@ fi
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
 # scm sends forge's API, which takes any; forge-read is what registry reads
-# forge's images with, which forge's token service checks.
-(umask 077 && mkdir -p data/scm-secrets data/registry-secrets)
-for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook data/registry-secrets/forge-read; do
+# forge's images with, which forge's token service checks; forge-read and
+# forge-hook of sonarqube do the same for what it answers as SonarQube.
+(umask 077 && mkdir -p data/scm-secrets data/registry-secrets data/sonarqube-secrets)
+for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook data/registry-secrets/forge-read data/sonarqube-secrets/forge-hook data/sonarqube-secrets/forge-read; do
 	[ -s "$f" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$f")
 done
 
@@ -352,12 +353,14 @@ auditstore_pid=$!
 # certificate of its own in data/forge, which scm trusts (caFile). scm reads
 # acme/platform's branches and pull requests from it; asked on /-/push,
 # /-/pull or /-/image, it sends the webhook a real one would, to scm or
-# registry through core, which start Workflows' triggers
+# registry through core, and on /-/analysis SonarQube's, which start Workflows' triggers
 # (git-catalog/workflows.yaml). State in memory: a restart starts over.
 data/bin/forge --listen 127.0.0.1:8097 --tls-dir data/forge \
 	--scm-hook http://127.0.0.1:8080/api/_cap/scm.v1/hosts/forge/hooks --scm-secret-file data/scm-secrets/forge-hook \
 	--registry-hook http://127.0.0.1:8080/api/_cap/registry.v1/registries/forge/hooks --registry-secret-file data/registry-secrets/forge-hook \
 	--registry-read-file data/registry-secrets/forge-read \
+	--sonarqube-hook http://127.0.0.1:8080/api/_cap/security-source.v1@sonarqube/tools/forge/hooks --sonarqube-secret-file data/sonarqube-secrets/forge-hook \
+	--sonarqube-read-file data/sonarqube-secrets/forge-read \
 	>data/forge.log 2>&1 &
 forge_pid=$!
 

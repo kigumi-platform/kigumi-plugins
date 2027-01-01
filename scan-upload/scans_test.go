@@ -404,3 +404,11 @@ func TestUnderAnotherName(t *testing.T) {
 		}
 	}
 }
+
+// Files are sent to it, never webhooks.
+func TestTakesNoWebhook(t *testing.T) {
+	g := newRig(t, nil)
+	if rec := g.do("POST", "/_kigumi/cap/security-source.v1/tools/main/hooks", "", "{}"); rec.Code != http.StatusNotFound {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}

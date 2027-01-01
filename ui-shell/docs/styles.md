@@ -30,6 +30,7 @@ Add the shell first: see [Start a page](plugin-pages.md#start-a-page).
 | `.k-meta` | Small details, such as when or by whom. |
 | `.k-badge` | A short label. |
 | `.k-badges` | A row of badges. They keep their distance when they wrap, on a phone, and one without a tone has the color of text. |
+| `.k-figures` | A few numbers beside each other, each with its name above. They wrap on a phone. |
 | `.k-banner` | A notice about the page. |
 | `.k-error` | An error. |
 | `.k-pulse` | A slow glow, for something that waits for a person. It stays still for people who prefer less motion. |
@@ -42,6 +43,15 @@ Colour a badge or a banner by what it means, with `.k-tone-info`, `.k-tone-ok`, 
 ```
 
 The tone sets `--k-tone`, which your own styles can use too.
+
+Figures are a `dl` with a `div` for each:
+
+```html
+<dl class="k-figures">
+  <div><dt>Coverage</dt><dd>78.4%</dd></div>
+  <div><dt>Duplication</dt><dd>2.1%</dd></div>
+</dl>
+```
 
 For a level or a category, where a tone would say good or bad, use a named colour: `.k-color-gray`, `.k-color-red`, `.k-color-orange`, `.k-color-yellow`, `.k-color-lime`, `.k-color-green`, `.k-color-teal`, `.k-color-blue`, `.k-color-purple`, `.k-color-pink`, `.k-color-bronze`, `.k-color-silver` or `.k-color-gold`. Each has a readable shade for light and for dark. Always show the name too, never the colour alone:
 
@@ -100,7 +110,7 @@ While you load something again, set `aria-busy="true"` on it. It stays, faded, u
 | `.k-num` | A number, such as the `th` and `td` of a column of them. Digits line up at the row's end. |
 | `.k-middle` | On a `table` of one-line rows: centres the cells vertically. |
 | `.k-wide-only` | A less important column, on its `th` and `td`. Phones leave it out. |
-| `.k-lines` | A list of a few short lines in one cell. |
+| `.k-lines` | A list of a few short lines without bullets, such as in one cell. |
 | `.k-scroll` | A box around a wide table, so that it scrolls and the page doesn't. |
 | `.k-roomy` | On the cell with the most text: it keeps room for it on a phone. |
 | `.k-nowrap` | Text that stays on one line, such as a date. |

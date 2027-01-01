@@ -4,7 +4,7 @@
 
 import { pager } from "/_kigumi/ui/pager.js";
 import { format } from "/_kigumi/ui/time.js";
-import { badge, count, due, el, joined, LEVELS, number, place, problem, STATES } from "./levels.js";
+import { badge, count, due, el, joined, LEVELS, number, problem, STATES } from "./levels.js";
 
 // What is shown is asked for again every POLL.
 const POLL = 60 * 1000;
@@ -25,17 +25,17 @@ function todo(s) {
     image: "Update the base image",
     package: `Update ${s.package}${s.to ? ` to ${s.to}` : ""}`,
     secret: `Replace the secret in ${s.path || "the code"}`,
-    code: `Fix ${s.first.title || s.first.id}`,
+    code: s.path ? `Fix the code in ${s.path}` : "Fix the code",
     none: `No fix yet for ${s.package}`,
   }[s.do];
   return el("li", {}, el("div", { class: "k-title" }, el("strong", {}, words), badge(s.first.level)),
-    el("p", { class: "k-meta" }, joined(due(s.first), more, s.first.id, s.do === "code" ? place(s.first) : "")));
+    el("p", { class: "k-meta" }, joined(due(s.first), more, (s.do === "code" && s.first.title) || s.first.id)));
 }
 
 const scanned = (got) => {
   const tools = [...new Set(got.scans.filter((s) => s.counts).map((s) => s.tool))];
   const at = got.entity.oldestScanAt;
-  return at ? `Scanned ${format(at)}${tools.length ? ` by ${tools.join(" and ")}` : ""}` : "";
+  return at ? `Scanned ${format(at)}${tools.length ? ` by ${new Intl.ListFormat("en").format(tools)}` : ""}` : "";
 };
 
 function notes(got) {

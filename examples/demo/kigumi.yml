@@ -261,7 +261,7 @@ plugins:
               - { ref: scorecards/summary, width: full }
               - { ref: security/summary, width: full }        # which security problems to fix first
               - { ref: end-of-life/summary, width: full }     # what its images run that has a support date
-              - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
+              - [{ ref: sonarqube/summary, width: medium, grow: true }, { ref: catalog/repositories, width: medium }]   # how good its code is, and where it is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }
           - name: instances              # where something runs: what to do there, and what was done
@@ -365,6 +365,22 @@ plugins:
   - name: scan-upload   # takes SBOMs and scans from CI, as payments-ci's (git-catalog/payments-ci.yaml)
     run: ../../scan-upload/bin/scan-upload
     requires: [catalog.v1, permission.v1]
+
+  - name: sonarqube   # the code quality of dev's services, and the security problems in their code
+    run: ../../sonarqube/bin/sonarqube
+    requires: [catalog.v1, permission.v1]
+    config:
+      secretsDir: data/sonarqube-secrets
+      servers:
+        - id: forge                  # its webhooks come to /api/_cap/security-source.v1@sonarqube/tools/forge/hooks
+          url: https://127.0.0.1:8097/sonarqube   # forge (run.sh) answers as SonarQube would
+          caFile: data/forge/cert.pem
+          webhookSecret: forge-hook
+          read: {source: token, token: {file: forge-read}}
+      projects:
+        - match: {kinds: [component], types: [service]}
+          project: "{spec.owner|name}-{name}"
+          limits: ["{spec.owner|name}-*"]   # a team's own projects only
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

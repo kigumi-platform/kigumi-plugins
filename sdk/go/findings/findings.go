@@ -261,11 +261,21 @@ type Source struct {
 	// when the plugin knows none.
 	Entities func(ctx context.Context, refs []string) (*Answer, error)
 	Catalog  *catalog.Client
+	// Webhook takes the webhook of the tool in the path value "tool", once
+	// it checked its secret. Nil when the plugin's tools send none: 404.
+	Webhook http.HandlerFunc
 }
 
 // Routes serves the capability on mux, behind the plugin's token check.
 func (s *Source) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /_kigumi/cap/"+Capability+"/findings/query", s.query)
+	hook := s.Webhook
+	if hook == nil {
+		hook = func(w http.ResponseWriter, _ *http.Request) {
+			subjects.WriteError(w, http.StatusNotFound, "not_found", "this plugin takes no webhooks")
+		}
+	}
+	mux.HandleFunc("POST /_kigumi/cap/"+Capability+"/tools/{tool}/hooks", hook)
 }
 
 func (s *Source) query(w http.ResponseWriter, r *http.Request) {

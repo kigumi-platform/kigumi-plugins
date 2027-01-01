@@ -6,7 +6,8 @@
 // would: GitHub's push and pull_request events, signed, to scm, and a
 // distribution registry's notification to registry; and the OCI
 // Distribution API's reads of its images (oci.go). On /prometheus it answers
-// a query as Prometheus would, about acme's databases. It serves https with a
+// a query as Prometheus would, about acme's databases, and on /sonarqube as
+// SonarQube would, about its code (sonar.go). It serves https with a
 // certificate of its own, made once in --tls-dir (cert.pem, which scm trusts
 // by its caFile, and key.pem), as a host on a private CA would. Demo only:
 // loopback only, state in memory.
@@ -75,6 +76,9 @@ type forge struct {
 	regKey   string
 	regRead  string
 	statuses []string
+	// sonarqube's: where its webhook goes, its secret and the read token.
+	sonarHook, sonarKey, sonarRead string
+	sonars                         map[string]*sonarProject
 	// byCommit are the statuses of each commit, owner/name@sha, newest
 	// first, as GitHub lists them.
 	byCommit map[string][]map[string]any
@@ -92,6 +96,9 @@ func main() {
 	flag.StringVar(&f.regHook, "registry-hook", "", "where to send registry notifications, registry's hooks URL")
 	regSecret := flag.String("registry-secret-file", "", "file with the registry notifications' token")
 	regRead := flag.String("registry-read-file", "", "file with the password /token takes for reading the registry; unset, anyone reads")
+	flag.StringVar(&f.sonarHook, "sonarqube-hook", "", "where to send SonarQube's webhook, the sonarqube plugin's hooks URL")
+	sonarSecret := flag.String("sonarqube-secret-file", "", "file with the secret that signs SonarQube's webhook")
+	sonarRead := flag.String("sonarqube-read-file", "", "file with the token that reads SonarQube")
 	tlsDir := flag.String("tls-dir", "data/forge", "directory of its certificate and key, made when missing")
 	flag.Parse()
 	cert, key, err := certificate(*tlsDir)
@@ -99,6 +106,7 @@ func main() {
 		log.Fatal(err)
 	}
 	f.scmKey, f.regKey, f.regRead = readSecret(*scmSecret), readSecret(*regSecret), readSecret(*regRead)
+	f.sonarKey, f.sonarRead, f.sonars = readSecret(*sonarSecret), readSecret(*sonarRead), sonarProjects()
 	f.seed()
 	// Dated by the certificate, which is kept: the same images each time the
 	// demo starts, since plugins remember which ones run.
@@ -125,6 +133,8 @@ func main() {
 	mux.HandleFunc("GET /token", f.token)
 	mux.HandleFunc("GET /v2/", f.v2)
 	mux.HandleFunc("POST /prometheus/api/v1/query", databases)
+	mux.HandleFunc("GET /sonarqube/api/", f.sonar)
+	mux.HandleFunc("POST /-/analysis", f.analyze)
 	mux.HandleFunc("GET /-/statuses", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

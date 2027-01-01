@@ -112,6 +112,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [software-source-prometheus](software-source-prometheus/README.md) | Finds the versions of databases and clusters in the metrics of [Prometheus](https://prometheus.io) |
 | [security](security/README.md) | Tells which security problems to fix first in what each team runs, and by when |
 | [scan-upload](scan-upload/README.md) | Takes the results of security scanners, and SBOMs, from CI or by hand |
+| [sonarqube](sonarqube/README.md) | Shows code quality from [SonarQube](https://www.sonarsource.com/products/sonarqube/), and gives its security problems to security |
 
 ### Workflows and deployments
 

@@ -13,6 +13,7 @@ bin/
 /*/scorecards
 /*/end-of-life
 /*/software-source-prometheus
+/*/sonarqube
 /*/scan-upload
 /*/security
 /*/secrets

@@ -137,6 +137,8 @@ src.Routes(mux)
 
 Put `findings.Capability` in your manifest's `provides`, and `findings.Changed` in `events.provides`.
 
+If your tool can send a webhook when it is done, set `Webhook` to a handler that checks its secret. The tool's id is `r.PathValue("tool")`.
+
 - **Every item names its scans.** One without findings says that nothing was found. When there was no scan, answer the failure `findings.NotScanned`.
 - **`Key`** tells a finding from others, and must stay the same from scan to scan. Use the tool's own id for it. Without one, the package makes it from the rule, the software and the place.
 - **Never put code or a secret in a text.** Tell the rule, the file and the line.

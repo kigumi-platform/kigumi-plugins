@@ -182,6 +182,12 @@ kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:
 - **As alice**, open **Problems** and a CVE to see which services have it. **Accept risk** writes the file for a decision.
 - **As bob**, open **receipts**. Its **Security** card shows what to do first. You see the problems of your own team's services, and only the numbers of others.
 
+**Is the code any good?** Open **receipts**. Its **SonarQube** card tells why the quality gate failed, from what a stand-in for SonarQube answers. Analyze it again, with more tests, and the card changes:
+
+```sh
+curl --cacert data/forge/cert.pem -X POST https://127.0.0.1:8097/-/analysis -d '{"project":"dev-receipts","newCoverage":91.5}'
+```
+
 ### The audit trail
 
 Core records who did what in `data/audit`, chained and signed. Check that nothing was changed:

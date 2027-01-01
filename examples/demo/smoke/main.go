@@ -2876,7 +2876,7 @@ func scorecards(alice, bob *user) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 			u.getJSON(list, &got)
-			if got.Complete && len(got.Items) == 3 && got.Items[1].Ref == ready && len(got.Items[1].Levels) == 3 && len(got.Items[1].Checks) == 7 {
+			if got.Complete && len(got.Items) == 4 && got.Items[2].Ref == ready && len(got.Items[2].Levels) == 3 && len(got.Items[2].Checks) == 7 {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -2895,10 +2895,10 @@ func scorecards(alice, bob *user) {
 			}
 		}
 		alice.getJSON(results, &got)
-		if len(got.Items) == 3 && got.Items[1].Scorecard == ready && got.Items[1].State == "rated" && len(got.Items[1].Checks) == 7 {
+		if len(got.Items) == 4 && got.Items[2].Scorecard == ready && got.Items[2].State == "rated" && len(got.Items[2].Checks) == 7 {
 			status := map[string]string{}
 			unknown := false
-			for _, c := range got.Items[1].Checks {
+			for _, c := range got.Items[2].Checks {
 				status[c.ID] = c.Status
 				unknown = unknown || c.Status == "unknown"
 			}
@@ -2997,16 +2997,16 @@ func endOfLife(alice *user) {
 			if i.Scorecard != "scorecard.scorecard.kigumi:kigumi-system/software-support" || i.State != "rated" || i.Level != "f" || len(i.Checks) != 5 || i.Checks[1].Status != "fail" {
 				continue
 			}
-			ended = true
-			if fs := i.Checks[1].Facts; len(fs) != 1 || fs[0].Name != "endOfLife.daysLeft" || fs[0].Value != -30.0 {
-				fail(alice, http.MethodGet, results, fmt.Sprintf("receipts' software: %+v, want 30 days past its end", fs))
-			}
+			// Until the dates run.sh made are read, it has those of an earlier
+			// day the demo ran.
+			fs := i.Checks[1].Facts
+			ended = len(fs) == 1 && fs[0].Name == "endOfLife.daysLeft" && fs[0].Value == -30.0
 		}
 		if ended {
 			break
 		}
 		if time.Now().After(deadline) {
-			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't out of support: %+v", got))
+			fail(alice, http.MethodGet, results, fmt.Sprintf("receipts isn't 30 days out of support: %+v", got))
 			return
 		}
 	}
@@ -3145,6 +3145,7 @@ func sentSBOM(alice *user) {
 	securityProblems("open", 1)    // the security plugin reads it, and works out what it means
 	securityProblems("decided", 1) // by the RiskAcceptance payments-left-pad
 	securityPages(alice)
+	codeQuality(alice)
 	ci.do(http.MethodDelete, scans+"?entity=component:default/payments&tool=smoke&category=smoke", "", nil, http.StatusNoContent)
 }
 
@@ -3170,7 +3171,7 @@ func securityPages(alice *user) {
 		"/api/security/images?format=text":                      "@sha256:",
 		"/api/security/problem?id=CVE-2026-90001":               `"ref":"` + receipts + `"`,
 		"/api/security/entity/problems?ref=" + receipts:         `"CVE-2026-90001"`,
-		"/api/_cap/badge.v1@security/badges?entity=" + receipts: `"icon":"shield","label":"1 problem to fix now","subject":"Security","text":"Fix now"`,
+		"/api/_cap/badge.v1@security/badges?entity=" + receipts: `"icon":"shield","label":"2 problems to fix now","subject":"Security","text":"Fix now"`,
 		"/api/calendar/events?" + month.Encode():                "receipts: fix 1 security problem",
 	} {
 		if b := alice.get(path); !strings.Contains(string(b), want) {
@@ -3178,6 +3179,46 @@ func securityPages(alice *user) {
 		}
 	}
 	alice.get("/security/")
+}
+
+// codeQuality asks for what the sonarqube plugin reads from forge, and has a
+// project analyzed again, which its webhook tells at once.
+func codeQuality(alice *user) {
+	const receipts = "component:default/receipts"
+	quality, forge := "/api/sonarqube/quality?entity="+receipts, forgeClient()
+	if forge == nil {
+		return
+	}
+	until := func(path, want string) {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			b := alice.get(path)
+			if strings.Contains(string(b), want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, path, fmt.Sprintf("no %s: %.400s", want, b))
+				return
+			}
+		}
+	}
+	analyze := func(newCoverage float64) {
+		resp, err := forge.Post("https://127.0.0.1:8097/-/analysis", "application/json", strings.NewReader(fmt.Sprintf(`{"project": "dev-receipts", "newCoverage": %v}`, newCoverage)))
+		if err != nil {
+			failed("forge analysis: " + err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"status":202`) {
+			failed("the webhook of an analysis: " + string(b))
+		}
+	}
+	analyze(91.5)
+	until(quality, `"gate":{"passed":true`)
+	analyze(61.5)
+	until(quality, `"gate":{"passed":false`)
+	until("/api/security/entity/problems?ref="+receipts, `internal/store/search.go`)
+	until("/api/_cap/scorecard.v1/entities/component/default/receipts/results", `kigumi-system/code-quality`)
+	alice.postJSON("/api/_cap/security-source.v1@sonarqube/tools/forge/hooks", map[string]any{"project": map[string]any{"key": "dev-receipts"}}, http.StatusUnauthorized)
 }
 
 // securityProblems waits until the security plugin counts at least n problems
